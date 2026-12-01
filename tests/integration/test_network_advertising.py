@@ -5,12 +5,11 @@ import re
 import shutil
 
 import pytest
-from tests.helpers import TestClient
 
 from server.publication import Publication
 from server.main import create_app
 from server.network import InterfaceAddress, list_addresses
-from tests.conftest import JOIN_CODE, make_ws_test_config
+from tests.helpers import JOIN_CODE, TestClient, make_ws_test_config
 from tests.teacher_page import run_teacher_script
 from server.asr.fake_engine import FakeASREngine
 from server.mt.fake_engine import FakeTranslationEngine

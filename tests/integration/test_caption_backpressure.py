@@ -1,7 +1,6 @@
 from threading import Event
 
 import pytest
-from tests.helpers import TEACHER_CODE, TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from server.asr.fake_engine import FakeASREngine
@@ -9,8 +8,17 @@ from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 from server.publication import Publication
 from server.ws_protocol import Caption, ErrorMsg
-from tests.helpers import JOIN_CODE, make_ws_test_config, wait_for
-from tests.integration.test_ws_boundary import join_student, join_teacher, send_utterance, start_session
+from tests.helpers import (
+    JOIN_CODE,
+    TEACHER_CODE,
+    TestClient,
+    join_student,
+    join_teacher,
+    make_ws_test_config,
+    send_utterance,
+    start_session,
+    wait_for,
+)
 
 
 def make_app(mt, *, capacity=8, watermark=1):

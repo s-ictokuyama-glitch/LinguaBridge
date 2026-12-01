@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import pytest
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server.publication import Publication
 from server.asr.fake_engine import FakeASREngine
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 
-from tests.helpers import JOIN_CODE, make_ws_test_config
+from tests import helpers
 
 
 @pytest.fixture(autouse=True)
@@ -43,18 +42,18 @@ def mt_engine() -> FakeTranslationEngine:
 
 @pytest.fixture
 def app(asr_engine: FakeASREngine, mt_engine: FakeTranslationEngine):
-    config = make_ws_test_config()
+    config = helpers.make_ws_test_config()
     return create_app(
         config, Publication(config.server),
         asr_engine=asr_engine,
         mt_engine=mt_engine,
-        join_code=JOIN_CODE, teacher_code=TEACHER_CODE,
+        join_code=helpers.JOIN_CODE, teacher_code=helpers.TEACHER_CODE,
     )
 
 
 @pytest.fixture
 def client(app):
-    with TestClient(app) as c:
+    with helpers.TestClient(app) as c:
         yield c
 
 

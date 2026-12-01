@@ -224,9 +224,22 @@ def test_pytest_snapshot_includes_runtime_evidence_producers() -> None:
         "scripts/scale_bench.py",
         "scripts/text_metrics.py",
         "scripts/validate_field_performance.py",
-        "tests/fixtures/ja/03.wav",
-        "tests/fixtures/ja_ext/noise-snr10-rate-fast-b.wav",
     } <= relative
+
+
+def test_pytest_snapshot_includes_generated_audio_fixtures(tmp_path, monkeypatch) -> None:
+    fixtures = {
+        tmp_path / "tests/fixtures/ja/03.wav",
+        tmp_path / "tests/fixtures/ja_ext/noise-snr10-rate-fast-b.wav",
+    }
+    for fixture in fixtures:
+        fixture.parent.mkdir(parents=True)
+        fixture.write_bytes(b"generated audio fixture")
+
+    monkeypatch.setattr(tracker, "ROOT", tmp_path)
+    monkeypatch.setattr(tracker, "CATALOG", tmp_path / "docs/qa/stories.tsv")
+
+    assert fixtures <= set(tracker.pytest_source_files())
 
 
 def test_pytest_snapshot_excludes_hidden_test_artifacts(tmp_path, monkeypatch) -> None:
@@ -901,7 +914,8 @@ def test_browser_source_sets_are_file_only_exact_and_exclude_scratch(
         "scripts/qa_teacher_capture.js": b"capture",
         "scripts/qa_evidence_manifest.py": b"manifest",
         "scripts/story_tracker.py": b"tracker",
-        "tests/conftest.py": b"fixtures",
+        "tests/__init__.py": b"",
+        "tests/helpers.py": b"helpers",
         "docs/qa/stories.tsv": b"stories",
     }
     for relative, value in files.items():
@@ -932,7 +946,8 @@ def test_browser_source_sets_are_file_only_exact_and_exclude_scratch(
         "server/pipeline.py",
         "scripts/qa_native_browser.py",
         "scripts/qa_teacher_capture.js",
-        "tests/conftest.py",
+        "tests/__init__.py",
+        "tests/helpers.py",
     }
 
 
@@ -979,7 +994,8 @@ def _browser_proof_workspace(tmp_path, monkeypatch, *, kind="browser"):
                 "server/pipeline.py": b"pipeline\n",
                 "scripts/qa_native_browser.py": b"native\n",
                 "scripts/qa_teacher_capture.js": b"capture\n",
-                "tests/conftest.py": b"fixtures\n",
+                "tests/__init__.py": b"",
+                "tests/helpers.py": b"helpers\n",
             }
         )
     source_files = []
@@ -1772,6 +1788,7 @@ def test_sync_rejects_a_stale_run_before_touching_the_workbook(tmp_path, monkeyp
 def test_sync_rejects_a_legacy_flat_pytest_manifest_before_workbook_access(
     tmp_path, monkeypatch
 ) -> None:
+    monkeypatch.setattr(tracker, "ROOT", tmp_path)
     run = tmp_path / "run"
     run.mkdir()
     (run / "pytest.xml").write_bytes(b"<testsuite/>")
@@ -1899,6 +1916,7 @@ def test_browser_sync_rejects_a_stale_run_before_touching_the_workbook(tmp_path,
 def test_browser_sync_rejects_a_legacy_flat_manifest_before_workbook_access(
     tmp_path, monkeypatch
 ) -> None:
+    monkeypatch.setattr(tracker, "ROOT", tmp_path)
     run = tmp_path / "browser-run"
     run.mkdir()
     (run / "browser.json").write_text(
@@ -1966,6 +1984,7 @@ def test_browser_sync_derives_native_scope_only_from_the_sealed_manifest(
 def test_browser_sync_rejects_empty_results_before_touching_the_workbook(
     tmp_path, monkeypatch
 ) -> None:
+    monkeypatch.setattr(tracker, "ROOT", tmp_path)
     run = tmp_path / "browser-run"
     run.mkdir()
     _write_browser_envelope(

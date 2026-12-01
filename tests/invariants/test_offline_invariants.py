@@ -11,20 +11,22 @@ from __future__ import annotations
 import socket
 
 import pytest
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server import ws_protocol as proto
 from server.publication import Publication
 from server.asr.fake_engine import FakeASREngine
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.helpers import wait_for
-from tests.integration.test_ws_boundary import (
+from tests.helpers import (
+    JOIN_CODE,
+    TEACHER_CODE,
+    TestClient,
     join_student,
     join_teacher,
+    make_ws_test_config,
     send_utterance,
     start_session,
+    wait_for,
 )
 from tests.net_guard import guard_network
 

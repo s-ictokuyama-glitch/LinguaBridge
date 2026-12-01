@@ -14,7 +14,6 @@ from contextlib import asynccontextmanager
 
 import pytest
 import websockets
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server import event_loop, main
 from server.publication import Publication
@@ -24,16 +23,21 @@ from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 from server.serving import ListenerSpec, start_listeners
 from server.ws_protocol import AsrFinal, Caption, ErrorMsg, RecordingState, SessionStateMsg
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.helpers import chunks, speech_pcm, wait_for
-from tests.integration.test_ws_boundary import (
+from tests.helpers import (
+    JOIN_CODE,
     PHRASE_1000,
     PHRASE_2000,
     PHRASE_3000,
+    TEACHER_CODE,
+    TestClient,
+    chunks,
     join_student,
     join_teacher,
+    make_ws_test_config,
     send_utterance,
+    speech_pcm,
     start_session,
+    wait_for,
 )
 from tests.listeners import receive
 

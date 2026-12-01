@@ -5,14 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-from tests.helpers import TEACHER_CODE, TestClient
-
 from server.asr.fake_engine import FakeASREngine
 from server.delivery import ClientSender
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.integration.test_ws_boundary import join_teacher
+from server.publication import Publication
+from tests.helpers import JOIN_CODE, TEACHER_CODE, TestClient, join_teacher, make_ws_test_config
 
 
 class _Socket:
@@ -46,8 +44,8 @@ def test_overflow_closes_only_slow_sender_with_1013() -> None:
     async def scenario() -> None:
         slow_ws = _Socket(blocked=True)
         fast_ws = _Socket()
-        slow = ClientSender(slow_ws, maxsize=1, send_timeout_s=5.0, label="slow")
-        fast = ClientSender(fast_ws, maxsize=8, send_timeout_s=1.0, label="fast")
+        slow = ClientSender(slow_ws, maxsize=1, send_timeout_s=5.0, label="slow", close_code=1013)
+        fast = ClientSender(fast_ws, maxsize=8, send_timeout_s=1.0, label="fast", close_code=1013)
         payloads = [{"seq": seq} for seq in range(1, 4)]
         try:
             assert slow.send(payloads[0]) is True
@@ -76,8 +74,8 @@ def test_timeout_closes_only_slow_sender_with_1013() -> None:
     async def scenario() -> None:
         slow_ws = _Socket(blocked=True)
         fast_ws = _Socket()
-        slow = ClientSender(slow_ws, maxsize=8, send_timeout_s=0.03, label="slow")
-        fast = ClientSender(fast_ws, maxsize=8, send_timeout_s=1.0, label="fast")
+        slow = ClientSender(slow_ws, maxsize=8, send_timeout_s=0.03, label="slow", close_code=1013)
+        fast = ClientSender(fast_ws, maxsize=8, send_timeout_s=1.0, label="fast", close_code=1013)
         payload = {"seq": 1}
         try:
             assert slow.send(payload) is True
@@ -96,9 +94,10 @@ def test_timeout_closes_only_slow_sender_with_1013() -> None:
     asyncio.run(scenario())
 
 
-def test_invalid_messages_do_not_poison_the_same_websocket() -> None:
+def test_invalid_messages_do_not_poison_the_same_websocket(fake_network_inventory) -> None:
+    config = make_ws_test_config()
     app = create_app(
-        make_ws_test_config(),
+        config, Publication(config.server),
         asr_engine=FakeASREngine(),
         mt_engine=FakeTranslationEngine(["en", "zh"]),
         join_code=JOIN_CODE, teacher_code=TEACHER_CODE,
@@ -117,6 +116,6 @@ def test_invalid_messages_do_not_poison_the_same_websocket() -> None:
                 assert response["type"] == "error"
                 assert response["code"] == expected_code
 
-            assert join_teacher(ws)["type"] == "joined"
+            assert join_teacher(ws).type == "joined"
             ws.send_json({"type": "control", "action": "start"})
             assert ws.receive_json() == {"type": "session", "state": "live"}

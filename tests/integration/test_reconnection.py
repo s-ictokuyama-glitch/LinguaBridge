@@ -1,8 +1,12 @@
 """WS切断から授業への通知を通す疎通確認。"""
 from server.ws_protocol import Caption, SessionStateMsg
-from tests.helpers import wait_for
-from tests.integration.test_ws_boundary import (
-    PHRASE_1000, join_student, join_teacher, send_utterance, start_session,
+from tests.helpers import (
+    PHRASE_1000,
+    join_student,
+    join_teacher,
+    send_utterance,
+    start_session,
+    wait_for,
 )
 
 

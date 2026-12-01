@@ -20,7 +20,6 @@ import time
 
 import numpy as np
 import pytest
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server import ws_protocol as proto
 from server.publication import Publication
@@ -32,14 +31,20 @@ from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 from server.pipeline import Pipeline
 from server.roster import Roster
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.helpers import chunks, speech_pcm, utterance_bytes, wait_for
-from tests.integration.test_ws_boundary import (
+from tests.helpers import (
+    JOIN_CODE,
     PHRASE_1000,
+    TEACHER_CODE,
+    TestClient,
+    chunks,
     join_student,
     join_teacher,
+    make_ws_test_config,
     send_utterance,
+    speech_pcm,
     start_session,
+    utterance_bytes,
+    wait_for,
 )
 
 # キュー溢れ・遅い生徒の判定に使う上限。実装が正しければ桁違いに速く終わる

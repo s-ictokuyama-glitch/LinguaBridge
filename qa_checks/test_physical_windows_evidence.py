@@ -27,7 +27,7 @@ from server.asr.fake_engine import FakeASREngine
 from server.main import create_app
 from server.publication import Publication
 from server.mt.fake_engine import FakeTranslationEngine
-from tests.conftest import JOIN_CODE, make_ws_test_config
+from tests.helpers import JOIN_CODE, make_ws_test_config
 
 
 RUN_PHYSICAL_MIC = os.environ.get("LINGUABRIDGE_RUN_PHYSICAL_MIC_QA") == "1"

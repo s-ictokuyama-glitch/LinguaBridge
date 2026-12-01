@@ -1,21 +1,24 @@
 from threading import Event
 
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server.asr.fake_engine import FakeASREngine
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 from server.publication import Publication
 from server.ws_protocol import Caption, ErrorMsg, RecordingState
-from tests.helpers import JOIN_CODE, make_ws_test_config, wait_for
-from tests.integration.test_ws_boundary import (
+from tests.helpers import (
+    JOIN_CODE,
     PHRASE_1000,
     PHRASE_2000,
     PHRASE_3000,
+    TEACHER_CODE,
+    TestClient,
     join_student,
     join_teacher,
+    make_ws_test_config,
     send_utterance,
     start_session,
+    wait_for,
 )
 
 

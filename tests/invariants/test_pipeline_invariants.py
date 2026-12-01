@@ -18,7 +18,6 @@ import contextlib
 from unittest.mock import Mock, call
 
 import pytest
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server import ws_protocol as proto
 from server.publication import Publication
@@ -26,16 +25,18 @@ from server.asr.fake_engine import FakeASREngine
 from server.config import AppConfig, Language, MtConfig, PartialConfig, VadConfig
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
-from tests.conftest import JOIN_CODE
-from tests.helpers import wait_for
-from tests.integration.test_ws_boundary import (
+from tests.helpers import (
+    JOIN_CODE,
     PHRASE_1000,
     PHRASE_2000,
     PHRASE_3000,
+    TEACHER_CODE,
+    TestClient,
     join_student,
     join_teacher,
     send_utterance,
     start_session,
+    wait_for,
 )
 
 FIVE_LANGS = ["en", "zh", "pt", "vi", "ko"]

@@ -20,8 +20,7 @@ from server.pipeline import Pipeline
 from server.publication import Publication
 from server.lesson import Lesson
 from server.roster import Roster
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.helpers import utterance_bytes
+from tests.helpers import JOIN_CODE, make_ws_test_config, utterance_bytes
 
 
 class _RecordingSocket:

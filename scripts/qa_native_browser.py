@@ -186,6 +186,9 @@ ROOT = _SELF_PATH.parent.parent
 _SELF_IMPORT_STATE = _early_self_state(_SELF_PATH, root=ROOT)
 
 
+_NATIVE_TEST_FILES = ("tests/__init__.py", "tests/helpers.py")
+
+
 def _early_native_import_files(root: Path) -> tuple[Path, ...]:
     is_junction = getattr(os.path, "isjunction", lambda _path: False)
     server_root = root / "server"
@@ -199,7 +202,7 @@ def _early_native_import_files(root: Path) -> tuple[Path, ...]:
         _SELF_PATH,
         root / "scripts/qa_browser.py",
         root / "scripts/qa_evidence_manifest.py",
-        root / "tests/conftest.py",
+        *(root / name for name in _NATIVE_TEST_FILES),
     }
 
     def walk(directory: Path) -> None:
@@ -257,7 +260,7 @@ from server.main import create_app
 from server.network import resolve_ip
 from server.publication import Publication
 from server.mt.fake_engine import FakeTranslationEngine
-from tests.conftest import JOIN_CODE, make_ws_test_config
+from tests.helpers import JOIN_CODE, make_ws_test_config
 import uvicorn
 
 # Importing the controlled runner installs its own private prefix.  All local
@@ -273,7 +276,8 @@ def _loaded_native_repo_modules() -> tuple[Path, ...]:
         Path(os.path.abspath(__file__)),
         ROOT / "scripts/qa_browser.py",
         ROOT / "scripts/qa_evidence_manifest.py",
-        ROOT / "tests/conftest.py",
+        Path(os.path.abspath(sys.modules["tests"].__file__)),
+        Path(os.path.abspath(sys.modules["tests.helpers"].__file__)),
     }
     server_root = Path(os.path.abspath(ROOT / "server"))
     for module in tuple(sys.modules.values()):
@@ -431,7 +435,6 @@ def live_screens(browser, *, scenario="", lan_ip=None, evidence_dir=None):
         config.server.cert_dir = temporary_cert_dir.name
         assert not config.server.cert_path().exists()
         assert not config.server.key_path().exists()
-        assert not config.server.tls_ready()
     if scenario == "native_local_only_lesson_path":
         temporary_recording_dir = TemporaryDirectory(
             prefix="linguabridge-qa-recording-", dir=ROOT / "docs" / "qa"
@@ -473,6 +476,8 @@ def live_screens(browser, *, scenario="", lan_ip=None, evidence_dir=None):
     port = listener.getsockname()[1]
     config.server.http_port = port
     publication = Publication(config.server, requested_ip=lan_ip)
+    if scenario == "native_http_audio_worklet":
+        assert not publication.https_available
     app = create_app(config, publication, asr_engine=asr, mt_engine=mt, join_code=JOIN_CODE)
     server = uvicorn.Server(uvicorn.Config(app, host=bind_host, port=port, log_level="error", access_log=False))
     thread_errors = []
@@ -493,7 +498,7 @@ def live_screens(browser, *, scenario="", lan_ip=None, evidence_dir=None):
     if scenario == "native_http_audio_worklet":
         screens.settings["server"] = {
             "certificate_fixture": "temporary-empty-directory",
-            "tls_ready": config.server.tls_ready(),
+            "tls_ready": publication.https_available,
         }
     elif lan_scenario:
         screens.settings["server"] = {
@@ -1423,7 +1428,7 @@ def _evidence_sources() -> tuple[Path, ...]:
         ROOT / "scripts/qa_teacher_capture.js",
         ROOT / "scripts/qa_evidence_manifest.py",
         ROOT / "scripts/story_tracker.py",
-        ROOT / "tests/conftest.py",
+        *(ROOT / name for name in _NATIVE_TEST_FILES),
         ROOT / "docs/qa/stories.tsv",
     )
 
