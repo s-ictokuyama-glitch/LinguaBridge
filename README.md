@@ -247,7 +247,7 @@ py -3.12 -m venv .venv
 ## モデル取得とベンチ（イシュー #9）
 
 ```powershell
-.venv\Scripts\pip install -r requirements-bench.txt      # 実エンジン系の依存
+.venv\Scripts\pip install -r requirements-bench.txt      # ベンチ用の追加依存を含む
 .venv\Scripts\python scripts\download_models.py          # 全モデルを1コマンドで取得
 powershell -ExecutionPolicy Bypass -File scripts\make_fixture_audio.ps1  # ベンチ用日本語音声を合成
 .venv\Scripts\python scripts\bench.py                    # 実機ベンチ → docs\bench\ に報告
