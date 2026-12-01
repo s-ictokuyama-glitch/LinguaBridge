@@ -546,7 +546,9 @@ def test_custom_replay_config_reaches_the_sealed_measurement(monkeypatch, tmp_pa
 
     def begin(path, *, effective_configs, arguments, **kwargs):
         assert path == work
-        assert arguments.no_config_update
+        assert arguments["no_config_update"] is True
+        assert arguments["config"]["source"] == str(source)
+        assert (work / arguments["config"]["snapshot"]).read_bytes() == source.read_bytes()
         calls.append(("begin", list(effective_configs)))
         return work / "source-manifest.json"
 
