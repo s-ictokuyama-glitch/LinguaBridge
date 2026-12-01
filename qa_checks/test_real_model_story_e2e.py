@@ -80,9 +80,9 @@ def test_asr01_real_japanese_audio_reaches_selected_languages_locally() -> None:
                 client.websocket_connect("/ws") as student_en,
                 client.websocket_connect("/ws") as student_zh,
             ):
-                assert join_student(student_en, "en")["type"] == "joined"
-                assert join_student(student_zh, "zh")["type"] == "joined"
-                assert join_teacher(teacher)["type"] == "joined"
+                assert join_student(student_en, "en").type == "joined"
+                assert join_student(student_zh, "zh").type == "joined"
+                assert join_teacher(teacher).type == "joined"
                 start_session(teacher)
                 assert student_en.receive_json() == {"type": "session", "state": "live"}
                 assert student_zh.receive_json() == {"type": "session", "state": "live"}
