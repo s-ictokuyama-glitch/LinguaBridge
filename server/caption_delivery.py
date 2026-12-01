@@ -57,6 +57,13 @@ class CaptionMetrics:
     calls: int
 
 
+def _caption_payload(utterance: Utterance, translation: Translation, delay_ms: int) -> dict:
+    return proto.Caption(
+        seq=utterance.seq, ja=utterance.text_ja, text=translation.text,
+        lang=translation.lang, delay_ms=delay_ms,
+    ).model_dump()
+
+
 class CaptionDelivery:
     def __init__(
         self, roster: Roster, config: AppConfig, mt_engine: TranslationEngine,
@@ -290,13 +297,7 @@ class CaptionDelivery:
                 translated = job.utterance.translations.get(selected)
                 if translated is not None:
                     if selected not in captions:
-                        captions[selected] = proto.Caption(
-                            seq=job.utterance.seq,
-                            ja=job.utterance.text_ja,
-                            text=translated.text,
-                            lang=selected,
-                            delay_ms=delay_ms,
-                        ).model_dump()
+                        captions[selected] = _caption_payload(job.utterance, translated, delay_ms)
                     if self.roster.send(client, captions[selected]):
                         self._remember_caption(client, job.utterance.seq, selected)
                 elif selected not in attempted:
@@ -348,14 +349,8 @@ class CaptionDelivery:
             if self._history_refreshes.get(client_id) is not refresh:
                 return
             if translation is not None and self.roster.contains(client):
-                caption = proto.Caption(
-                    seq=utterance.seq,
-                    ja=utterance.text_ja,
-                    text=translation.text,
-                    lang=refresh.lang,
-                    delay_ms=0,
-                )
-                if not self.roster.send(client, caption.model_dump(), drop_if_full=True):
+                caption = _caption_payload(utterance, translation, delay_ms=0)
+                if not self.roster.send(client, caption, drop_if_full=True):
                     del self._history_refreshes[client_id]
                     return
                 self._remember_caption(client, utterance.seq, refresh.lang)
