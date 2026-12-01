@@ -59,6 +59,27 @@ const sandbox = {
 vm.createContext(sandbox);
 // テストから必要な入口を呼ぶため、スクリプト末尾の自動起動を外す。
 vm.runInContext(fs.readFileSync("web/teacher.js", "utf8").replace(/init\(\);\s*$/, ""), sandbox);
+async function initializeMic(context, stream) {
+  const media = sandbox.navigator.mediaDevices;
+  const {getUserMedia} = media;
+  const {resume} = context;
+  media.getUserMedia = async () => stream;
+  context.resume = async () => {};
+  context.audioWorklet = {addModule: async () => {}};
+  context.createGain = () => ({gain: {}, connect() {}});
+  sandbox.window = {AudioContext: function() { return context; }};
+  sandbox.AudioWorkletNode = class {
+    port = {postMessage() {}, close() {}};
+    connect() {}
+    disconnect() {}
+  };
+  try {
+    await vm.runInContext("microphone.ensureReady()", sandbox);
+  } finally {
+    media.getUserMedia = getUserMedia;
+    context.resume = resume;
+  }
+}
 (async () => {
 __BODY__
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -90,6 +90,8 @@ try:
         for role in ['teacher', 'en', 'zh']:
             context = browser.new_context(viewport={'width':1280,'height':900}, permissions=['microphone'] if role == 'teacher' else [])
             resources.callback(context.close)
+            if role == 'teacher':
+                context.add_init_script(path=ROOT / 'scripts/qa_teacher_capture.js')
             context.tracing.start(screenshots=True, snapshots=True, sources=True)
             resources.callback(context.tracing.stop, path=str(out / f'{role}-trace.zip'))
             page = context.new_page()
@@ -134,7 +136,7 @@ try:
                 for page in pages.values():
                     expect(page.locator('#record-indicator')).to_be_hidden()
                 result['actions'].append({'action':'recording_off_after_seq','seq':2,'t_s':time.monotonic()-started})
-        result['capture_state'] = teacher.evaluate('({secure:window.isSecureContext,audio:state.audioCtx.state,rate:state.audioCtx.sampleRate,micReady:state.micReady,tracks:state.micStream.getAudioTracks().map(t=>({state:t.readyState,label:t.label}))})')
+        result['capture_state'] = teacher.evaluate('({secure:window.isSecureContext,audio:qaCapture.context.state,rate:qaCapture.context.sampleRate,micReady:Boolean(qaCapture.stream),tracks:qaCapture.stream.getAudioTracks().map(t=>({state:t.readyState,label:t.label}))})')
         assert result['capture_state']['micReady'] and result['capture_state']['audio'] == 'running'
         assert any(f.get('binary_bytes',0)>0 and f['role']=='teacher' for f in frames)
         teacher.locator('#end-btn').click()

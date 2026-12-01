@@ -55,10 +55,8 @@ def test_teacher_resume_failure_can_be_retried(failure, session):
       if (reject) throw new Error("audio resume denied");
       this.state = "running";
     },
-    createMediaStreamSource() { return {connect() {}}; },
+    createMediaStreamSource() { return {connect() {}, disconnect() {}}; },
   };
-  sandbox.context = context;
-  sandbox.track = track;
   sandbox.WebSocket.OPEN = 1;
   sandbox.navigator.mediaDevices = {
     async getUserMedia() {
@@ -67,10 +65,8 @@ def test_teacher_resume_failure_can_be_retried(failure, session):
       return {getAudioTracks: () => [liveTrack], getTracks: () => [liveTrack]};
     },
   };
+  await initializeMic(context, {getAudioTracks: () => [track], getTracks: () => [track]});
   vm.runInContext(`
-    state.micReady = true;
-    state.audioCtx = context;
-    state.micStream = {getAudioTracks: () => [track], getTracks: () => [track]};
     state.joined = true;
     state.ws = new WebSocket();
     state.ws.readyState = WebSocket.OPEN;
@@ -214,14 +210,8 @@ _MIC_SELECTION_SETUP = r'''
   };
   await sandbox.init();
   await tick();
+  await initializeMic(sandbox.context, sandbox.oldStream);
   vm.runInContext(`
-    state.micReady = true;
-    state.micDeviceId = "mic-a";
-    state.audioCtx = context;
-    state.micStream = oldStream;
-    state.micSource = context.createMediaStreamSource(oldStream);
-    state.micSource.connect();
-    state.workletNode = {};
     state.joined = true;
     state.ws = ws;
     applySessionState("paused");

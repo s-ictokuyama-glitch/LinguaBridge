@@ -14,9 +14,9 @@ sys.path.insert(0, str(ROOT))
 def snapshot(teacher, students):
     observed = teacher.evaluate("""({
       binary:qaNativeSent.filter(x=>x.binary).length,
-      audio:state.audioCtx.state,
-      tracks:state.micStream.getAudioTracks().map(t=>t.readyState),
-      micReady:state.micReady, lesson:state.sessionState,
+      audio:qaCapture.context.state,
+      tracks:qaCapture.stream.getAudioTracks().map(t=>t.readyState),
+      micReady:Boolean(qaCapture.stream), lesson:state.sessionState,
       pcm:window.qaCaptureProbe
     })""")
     observed["captions"] = {lang: student.locator("#cards .text").count()
@@ -53,9 +53,9 @@ def probe(browser, fault):
           };
         }""")
         if fault == "suspend":
-            teacher.evaluate("state.audioCtx.suspend()")
+            teacher.evaluate("qaCapture.context.suspend()")
         elif fault == "ended":
-            teacher.evaluate("state.micStream.getAudioTracks().forEach(t=>t.stop())")
+            teacher.evaluate("qaCapture.stream.getAudioTracks().forEach(t=>t.stop())")
         teacher.wait_for_timeout(300)
         before = snapshot(teacher, students)
         teacher.locator("#start-btn").click()
@@ -102,7 +102,7 @@ def main():
         report["source_sha256"] = {
             path: hashlib.sha256((ROOT / path).read_bytes()).hexdigest()
             for path in ("web/teacher.js", "web/audio-worklet.js", "server/connection.py",
-                         "server/pipeline.py", "scripts/qa_native_browser.py")
+                         "server/pipeline.py", "scripts/qa_native_browser.py", "scripts/qa_teacher_capture.js")
         }
         code = int(report["status"] != "PASS")
     except Exception as error:

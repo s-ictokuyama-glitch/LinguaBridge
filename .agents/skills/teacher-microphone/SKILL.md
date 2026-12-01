@@ -1,6 +1,6 @@
 ---
 name: teacher-microphone
-description: 先生ページのマイク再取得・選択競合・既定への切替・取得拒否を実JavaScriptの有界スケジュール探索で検査する。Use when changing teacher.js requestMic, ensureMic recovery, attachStream, microphone selection, or AudioContext resume coordination.
+description: 先生ページのマイク再取得・選択競合・既定への切替・取得拒否を実JavaScriptの有界スケジュール探索で検査する。Use when changing teacher.js requestMic, ensureReady recovery, attachStream, microphone selection, or AudioContext resume coordination.
 ---
 
 # マイク再取得と選択の競合を確認する
@@ -32,7 +32,7 @@ Node VMで実 `web/teacher.js` を読み、実 `init` が登録した開始・�
 - 現在表示されている値と同じ選択にはchangeが起きないため、その候補を違法として除外する。未完了選択を前の機器へ戻す操作は含む。disabledのcontrolは発火しない。
 - 保留中の `getUserMedia` と `AudioContext.resume` の任意の1件を成功・失敗させ、全合法順序を生成する。再取得の指定機器失敗後に生まれる既定取得も含む。要求の未完了prefixも検査し、古い要求が未完了のまま最新要求だけ成功した場合の進行を要求する。
 - 外部イベントを1つ実行した後は `setImmediate` まで待ち、microtaskを排出する。同期処理の `attachStream` 途中には割り込まない。Promiseを同じタスク内で複数決着させる順序は対象外。
-- 期待値は利用者操作と外部API要求番号から独立した `Contract` で構築する。製品の `state.micRequest` を期待値には使わない。開始送信時の入力を保存し、後の選択を過去の開始の期待値へ適用しない。
+- 期待値は利用者操作と外部API要求番号から独立した `Contract` で構築する。接続済みストリームと保存値をMedia API・ストレージの代役から観測する。開始送信時の入力を保存し、後の選択を過去の開始の期待値へ適用しない。
 
 ## 違反と破壊検出を読む
 
@@ -43,7 +43,7 @@ Node VMで実 `web/teacher.js` を読み、実 `init` が登録した開始・�
 | `request_contract` | 選択は指定機器のみを要求し、再取得だけが失敗後に既定へ進む | 再取得の既定フォールバックを削除 |
 | `input_ownership` | 最新成功streamだけが接続され、機器IDと保存値が一致する。失敗では旧入力を維持する | 古い成功結果の所有権確認を削除 |
 | `superseded_cleanup` | 使わない取得済みstreamのtrackが停止する | 古い成功結果のtrack停止を削除 |
-| `start_contract` | 最新要求待機中は開始せず、決着後はrunning Contextとlive入力で開始する | `ensureMic` の最新要求への追従を削除 |
+| `start_contract` | 最新要求待機中は開始せず、決着後はrunning Contextとlive入力で開始する | `ensureReady` の最新要求への追従を削除 |
 | `selection_display` | 未完了時は選択した値、決着後は実入力を選択欄に表示する | 一覧更新時に別機器の値を表示 |
 | `fallback_notice` | 既定機器への再取得を明示する | フォールバック通知を削除 |
 | `selection_failure_notice` | 選択失敗と旧入力維持を明示する | 選択失敗の通知を削除 |
@@ -61,7 +61,7 @@ Node VMで実 `web/teacher.js` を読み、実 `init` が登録した開始・�
 |---|---|
 | `web/teacher.js` の `init`、`setButtons`、`sendControl` | クリック・changeの登録、参加済み操作、開始送信 |
 | 同 `requestMic`、`getMicStream` | 要求の所有権、古い結果の破棄、成功・失敗、既定フォールバック |
-| 同 `ensureMic`、`hasLiveMic` | Context再開待ち、最新選択への追従、利用可能な入力の確認 |
+| `createMicrophone` 内の `ensureReady`、`hasLiveMic` | Context再開待ち、最新選択への追従、利用可能な入力の確認 |
 | 同 `attachStream`、`storageGet`、`storageSet` | 同期的な接続交換、旧track停止、保存する機器 |
 | 同 `onMicSelected`、`refreshMicList`、`showMicNotice` | 選択欄・保存値・通知。列挙は固定一覧を即時返す前提 |
 | `scripts/formal/teacher_microphone.cjs` | イベント生成、独立契約、Media API・DOM代役、破壊検出 |

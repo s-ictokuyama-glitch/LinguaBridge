@@ -144,14 +144,20 @@ async function page(source, initial) {
   const elements = new Map();
   const calls = [];
   const streams = [stream("old", "mic-a", initial.live)];
-  const connected = new Set([streams[0]]);
+  const connected = new Set();
+  let bootstrapping = true;
   const saved = new Map([["lb_mic_device_id", "mic-a"]]);
   const sent = [];
   const defer = (kind, device) => new Promise((resolve, reject) => {
     calls.push({ kind, device, resolve, reject, pending: true });
   });
   const context = { state: initial.context,
-    resume() { return defer("resume").then(() => { context.state = "running"; }); },
+    resume() {
+      if (bootstrapping) return Promise.resolve();
+      return defer("resume").then(() => { context.state = "running"; });
+    },
+    audioWorklet: { addModule: async () => {} },
+    createGain() { return { gain: {}, connect() {} }; },
     createMediaStreamSource(input) {
       return { connect() { connected.add(input); }, disconnect() { connected.delete(input); } };
     },
@@ -178,7 +184,8 @@ async function page(source, initial) {
     navigator: { mediaDevices: {
       enumerateDevices: async () => ["mic-a", "mic-b"].map((deviceId) => ({
         kind: "audioinput", deviceId, label: deviceId })),
-      getUserMedia: ({ audio }) => defer("gum", audio.deviceId?.exact || ""),
+      getUserMedia: ({ audio }) => bootstrapping ? Promise.resolve(streams[0])
+        : defer("gum", audio.deviceId?.exact || ""),
       addEventListener() {},
     } },
     localStorage: { getItem: (key) => saved.get(key) || null,
@@ -187,25 +194,18 @@ async function page(source, initial) {
     AbortSignal: { timeout: () => ({}) }, setTimeout() {},
     fetch: async () => ({ ok: true, json: async () => ({
       teacher_code: "654321", code: "123456", join_url: "http://teacher.test/" }) }),
-    context, oldStream: streams[0],
+    window: { AudioContext: function() { return context; } },
+    AudioWorkletNode: class { port = {}; connect() {} },
   };
   vm.createContext(sandbox);
   if (!/init\(\);\s*$/.test(source)) throw new Error("teacher init entry changed");
   vm.runInContext(source.replace(/init\(\);\s*$/, ""), sandbox, { filename: "web/teacher.js" });
   await vm.runInContext("init()", sandbox);
   await tick();
-  vm.runInContext(`
-    state.micReady = true;
-    state.audioCtx = context;
-    state.micStream = oldStream;
-    state.micSource = context.createMediaStreamSource(oldStream);
-    state.workletNode = {};
-    state.micDeviceId = "mic-a";
-    state.joined = true;
-    applySessionState("paused");
-  `, sandbox);
-  const state = vm.runInContext("state", sandbox);
-  return { calls, streams, connected, saved, sent, state, context, elements,
+  await vm.runInContext("microphone.ensureReady()", sandbox);
+  bootstrapping = false;
+  vm.runInContext('state.joined = true; applySessionState("paused");', sandbox);
+  return { calls, streams, connected, saved, sent, elements,
     async apply(event) {
       if (event.kind === "start" || event.kind === "select") {
         const target = elements.get(event.kind === "start" ? "start-btn" : "mic-select");
@@ -235,11 +235,12 @@ function compare(actual, expected) {
   const wanted = expected.calls.map(({ kind, device, pending }) => ({ kind, device, pending }));
   requireProperty(JSON.stringify(calls) === JSON.stringify(wanted), "request_contract", wanted, calls);
   const active = expected.active;
-  const connected = [...actual.connected].map((input) => input.identity);
-  const observed = { connected, identity: actual.state.micStream.identity,
-    device: actual.state.micDeviceId, saved: actual.saved.get("lb_mic_device_id"),
-    live: actual.state.micStream.getAudioTracks()[0].readyState === "live" };
-  requireProperty(connected.length === 1 && connected[0] === active.identity &&
+  const connected = [...actual.connected];
+  const input = connected[0];
+  const observed = { connected: connected.map((input) => input.identity), identity: input?.identity,
+    device: input?.device, saved: actual.saved.get("lb_mic_device_id"),
+    live: input?.getAudioTracks()[0].readyState === "live" };
+  requireProperty(connected.length === 1 &&
     observed.identity === active.identity && observed.device === active.device &&
     observed.saved === active.device && observed.live === active.live,
   "input_ownership", active, observed);
@@ -323,18 +324,18 @@ async function check(source, stopProperty = null) {
 
 const MUTATIONS = [
   { name: "stale_result_attaches", property: "input_ownership",
-    from: "if (state.micRequest !== request) {\n        stream.getTracks().forEach((track) => track.stop());",
-    to: "if (false) {\n        stream.getTracks().forEach((track) => track.stop());" },
+    from: "if (micRequest !== request) {\n          stream.getTracks().forEach((track) => track.stop());",
+    to: "if (false) {\n          stream.getTracks().forEach((track) => track.stop());" },
   { name: "stale_track_leaks", property: "superseded_cleanup",
-    from: "if (state.micRequest !== request) {\n        stream.getTracks().forEach((track) => track.stop());",
-    to: "if (state.micRequest !== request) {\n        void stream;" },
+    from: "if (micRequest !== request) {\n          stream.getTracks().forEach((track) => track.stop());",
+    to: "if (micRequest !== request) {\n          void stream;" },
   { name: "start_does_not_follow_latest", property: "start_contract",
-    from: "request = state.micRequest;\n        continue;", to: "break;" },
+    from: "request = micRequest;\n          continue;", to: "break;" },
   { name: "recover_does_not_fallback", property: "request_contract",
-    from: 'if (request.intent !== "recover" || !acquiredId) throw err;', to: "throw err;" },
+    from: 'if (intent !== "recover" || !acquiredId) throw err;', to: "throw err;" },
   { name: "selection_display_not_updated", property: "selection_display",
-    from: 'el.micSelect.value = found ? wanted : "";',
-    to: 'el.micSelect.value = state.micReady ? "mic-b" : (found ? wanted : "");' },
+    from: 'micSelect.value = found ? wanted : "";',
+    to: 'micSelect.value = micReady ? "mic-b" : (found ? wanted : "");' },
   { name: "fallback_notice_missing", property: "fallback_notice",
     from: 'notice = "前回選んだマイクを使えませんでした。既定のマイクを使います。";', to: 'notice = "";' },
   { name: "failed_selection_notice_missing", property: "selection_failure_notice",
