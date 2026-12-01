@@ -49,13 +49,13 @@ Traceback、外側監視の期限超過、破壊箇所の置換不一致、結�
 | `server/inference.py` | 結果型と `finish_cleanup` |
 | `server/pipeline.py` | `start`、`_run_warmup`、`feed_audio`、`_asr_worker`、`_process_segment`、`_publish_turn`、`drain`、`stop` |
 | `server/caption_delivery.py` | `warmup`、`publish`、`_mt_worker`、`_translate`、`drain`、`stop` |
-| `server/main.py` | 本番が ASR・MT に `ProcessInferenceRunner` を構築する契約。起動の配線を照合する |
+| `server/main.py`、`server/engines.py` | ASR・MT の選択と、生成関数を `ProcessInferenceRunner` へ渡す経路 |
 | `server/config.py`、`config.yaml` | 要求期限と独立した正・有限の `limits.inference_startup_timeout_s`。ASR・MTへ明示配線する |
 | `scripts/formal/lesson_liveness.py` | 再利用する音声入力・決定的計算・受信記録の代役 |
 | `scripts/formal/lesson_endurance.py` | 再利用する `pid_exists` のOS上の生存確認 |
 
 ```powershell
-git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server/inference_process.py server/inference.py server/pipeline.py server/caption_delivery.py server/main.py server/config.py config.yaml scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
+git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server/inference_process.py server/inference.py server/pipeline.py server/caption_delivery.py server/main.py server/engines.py server/config.py config.yaml scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
 ```
 
 世代の所有権、準備待ちの共有、await 境界、期限の起点、取消し、子プロセス回収との対応を確認する。

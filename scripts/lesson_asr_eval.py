@@ -33,7 +33,7 @@ from scripts.text_metrics import EditCounts, cer_counts  # noqa: E402
 from server.asr.base import ASREngine  # noqa: E402
 from server.audio.vad import Segment  # noqa: E402
 from server.config import AppConfig, SherpaConfig, load_config  # noqa: E402
-from server.main import build_asr_engine  # noqa: E402
+from server.engines import build_asr_engine  # noqa: E402
 
 SAMPLE_RATE = 16000
 

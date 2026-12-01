@@ -62,7 +62,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 | `server/pipeline.py`、`server/speaking.py` | `feed_audio`、`_stats_worker`、`_check_mic_silence`、`_refresh_speaking`、`SpeakingSignal` の点灯・消灯と警告の再通知 |
 | `server/audio/`、`server/asr_backlog.py`、`server/turn/` | PCMの端数・プリロール、有音と長い無音、`add_segment` と `on_boundary` が扱う保留中の節 |
 | `server/caption_delivery.py`、`server/caption_history.py`、`server/mt/cache.py`、`server/{roster,delivery,ws_protocol}.py` | 確定順、言語別の翻訳・配信、ソケットで受けるメッセージ |
-| `server/main.py`、`server/inference_process.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py` | 実音源照合のモデル構築、ASR に渡す波形、言語と訳文の対応 |
+| `server/main.py`、`server/engines.py`、`server/inference_process.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py` | 実音源照合のモデル構築、ASR に渡す波形、言語と訳文の対応 |
 | `scripts/formal/live_audio_gap*.py` と同ディレクトリの `lesson_audio_boundary{,_real}.py`、`lesson_endurance.py`、`lesson_liveness.py`、`morph_silence.py`、`silero_contract.py` | 入力台帳、時計、VAD の代役、モデル入力の観測、破壊と復元 |
 
 ```powershell

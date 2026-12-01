@@ -2,7 +2,7 @@
 
 存在チェックに加えて最小サイズを検証し、ダウンロード中断などによる
 不完全なモデルでの起動（warmup中の不可解なクラッシュ）を防ぐ。
-エンジンのファクトリ（server/main.py の build_*_engine）から呼ばれる。
+server/engines.py の build_asr_engine と build_mt_engine から呼ばれる。
 """
 
 from __future__ import annotations

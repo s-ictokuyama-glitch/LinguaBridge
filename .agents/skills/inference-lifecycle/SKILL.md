@@ -45,11 +45,11 @@ uv run --python 3.12.10 --no-project python -X utf8 -B scripts/formal/inference_
 | `server/inference.py` | InferenceRunner の既定 Executor、run の投入・Future接続・例外分類・取消し、stop の停止指定。直接の検証対象 |
 | `server/pipeline.py` | 同じASR runnerを使う warmup、途中認識、確定認識、停止。呼出側の照合のみ |
 | `server/caption_delivery.py` | 同じMT runnerを使う warmup、翻訳、停止。呼出側の照合のみ |
-| `server/main.py`、`server/asr/`、`server/config.py`、`config.yaml` | ASRの選択と各エンジンの warmup・transcribe の呼出契約。ソースで照合する |
+| `server/engines.py`、`server/asr/`、`server/config.py`、`config.yaml` | ASRの選択と各エンジンの warmup・transcribe の呼出契約。ソースで照合する |
 | `tests/unit/test_inference.py` | Executor の制御方式と通常テストとの対応 |
 
 ```powershell
-git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server/inference.py server/pipeline.py server/caption_delivery.py server/main.py server/asr/ server/config.py config.yaml tests/unit/test_inference.py
+git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server/inference.py server/pipeline.py server/caption_delivery.py server/main.py server/engines.py server/asr/ server/config.py config.yaml tests/unit/test_inference.py
 ```
 
 対応する実装が変わったら、Futureの状態遷移、待機のキャンセル伝播、Executorの直列性を照合する。通常版の全探索、実スレッド、全破壊の検出を確認した後で、同期コミットと基準結果を更新する。破壊の置換箇所が一致しなければ、新実装に合う破壊へ更新する。未確認の変更から同期を戻すときは `/maintain-formal-verification-skill` を使える。

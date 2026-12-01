@@ -882,7 +882,7 @@ def verify_llama_cpp(app: Path, python: Path) -> None:
 SELECTED_ENGINES_PROBE = """\
 import json, sys
 from server.config import load_config
-from server.main import build_asr_engine, build_mt_engine
+from server.engines import build_asr_engine, build_mt_engine
 config = load_config(sys.argv[1])
 asr = build_asr_engine(config)
 asr.warmup()

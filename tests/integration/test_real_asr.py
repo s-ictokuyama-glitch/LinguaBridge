@@ -144,7 +144,7 @@ class TestFasterWhisperEngine:
 def test_config_switch_to_kotoba_model():
     """受け入れ基準: 設定値（models.dir 配下のディレクトリ名）の変更のみで kotoba へ切替できる。"""
     from server.config import AsrConfig
-    from server.main import build_asr_engine
+    from server.engines import build_asr_engine
 
     config = AppConfig(
         asr=AsrConfig(engine="faster-whisper", model="kotoba-whisper-v2.0-faster")
@@ -195,7 +195,7 @@ class TestSherpaOnnxEngine:
 
     def test_config_selects_the_sherpa_engine(self):
         from server.config import AsrConfig
-        from server.main import build_asr_engine
+        from server.engines import build_asr_engine
 
         config = AppConfig(asr=AsrConfig(engine="sherpa"))
         engine = build_asr_engine(config)
@@ -236,7 +236,7 @@ class TestSherpaOnnxEngine:
 
     def test_silence_does_not_produce_a_known_hallucination(self):
         from server.config import AsrConfig
-        from server.main import build_asr_engine
+        from server.engines import build_asr_engine
 
         engine = build_asr_engine(AppConfig(asr=AsrConfig(engine="sherpa")))
         result = engine.transcribe(silence_pcm(3.0), 16000)

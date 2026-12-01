@@ -11,7 +11,9 @@ import pytest
 from tests.helpers import TEACHER_CODE, TestClient
 
 from server.config import AppConfig, AsrConfig, MtConfig, VadConfig
-from server.main import build_asr_engine, build_mt_engine, create_app
+from server.engines import build_asr_engine, build_mt_engine
+from server.main import create_app
+from server.publication import Publication
 from tests.conftest import JOIN_CODE
 from tests.helpers import chunks, silence_pcm
 from tests.net_guard import guard_network
@@ -78,7 +80,7 @@ def test_ops06_all_real_engine_combinations_deliver_en_and_zh() -> None:
                 assert type(mt_engine).__name__ == expected_types[mt_name]
 
                 app = create_app(
-                    config,
+                    config, Publication(config.server),
                     asr_engine=asr_engine,
                     mt_engine=mt_engine,
                     join_code=JOIN_CODE, teacher_code=TEACHER_CODE,

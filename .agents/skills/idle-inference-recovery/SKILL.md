@@ -70,7 +70,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 | 対象 | 変更時に照合する箇所 |
 |---|---|
 | `server/inference_process.py` | `_serve`、`_get_generation`、`_exchange`、`run`、`_retire`、`_dispose` の準備・要求・通信失敗・世代回収 |
-| `server/main.py`、`server/config.py`、`config.yaml` | `create_app` の認識・翻訳プロセスの構築、出荷モデル、morph、キャッシュ設定 |
+| `server/main.py`、`server/engines.py`、`server/config.py`、`config.yaml` | `create_app` の認識・翻訳プロセスの構築、出荷モデル、morph、キャッシュ設定 |
 | `server/connection.py`、`server/lesson.py`、`server/pipeline.py` | `receive`、`join`、`control`、`feed_audio`、`_process_segment`、`_publish_turn`、`drain` の順序 |
 | `server/caption_delivery.py`、`server/mt/cache.py`、`server/caption_history.py` | `confirm`、`publish`、`_translate`、`_process_mt_job` の採番、言語順、再利用、失敗後の次ジョブ |
 | `server/roster.py`、`server/delivery.py`、`server/ws_protocol.py` | 送信対象、接続別キューの排出、確定原文と字幕の受信形式 |

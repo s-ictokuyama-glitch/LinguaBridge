@@ -64,7 +64,7 @@ VAD やモデルの切替後、または実際の音声でだけ翻訳が再開�
 | `server/turn/`、`server/asr/hallucination.py` | 認識断片の採否、継続語尾と無音による確定 |
 | `server/caption_delivery.py`、`server/caption_history.py`、`server/mt/cache.py`、`server/{roster,delivery,ws_protocol}.py` | 採番、ライブ翻訳ジョブ、言語別送信とフレーム |
 | `scripts/formal/lesson_liveness.py` | 使用する `ControlledExecutor`、`Socket`、`Translation`、callback の進め方 |
-| `server/main.py`、`server/inference_process.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py`、`scripts/formal/{lesson_liveness_real,lesson_endurance}.py` | 実モデル照合の `create_app`、推論プロセス、受信Socketと子プロセス終了判定 |
+| `server/main.py`、`server/engines.py`、`server/inference_process.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py`、`scripts/formal/{lesson_liveness_real,lesson_endurance}.py` | 実モデル照合の `create_app`、推論プロセス、受信Socketと子プロセス終了判定 |
 
 ```powershell
 git diff 11deec4a2877913d210351e83b57d6134ca20858 -- config.yaml server scripts/formal/lesson_liveness.py scripts/formal/lesson_liveness_real.py scripts/formal/lesson_endurance.py scripts/make_fixture_audio.ps1
