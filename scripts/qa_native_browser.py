@@ -431,7 +431,6 @@ def live_screens(browser, *, scenario="", lan_ip=None, evidence_dir=None):
         config.server.cert_dir = temporary_cert_dir.name
         assert not config.server.cert_path().exists()
         assert not config.server.key_path().exists()
-        assert not config.server.tls_ready()
     if scenario == "native_local_only_lesson_path":
         temporary_recording_dir = TemporaryDirectory(
             prefix="linguabridge-qa-recording-", dir=ROOT / "docs" / "qa"
@@ -473,6 +472,8 @@ def live_screens(browser, *, scenario="", lan_ip=None, evidence_dir=None):
     port = listener.getsockname()[1]
     config.server.http_port = port
     publication = Publication(config.server, requested_ip=lan_ip)
+    if scenario == "native_http_audio_worklet":
+        assert not publication.https_available
     app = create_app(config, publication, asr_engine=asr, mt_engine=mt, join_code=JOIN_CODE)
     server = uvicorn.Server(uvicorn.Config(app, host=bind_host, port=port, log_level="error", access_log=False))
     thread_errors = []
@@ -493,7 +494,7 @@ def live_screens(browser, *, scenario="", lan_ip=None, evidence_dir=None):
     if scenario == "native_http_audio_worklet":
         screens.settings["server"] = {
             "certificate_fixture": "temporary-empty-directory",
-            "tls_ready": config.server.tls_ready(),
+            "tls_ready": publication.https_available,
         }
     elif lan_scenario:
         screens.settings["server"] = {

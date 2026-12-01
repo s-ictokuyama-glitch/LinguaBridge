@@ -3,113 +3,96 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
-import signal
 import sys
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from cryptography import x509
-from tests.helpers import TEACHER_CODE, TestClient
-import uvicorn
 
-import scripts.make_cert as make_cert
+from scripts import make_cert
+from server import main as server_main, network, serving
 from server.asr.fake_engine import FakeASREngine
-from server.config import AppConfig, ServerConfig
-from server.main import create_app
+from server.config import ServerConfig
 from server.mt.fake_engine import FakeTranslationEngine
-import server.main as server_main
+from server.publication import Publication
 from tests.conftest import JOIN_CODE, make_ws_test_config
+from tests.helpers import TestClient
 
 
-def test_teacher_info_recomputes_join_url_from_current_ip_port_and_code(
-    monkeypatch: pytest.MonkeyPatch,
+def test_teacher_info_publishes_startup_ip_port_and_code_until_network_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """IP は固定キャッシュせず、現在値・設定ポート・4桁コードを毎回組み立てる。"""
-
+    addresses = [network.InterfaceAddress("Wi-Fi", "192.168.10.23", True, "physical")]
+    monkeypatch.setattr(network, "list_addresses", lambda: addresses)
     config = make_ws_test_config()
-    config.server.http_port = 18080
-    app = create_app(
+    config.server = ServerConfig(http_port=18080, cert_dir=str(tmp_path))
+    app = server_main.create_app(
         config,
+        Publication(config.server),
         asr_engine=FakeASREngine(),
         mt_engine=FakeTranslationEngine(["en", "zh"]),
         join_code=JOIN_CODE,
     )
-    addresses = iter(("192.168.10.23", "192.168.77.41"))
-    monkeypatch.setattr(server_main, "get_lan_ip", lambda: next(addresses))
 
     with TestClient(app, base_url="http://127.0.0.1") as client:
-        first = client.get("/api/teacher-info").json()
-        second = client.get("/api/teacher-info").json()
+        first = client.get("/api/teacher-info")
+        assert first.status_code == 200
+        assert first.json()["code"] == JOIN_CODE
+        assert len(JOIN_CODE) == 4 and JOIN_CODE.isdigit()
+        assert first.json()["join_url"] == f"http://192.168.10.23:18080/?code={JOIN_CODE}"
 
-    assert first["code"] == second["code"] == JOIN_CODE
-    assert len(first["code"]) == 4 and first["code"].isdigit()
-    assert first["join_url"] == f"http://192.168.10.23:18080/?code={JOIN_CODE}"
-    assert second["join_url"] == f"http://192.168.77.41:18080/?code={JOIN_CODE}"
+        addresses[:] = [network.InterfaceAddress("Wi-Fi", "192.168.77.41", True, "physical")]
+        changed = client.get("/api/teacher-info")
+        assert changed.status_code == 503
+        assert "join_url" not in changed.json()
 
 
 def test_tls_ready_serves_http_and_https_and_opens_secure_teacher_page(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """証明書が揃うと、生徒HTTPと先生HTTPSを同時に待受ける。"""
+    """有効な証明書で生徒HTTPと先生HTTPSを同時に待ち受ける。"""
 
-    cert_dir = tmp_path / "certs"
-    cert_dir.mkdir()
-    (cert_dir / "cert.pem").write_text("isolated test certificate", encoding="ascii")
-    (cert_dir / "key.pem").write_text("isolated test key", encoding="ascii")
+    ip = "192.0.2.10"
+    monkeypatch.setattr(network, "list_addresses", lambda: [
+        network.InterfaceAddress("Wi-Fi", ip, True, "physical"),
+    ])
+    cert_path, key_path = tmp_path / "cert.pem", tmp_path / "key.pem"
+    make_cert.generate(cert_path, key_path, ip=ip)
     config = make_ws_test_config()
-    config.server = ServerConfig(http_port=18008, https_port=18448, cert_dir=str(cert_dir))
-    pipeline = object()
-    app = SimpleNamespace(state=SimpleNamespace(pipeline=pipeline))
-    configured: list[dict[str, object]] = []
-    served: list[object] = []
-    opened: list[tuple[object, str]] = []
+    config.server = ServerConfig(http_port=18008, https_port=18448, cert_dir=str(tmp_path))
+    publication = Publication(config.server)
+    app = server_main.create_app(
+        config, publication,
+        asr_engine=FakeASREngine(), mt_engine=FakeTranslationEngine(["en", "zh"]),
+    )
 
-    def fake_config(candidate_app: object, **kwargs: object) -> object:
-        item = {"app": candidate_app, **kwargs}
-        configured.append(item)
-        return SimpleNamespace(**item)
+    wait = AsyncMock()
+    open_page = AsyncMock()
 
-    class FakeServer:
-        def __init__(self, candidate_config: object) -> None:
-            self.config = candidate_config
-            self.should_exit = False
-            self.install_signal_handlers = lambda: None
+    @asynccontextmanager
+    async def start_listeners(candidate_app, specs, *, before_shutdown, on_ready):
+        assert candidate_app is app
+        assert specs == [
+            serving.ListenerSpec("0.0.0.0", 18008, lifespan=True),
+            serving.ListenerSpec(
+                "0.0.0.0", 18448, tls=serving.TLSFiles(cert_path, key_path),
+            ),
+        ]
+        assert before_shutdown == app.state.lesson.shutdown
+        await on_ready()
+        yield SimpleNamespace(wait=wait)
 
-        async def serve(self) -> None:
-            served.append(self.config)
-            await asyncio.sleep(0)
+    monkeypatch.setattr(serving, "start_listeners", start_listeners)
+    monkeypatch.setattr(server_main, "_open_teacher_page_when_ready", open_page)
 
-    async def fake_open(candidate_pipeline: object, url: str) -> None:
-        opened.append((candidate_pipeline, url))
+    asyncio.run(server_main._serve(app, open_browser=True))
 
-    monkeypatch.setattr(uvicorn, "Config", fake_config)
-    monkeypatch.setattr(uvicorn, "Server", FakeServer)
-    monkeypatch.setattr(signal, "signal", lambda *_args: None)
-    monkeypatch.setattr(server_main, "_open_teacher_page_when_ready", fake_open)
-
-    asyncio.run(server_main._serve(app, config, open_browser=True))
-
-    assert config.server.tls_ready() is True
-    assert configured == [
-        {
-            "app": app,
-            "host": "0.0.0.0",
-            "port": 18008,
-            "log_level": "info",
-        },
-        {
-            "app": app,
-            "host": "0.0.0.0",
-            "port": 18448,
-            "log_level": "warning",
-            "lifespan": "off",
-            "ssl_certfile": str(cert_dir / "cert.pem"),
-            "ssl_keyfile": str(cert_dir / "key.pem"),
-        },
-    ]
-    assert len(served) == 2
-    assert opened == [(pipeline, "https://127.0.0.1:18448/teacher")]
+    assert publication.https_available is True
+    wait.assert_awaited_once()
+    open_page.assert_awaited_once_with(app.state.pipeline, f"https://{ip}:18448/teacher")
 
 
 def test_ops08_does_not_advertise_https_lan_url_when_certificate_san_is_stale(
@@ -118,14 +101,12 @@ def test_ops08_does_not_advertise_https_lan_url_when_certificate_san_is_stale(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A certificate for an old DHCP address cannot secure the current LAN URL."""
-
     issued_for_ip = "192.0.2.10"
     current_ip = "192.0.2.11"
     cert_dir = tmp_path / "certs"
     cert_path = cert_dir / "cert.pem"
     key_path = cert_dir / "key.pem"
-    monkeypatch.setattr(make_cert, "get_lan_ip", lambda: issued_for_ip)
-    make_cert.generate(cert_path, key_path)
+    make_cert.generate(cert_path, key_path, ip=issued_for_ip)
 
     certificate = x509.load_pem_x509_certificate(cert_path.read_bytes())
     san = certificate.extensions.get_extension_for_class(
@@ -135,36 +116,21 @@ def test_ops08_does_not_advertise_https_lan_url_when_certificate_san_is_stale(
     assert issued_for_ip in san_ips
     assert current_ip not in san_ips
 
-    config = AppConfig(
-        server=ServerConfig(
-            http_port=18008,
-            https_port=18448,
-            cert_dir=str(cert_dir),
-        )
-    )
-    app = SimpleNamespace(
-        state=SimpleNamespace(lesson=SimpleNamespace(join_code=JOIN_CODE, teacher_code=TEACHER_CODE))
-    )
-
-    async def fake_serve(
-        _candidate_app: object,
-        _candidate_config: AppConfig,
-        *,
-        open_browser: bool,  # noqa: ARG001
-    ) -> None:
-        return None
-
+    config = make_ws_test_config()
+    config.asr.engine = "fake"
+    config.mt.engine = "fake"
+    config.server = ServerConfig(http_port=18008, https_port=18448, cert_dir=str(cert_dir))
+    monkeypatch.setattr(network, "list_addresses", lambda: [
+        network.InterfaceAddress("Wi-Fi", current_ip, True, "physical"),
+    ])
     monkeypatch.setattr(sys, "argv", ["server/main.py", "--config", "isolated.yaml"])
-    monkeypatch.setattr(server_main, "load_config", lambda _: config)
-    monkeypatch.setattr(server_main, "create_app", lambda _: app)
-    monkeypatch.setattr(server_main, "get_lan_ip", lambda: current_ip)
-    monkeypatch.setattr(server_main, "_serve", fake_serve)
+    monkeypatch.setattr(server_main, "load_config", lambda *args, **kwargs: config)
+    serve = AsyncMock()
+    monkeypatch.setattr(server_main, "_serve", serve)
 
     server_main.main()
 
     output = capsys.readouterr().out
-    stale_url = f"https://{current_ip}:{config.server.https_port}/teacher"
-    assert stale_url not in output, (
-        "OPS-08 violation: the advertised HTTPS teacher URL uses the current "
-        "LAN IP even though that IP is absent from the certificate SAN"
-    )
+    serve.assert_awaited_once()
+    assert f"http://127.0.0.1:{config.server.http_port}/teacher" in output
+    assert f"https://{current_ip}:{config.server.https_port}/teacher" not in output
