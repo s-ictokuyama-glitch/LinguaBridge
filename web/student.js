@@ -337,17 +337,14 @@ function showCaption(msg, { kind, index }) {
   time.className = "time";
   time.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   card.append(time);
+  const previousTop = !state.following && ref ? ref.getBoundingClientRect().top : null;
   el.cards.insertBefore(card, ref);
   if (state.following) {
     // 追従中のみ自動スクロール（上スクロールで停止、「最新へ」で復帰）
     scrollToLatest();
-  } else if (ref !== null) {
-    // 履歴を読んでいる最中に視界より上へ挿入された場合のジャンプ補正
-    // （iOS Safari は scroll anchoring 非対応）
-    const containerTop = el.cards.getBoundingClientRect().top;
-    if (card.getBoundingClientRect().bottom <= containerTop) {
-      el.cards.scrollTop += card.offsetHeight + 10; // 10 = カード間のgap
-    }
+  } else if (previousTop !== null && previousTop <= el.cards.getBoundingClientRect().top) {
+    // ブラウザーの自動補正後も残るずれだけを戻し、読んでいた行を同じ位置に保つ。
+    el.cards.scrollTop += ref.getBoundingClientRect().top - previousTop;
   }
 }
 
