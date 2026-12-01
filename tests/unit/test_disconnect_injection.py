@@ -524,3 +524,61 @@ def test_replay_producer_guard_rejects_stable_disk_b_after_imported_a(
 
     with pytest.raises(PerformanceEvidenceError, match="changed"):
         replay._assert_producer_modules_current()
+
+
+def test_custom_replay_config_reaches_the_sealed_measurement(monkeypatch, tmp_path):
+    work = tmp_path / "run"
+    source = tmp_path / "comparison.yaml"
+    source.write_text(
+        "turn: {strategy: simple}\n"
+        "mt: {engine: nllb, cache_size: 0, hy_mt2: {temperature: 0.7}}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        sys, "argv",
+        ["replay_client.py", "--out-dir", str(work), "--config", str(source),
+         "--engine", "hy-mt2", "--port", "9191"],
+    )
+    monkeypatch.setattr(replay, "_assert_producer_modules_current", lambda: None)
+    monkeypatch.setattr(replay, "system_info", lambda: {"date": "2026-09-09"})
+    monkeypatch.setattr(replay, "build_report", lambda *_: "report")
+    calls = []
+
+    def begin(path, *, effective_configs, arguments, **kwargs):
+        assert path == work
+        assert arguments.no_config_update
+        calls.append(("begin", list(effective_configs)))
+        return work / "source-manifest.json"
+
+    def measure(engine, args, scratch, config, *, source_manifest):
+        assert source_manifest == work / "source-manifest.json"
+        assert engine == "hy-mt2"
+        actual = replay.load_config(config)
+        assert actual.turn.strategy == "simple"
+        assert actual.mt.cache_size == 0
+        assert actual.mt.hy_mt2.temperature == 0.7
+        assert actual.mt.engine == engine
+        assert actual.server.http_port == 9191
+        calls.append(("measure", [config]))
+        return {
+            "engine": engine,
+            "effective_config": config.relative_to(work).as_posix(),
+            "verdict": {"passed": True, "reasons": []},
+        }
+
+    def complete(manifest, *, primary_report, effective_configs, **kwargs):
+        configs = list(effective_configs)
+        report = json.loads(primary_report.read_text(encoding="utf-8"))
+        assert work / report["results"][0]["effective_config"] == configs[0]
+        calls.append(("complete", configs))
+
+    def unexpected_update(engine):
+        pytest.fail(f"custom config measurement changed the default engine: {engine}")
+
+    monkeypatch.setattr(replay, "begin_performance_run", begin)
+    monkeypatch.setattr(replay, "run_engine_test", measure)
+    monkeypatch.setattr(replay, "complete_performance_run", complete)
+    monkeypatch.setattr(replay, "update_config_default", unexpected_update)
+    assert replay.main() == 0
+    effective = [work / "_work" / "accept-hy-mt2.yaml"]
+    assert calls == [("begin", effective), ("measure", effective), ("complete", effective)]

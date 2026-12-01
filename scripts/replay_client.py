@@ -238,7 +238,7 @@ from scripts.performance_evidence import (  # noqa: E402
     recheck_performance_run_state,
     require_qualified_producer_bootstrap,
 )
-from server.config import load_config  # noqa: E402
+from server.config import AppConfig, load_config  # noqa: E402
 from server.ws_protocol import (  # noqa: E402
     AsrFinal,
     Caption,
@@ -1140,13 +1140,17 @@ def write_config(
     partial: bool | None = None,
     langs: list[str] | None = None,
     mt_cache_size: int | None = None,
+    *,
+    base_config: AppConfig | None = None,
 ) -> Path:
     """試験用の config を書き出す。
 
     `asr_engine` は #28 の ASR A/B 用、`partial` は #29 の partial A/B 用、
     `langs` は #32 のスケーリング試験用（いずれも None なら config.yaml のまま）。
     """
-    base = load_config(ROOT / "config.yaml").model_dump()
+    if base_config is None:
+        base_config = load_config(ROOT / "config.yaml")
+    base = base_config.model_dump()
     base["server"]["http_port"] = port
     base["mt"]["engine"] = engine
     if asr_engine:
@@ -1775,6 +1779,7 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=ACCEPT_PORT)
     parser.add_argument("--drain-seconds", type=float, default=20)
     parser.add_argument("--out-dir", default=str(ROOT / "docs" / "accept"))
+    parser.add_argument("--config", type=Path, help="試験の元設定（指定時は設定を更新しない）")
     parser.add_argument("--no-config-update", action="store_true", help="合格構成をconfigへ反映しない")
     args = parser.parse_args()
     # "on"/"off" → bool/None（None なら config.yaml の値のまま）
@@ -1783,7 +1788,9 @@ def main() -> int:
 
     out_dir = Path(args.out_dir)
     ensure_new_performance_run(out_dir)
-    default_engine = load_config(ROOT / "config.yaml").mt.engine
+    base_config = load_config(args.config or ROOT / "config.yaml")
+    args.no_config_update = args.no_config_update or args.config is not None
+    default_engine = base_config.mt.engine
     if args.engine:
         engines = [args.engine]
     else:
@@ -1802,6 +1809,7 @@ def main() -> int:
             args.partial,
             args.langs,
             args.mt_cache_size,
+            base_config=base_config,
         )
         for engine in engines
     }
