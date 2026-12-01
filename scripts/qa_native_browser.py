@@ -382,7 +382,8 @@ class Screens:
         self.contexts.append(context)
         if self.evidence_dir is not None:
             context.tracing.start(screenshots=True, snapshots=True, sources=True)
-        context.add_init_script(("" if native_media else MEDIA_ONLY) + NATIVE_TRACE)
+        capture_trace = (ROOT / "scripts/qa_teacher_capture.js").read_text(encoding="utf-8")
+        context.add_init_script(("" if native_media else MEDIA_ONLY) + NATIVE_TRACE + capture_trace)
         page = context.new_page()
         self.pages.append(page)
         page.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -541,13 +542,13 @@ def audio(teacher, key=2000, *, close=True, direct=False):
       for (let frame=0; frame<frames; frame++) {
         const pcm = new Int16Array(1600).fill(frame<6 ? key : 0);
         if (direct) state.ws.send(pcm.buffer);
-        else state.workletNode.port.onmessage({data:pcm.buffer});
+        else qaCapture.worklet.port.onmessage({data:pcm.buffer});
       }
     }""", {"key": key, "frames": 18 if close else 6, "direct": direct})
 
 
 def audio_frames(teacher, frames):
-    teacher.evaluate("frames=>{for(const key of frames){const pcm=new Int16Array(1600).fill(key);state.workletNode.port.onmessage({data:pcm.buffer})}}", frames)
+    teacher.evaluate("frames=>{for(const key of frames){const pcm=new Int16Array(1600).fill(key);qaCapture.worklet.port.onmessage({data:pcm.buffer})}}", frames)
 
 
 def partial_on(screens):
@@ -596,7 +597,7 @@ def teacher_disconnect_resume(screens):
     expect(student.locator("#session-banner")).to_have_text("Paused")
     expect(student.locator("#cards .card")).to_have_count(1)
     expect(student.locator("#speaking-indicator")).to_be_hidden()
-    assert teacher.evaluate("state.micReady")
+    assert teacher.evaluate("Boolean(qaCapture.stream)")
     teacher.evaluate("qaHeldTimers.shift().fn()")
     expect(student.locator("#session-banner")).to_have_text("Live")
     expect(teacher.locator("#session-state")).to_have_text("配信中")
@@ -695,7 +696,7 @@ def mic_denied_retry_delivery(screens):
     expect(teacher.locator("#session-state")).to_have_text("未開始")
     expect(teacher.locator("#start-btn")).to_be_enabled()
     assert teacher.evaluate("state.sessionState") == "idle"
-    assert not teacher.evaluate("state.micReady")
+    assert not teacher.evaluate("Boolean(qaCapture.stream)")
     assert teacher.evaluate("qa.micCalls.length") == 1
     assert screens.lesson.state == "idle"
 
@@ -705,7 +706,7 @@ def mic_denied_retry_delivery(screens):
     teacher.locator("#start-btn").click()
     expect(teacher.locator("#session-state")).to_have_text("配信中")
     expect(student.locator("#session-banner")).to_have_text("Live")
-    assert teacher.evaluate("state.micReady")
+    assert teacher.evaluate("Boolean(qaCapture.stream)")
     assert teacher.evaluate("qa.micCalls.length") == 2
     audio(teacher)
     expect(student.locator("#cards .text")).to_have_text(
@@ -732,9 +733,9 @@ def http_native_media(screens):
     expect(teacher.locator("#session-state")).to_have_text("配信中")
     teacher.wait_for_function("qaNativeSent.filter(x=>x.binary).length>=10", timeout=10000)
     observed = teacher.evaluate("""({
-      secure:window.isSecureContext, micReady:state.micReady,
-      audioState:state.audioCtx.state, sampleRate:state.audioCtx.sampleRate,
-      tracks:state.micStream.getAudioTracks().map(t=>({state:t.readyState,label:t.label})),
+      secure:window.isSecureContext, micReady:Boolean(qaCapture.stream),
+      audioState:qaCapture.context.state, sampleRate:qaCapture.context.sampleRate,
+      tracks:qaCapture.stream.getAudioTracks().map(t=>({state:t.readyState,label:t.label})),
       frameSizes:[...new Set(qaNativeSent.filter(x=>x.binary).map(x=>x.bytes))],
       binary_frame_count:qaNativeSent.filter(x=>x.binary).length
     })""")
@@ -782,7 +783,7 @@ def teacher_replacement(screens):
     start.click()
     expect(replacement.locator("#mic-status")).to_have_text("マイク取得済み。")
     expect(start).to_be_disabled()
-    observed = replacement.evaluate("({micReady:state.micReady,worklet:!!state.workletNode,startDisabled:el.startBtn.disabled})")
+    observed = replacement.evaluate("({micReady:Boolean(qaCapture.stream),worklet:!!qaCapture.worklet,startDisabled:el.startBtn.disabled})")
     assert observed["micReady"] and observed["worklet"], f"配信中表示だが新先生の音声経路が未準備: {observed}"
     audio(replacement, 1000)
     expect(student.locator("#cards .card")).to_have_count(2)
@@ -1419,6 +1420,7 @@ def _evidence_sources() -> tuple[Path, ...]:
         *_evidence_tree_files(ROOT / "web"),
         Path(__file__),
         ROOT / "scripts/qa_browser.py",
+        ROOT / "scripts/qa_teacher_capture.js",
         ROOT / "scripts/qa_evidence_manifest.py",
         ROOT / "scripts/story_tracker.py",
         ROOT / "tests/conftest.py",

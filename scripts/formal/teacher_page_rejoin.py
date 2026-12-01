@@ -44,7 +44,7 @@ CARD_ROWS = """cards => cards.map(card => {
   return [Number(card.dataset.seq), card.querySelector(".ja").textContent, text.lang, text.textContent];
 })"""
 CAPTURE = """() => ({ui: document.body.dataset.state, joined: state.joined,
-  context: state.audioCtx?.state ?? null, track: state.micStream?.getAudioTracks()[0]?.readyState ?? null,
+  context: qaCapture.context?.state ?? null, track: qaCapture.stream?.getAudioTracks()[0]?.readyState ?? null,
   startEnabled: !document.querySelector("#start-btn").disabled, voiced: probe.voiced, packets: probe.packets})"""
 
 
@@ -144,9 +144,9 @@ async def exercise(room, case):
         await teacher.locator("#pause-btn").click()
         await teacher.wait_for_function("document.body.dataset.state === 'paused'")
     if media == "suspended":
-        await teacher.evaluate("state.audioCtx.suspend()")
+        await teacher.evaluate("qaCapture.context.suspend()")
     elif media == "ended":
-        await teacher.evaluate("state.micStream.getAudioTracks().forEach(track => track.stop())")
+        await teacher.evaluate("qaCapture.stream.getAudioTracks().forEach(track => track.stop())")
 
     old = teacher
     if route == "reload":
@@ -180,8 +180,8 @@ async def exercise(room, case):
         await teacher.locator("#start-btn").click()
         try:
             await teacher.wait_for_function("""previous => document.body.dataset.state === 'live'
-                && state.audioCtx?.state === 'running'
-                && state.micStream?.getAudioTracks().some(track => track.readyState === 'live')
+                && qaCapture.context?.state === 'running'
+                && qaCapture.stream?.getAudioTracks().some(track => track.readyState === 'live')
                 && probe.packets > previous""", arg=state["packets"], timeout=5000)
         except BrowserTimeout:
             failures.append("resume_input")
@@ -227,6 +227,7 @@ async def run_case(browser, case, web_dir, real, models, inputs):
         async def context():
             ctx = await browser.new_context()
             stack.push_async_callback(ctx.close)
+            await ctx.add_init_script(path=ROOT / "scripts/qa_teacher_capture.js")
             await ctx.add_init_script(path=Path(__file__).with_name("teacher_rejoin_media.js"))
             return ctx
 

@@ -125,7 +125,7 @@ MUTATIONS = (
     ("initial_context_never_resumed", "initial", "capture_liveness", "web/teacher.js",
      "await ctx.resume();", "// injected: leave the initial context suspended"),
     ("suspended_context_never_resumed", "resume_suspended", "capture_liveness", "web/teacher.js",
-     "await state.audioCtx.resume();", "void 0;"),
+     "await audioCtx.resume();", "void 0;"),
     ("ended_track_never_reacquired", "resume_ended", "capture_liveness", "web/teacher.js",
      'request = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");', 'request = null;'),
     ("audio_sent_while_paused", "paused", "inactive_quiet", "web/teacher.js",

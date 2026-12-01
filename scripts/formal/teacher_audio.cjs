@@ -203,6 +203,9 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
     }
   }
 
+  const captureContext = () => contexts.at(-1);
+  const captureStream = () => captureContext()?.sources.find((source) => source.target)?.stream;
+
   return {
     observed, state, pump,
     async click(action) {
@@ -211,14 +214,14 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
       await button.emit("click");
     },
     async fault(operation) {
-      if (operation === "suspend") await state().audioCtx.suspend();
-      else state().micStream.getAudioTracks().forEach((track) => track.stop());
+      if (operation === "suspend") await captureContext().suspend();
+      else captureStream().getAudioTracks().forEach((track) => track.stop());
     },
     snapshot() {
-      const current = state();
-      return { audio_state: current.audioCtx?.state || null,
-        tracks: current.micStream?.getAudioTracks().map((track) => track.readyState) || [],
-        mic_ready: current.micReady, session_state: current.sessionState,
+      const input = captureStream();
+      return { audio_state: captureContext()?.state || null,
+        tracks: input?.getAudioTracks().map((track) => track.readyState) || [],
+        mic_ready: Boolean(input), session_state: state().sessionState,
         packets: observed.packets, nonzero_packets: observed.nonzero,
         matching_packets: observed.matching, frame_sizes: [...observed.sizes] };
     },

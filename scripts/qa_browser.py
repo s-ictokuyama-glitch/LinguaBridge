@@ -285,8 +285,7 @@ const rememberMicPermission=()=>{
   qa.micPermissionGranted=true;
   try{sessionStorage.setItem('qa_mic_permission','1');}catch{}
 };
-const media={
- addEventListener(){},
+const media=Object.assign(new EventTarget(),{
  enumerateDevices:async()=>qa.devices.map(d=>({...d,label:hasMicPermission() ? d.label : ''})),
  getUserMedia:async constraints=>{ qa.micCalls.push(constraints);
    const requested=constraints.audio.deviceId?.exact || '';
@@ -308,7 +307,7 @@ const media={
    if(qa.failDevice && requested) throw new DOMException('device unavailable','NotReadableError');
    return makeStream();
  }
-};
+});
 Object.defineProperty(navigator,'mediaDevices',{value:media,configurable:true});
 window.AudioContext=class {
  constructor(){ this.state='suspended'; this.destination={}; this.audioWorklet={addModule:async()=>{}}; }
@@ -322,7 +321,7 @@ window.AudioContext=class {
  createGain(){return {gain:{value:1},connect(){}};}
 };
 window.AudioWorkletNode=class {
- constructor(){this.port={postMessage(){},close(){}};} connect(){} disconnect(){}
+ constructor(){this.port={postMessage(){},close(){}};qa.worklet=this;} connect(){} disconnect(){}
 };
 """
 
@@ -836,22 +835,25 @@ def test_mic_list(page):
 
     page.locator("#mic-select").select_option("mic-a")
     expect(page.locator("#mic-status")).to_have_text("マイクを切り替えました。")
-    selected = page.evaluate("""()=>({
-      requested:qa.micCalls.at(-1).audio.deviceId.exact,
-      streamDevice:state.micStream.deviceId,
-      sourceDevice:state.micSource.stream.deviceId,
-      sourceConnected:state.micSource.connected,
-      sourceTarget:state.micSource.connectedTo === state.workletNode,
-      stateDevice:state.micDeviceId,
-      selected:el.micSelect.value,
-    })""")
+    selected = page.evaluate("""() => {
+      const source = qa.sources.find(source => source.connected);
+      return {
+        requested:qa.micCalls.at(-1).audio.deviceId.exact,
+        streamDevice:qa.streams.at(-1).deviceId,
+        sourceDevice:source.stream.deviceId,
+        sourceConnected:source.connected,
+        sourceTarget:source.connectedTo === qa.worklet,
+        savedDevice:localStorage.getItem("lb_mic_device_id"),
+        selected:el.micSelect.value,
+      };
+    }""")
     assert selected == {
         "requested": "mic-a",
         "streamDevice": "mic-a",
         "sourceDevice": "mic-a",
         "sourceConnected": True,
         "sourceTarget": True,
-        "stateDevice": "mic-a",
+        "savedDevice": "mic-a",
         "selected": "mic-a",
     }
 
@@ -863,7 +865,7 @@ def test_mic_persist(page):
     expect(page.locator("#mic-status")).to_have_text("マイクを切り替えました。")
     page.reload()
     expect(page.locator("#mic-select")).to_have_value("mic-a")
-    page.evaluate("qa.devices=qa.devices.filter(d=>d.deviceId!=='mic-a'); refreshMicList()")
+    page.evaluate("qa.devices=qa.devices.filter(d=>d.deviceId!=='mic-a'); navigator.mediaDevices.dispatchEvent(new Event('devicechange'))")
     expect(page.locator("#mic-notice")).to_contain_text("見つかりません")
     expect(page.locator("#mic-select")).to_have_value("")
 
@@ -875,44 +877,44 @@ def test_mic_failure(page):
     assert page.evaluate("qa.streams.length") == 1
     assert page.evaluate("qa.streams[0].track.stopped") is False
     assert page.evaluate("qa.sources[0].connected") is True
-    assert page.evaluate("qa.sources[0].connectedTo === state.workletNode") is True
+    assert page.evaluate("qa.sources[0].connectedTo === qa.worklet") is True
 
     page.evaluate("qa.deferNextMic=true")
     page.locator("#mic-select").select_option("mic-a")
     page.wait_for_function("qa.pendingMic?.requested === 'mic-a'")
     assert page.evaluate("qa.streams[0].track.stopped") is False
-    assert page.evaluate("state.micStream === qa.streams[0]") is True
+    assert page.evaluate("qa.sources.find(source=>source.connected).stream === qa.streams[0]") is True
     assert page.evaluate("qa.sources[0].connected") is True
-    assert page.evaluate("state.micDeviceId") == ""
+    assert page.evaluate("localStorage.getItem('lb_mic_device_id')") == ""
     page.evaluate("qa.pendingMic.resolve()")
     expect(page.locator("#mic-status")).to_have_text("マイクを切り替えました。")
-    page.wait_for_function("state.micDeviceId === 'mic-a'")
+    page.wait_for_function("localStorage.getItem('lb_mic_device_id') === 'mic-a'")
     assert page.evaluate("qa.streams.length") == 2
     assert page.evaluate("qa.streams[0].track.stopped") is True
     assert page.evaluate("qa.streams[1].track.stopped") is False
-    assert page.evaluate("state.micStream === qa.streams[1]") is True
+    assert page.evaluate("qa.sources.find(source=>source.connected).stream === qa.streams[1]") is True
     assert page.evaluate("qa.sources[0].connected") is False
     assert page.evaluate("qa.sources[1].connected") is True
-    assert page.evaluate("qa.sources[1].connectedTo === state.workletNode") is True
+    assert page.evaluate("qa.sources[1].connectedTo === qa.worklet") is True
 
     page.evaluate("qa.deferNextMic=true")
     page.locator("#mic-select").select_option("mic-b")
     page.wait_for_function("qa.pendingMic?.requested === 'mic-b'")
     assert page.evaluate("qa.streams[1].track.stopped") is False
-    assert page.evaluate("state.micStream === qa.streams[1]") is True
+    assert page.evaluate("qa.sources.find(source=>source.connected).stream === qa.streams[1]") is True
     assert page.evaluate("qa.sources[1].connected") is True
-    assert page.evaluate("state.micDeviceId") == "mic-a"
+    assert page.evaluate("localStorage.getItem('lb_mic_device_id')") == "mic-a"
     page.evaluate("qa.pendingMic.reject('NotReadableError')")
     expect(page.locator("#mic-notice")).to_contain_text("NotReadableError")
     expect(page.locator("#mic-notice")).to_contain_text("前のマイクのまま")
     expect(page.locator("#mic-select")).to_have_value("mic-a")
     assert page.evaluate("qa.streams.length") == 2
     assert page.evaluate("qa.streams[1].track.stopped") is False
-    assert page.evaluate("state.micStream === qa.streams[1]") is True
-    assert page.evaluate("state.micDeviceId") == "mic-a"
+    assert page.evaluate("qa.sources.find(source=>source.connected).stream === qa.streams[1]") is True
+    assert page.evaluate("localStorage.getItem('lb_mic_device_id')") == "mic-a"
     assert page.evaluate("qa.sources.length") == 2
     assert page.evaluate("qa.sources[1].connected") is True
-    assert page.evaluate("qa.sources[1].connectedTo === state.workletNode") is True
+    assert page.evaluate("qa.sources[1].connectedTo === qa.worklet") is True
 
 
 @case("MIC-04", "microphone_meter", "teacher")
@@ -937,11 +939,11 @@ def test_worklet(page):
         assert 19<=len(result["sizes"])<=20 and set(result["sizes"])=={1600}
         assert result["values"]
     page.locator("#start-btn").click()
-    page.evaluate("state.workletNode.port.onmessage({data:new Int16Array(1600).buffer})")
+    page.evaluate("qa.worklet.port.onmessage({data:new Int16Array(1600).buffer})")
     assert page.evaluate("qa.sent.at(-1).audioBytes")==3200
     page.locator("#pause-btn").click()
     before=page.evaluate("qa.sent.length")
-    page.evaluate("state.workletNode.port.onmessage({data:new Int16Array(1600).buffer})")
+    page.evaluate("qa.worklet.port.onmessage({data:new Int16Array(1600).buffer})")
     assert page.evaluate("qa.sent.length")==before
 
 

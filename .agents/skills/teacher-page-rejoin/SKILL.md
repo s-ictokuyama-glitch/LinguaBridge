@@ -68,10 +68,10 @@ Silero、Haas ONNX int8、Hy-MT2 と Playwright が入った開発環境を使�
 
 | 対象 | 照合点 |
 |---|---|
-| `web/teacher.js` の `connect`、`handleMessage`、`applySessionState`、`setButtons`、`ensureMic`、`replaceAudioWorklet` と `web/audio-worklet.js` の `process` | 再参加の通知順、マイクを取得する操作、送信される有音PCM |
+| `web/teacher.js` の `connect`、`handleMessage`、`applySessionState`、`setButtons`、`microphone.ensureReady`、`replaceAudioWorklet` と `web/audio-worklet.js` の `process` | 再参加の通知順、マイクを取得する操作、送信される有音PCM |
 | `server/main.py` の `create_app`、`server/connection.py` の `handling`・`receive`、`server/lesson.py` の `join`・`leave`・`control`、`server/roster.py` の `add` | 実WSの切断と先生交代、手動停止・自動再開 |
 | `server/pipeline.py` の `feed_audio`・`drain`、`server/caption_delivery.py` の `publish`・`_mt_worker`、`web/student.js` の `handleMessage`・`showCaption` | 発話確定、英中への配信、各生徒のカード順・内容 |
-| `config.yaml`、`scripts/formal/teacher_page_rejoin.py`、`teacher_rejoin_media.js` | 出荷構成、操作集合、仮想マイクの再生完了と観測位置 |
+| `config.yaml`、`scripts/formal/teacher_page_rejoin.py`、`teacher_rejoin_media.js`、`scripts/qa_teacher_capture.js` | 出荷構成、操作集合、仮想マイクの再生完了と観測位置 |
 
 ```powershell
 $rejoinBaseline = git log --reverse --format=%H --find-object=64ea0a1aa4780d1a2088e6aac497613ac3aca958 -- web/teacher.js | Select-Object -First 1

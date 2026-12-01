@@ -54,7 +54,7 @@ Issue #215 の修正前（`a9e1cde`）には608件中596件で旧音が混入し
 
 | 照合する箇所 | 対応する観測 |
 |---|---|
-| `web/teacher.js` の `ensureMic`、`applySessionState`、`replaceAudioWorklet`、開始・停止ボタンと `port.onmessage`、`web/audio-worklet.js` の `PCM16Downsampler.process` | 有効なクリック、メッセージの配送時点、端数、送信された各100 msの中身 |
+| `web/teacher.js` の `microphone.ensureReady`、`applySessionState`、`replaceAudioWorklet`、開始・停止ボタンと `handlePcm`、`web/audio-worklet.js` の `PCM16Downsampler.process` | 有効なクリック、メッセージの配送時点、端数、送信された各100 msの中身 |
 | `server/connection.py` の `receive`、`server/lesson.py` の `control`、`_transition`、`config.yaml`、`server/audio/vad.py`、`server/pipeline.py` の `feed_audio`、`flush_audio`、`_process_segment` | 先生の入力受理、停止時の排出、再開後のASR入力とTurn確定 |
 | `server/caption_delivery.py`、`server/roster.py`、`server/delivery.py` | 受信者ごとの確定字幕と順序 |
 | `server/main.py` の `create_app`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py` | 日本語音声を使う照合でのモデル選択、ASR入力、実際の訳文 |

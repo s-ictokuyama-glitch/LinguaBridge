@@ -5,7 +5,6 @@
 
 const MIC_LEVEL_FULL_SCALE = 3000; // このRMS(int16)でメーター満杯とみなす
 const DELAY_NOTICE_MS = 5000; // 生徒側 student.js の DELAY_NOTICE_MS と揃える。これ以上で遅延欄を黄にする
-const STORAGE_MIC_DEVICE = "lb_mic_device_id"; // 選んだマイク（#30）。生徒側の作法に揃える
 const TEACHER_CODE_MASK = "••••••";
 
 const state = {
@@ -16,14 +15,6 @@ const state = {
   sessionState: "idle",
   recordingSaveError: null,
   startPending: false,
-  micReady: false,
-  audioCtx: null,
-  audioMute: null,
-  workletNode: null,
-  micSource: null, // 現在つないでいる MediaStreamSource
-  micStream: null, // 現在の MediaStream（切替時に track を止める）
-  micDeviceId: "", // 空文字 = 既定のマイク
-  micRequest: null,
 };
 
 const el = {
@@ -96,171 +87,6 @@ const STATE_LABELS = {
 function setPageState(key, label = STATE_LABELS[key] || key) {
   document.body.dataset.state = key;
   el.sessionState.textContent = label;
-}
-
-// ---- マイク選択（#30。再読み込み後も保持する: 生徒側 F-06 と同じ作法） ----
-// localStorage はプライベートブラウズ等で例外を投げるため保護する
-// （ここで初期化が死ぬと配信そのものが始められなくなる）
-
-function storageGet(key) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function storageSet(key, value) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* 保存できなくても選択そのものは効く */
-  }
-}
-
-function showMicNotice(text) {
-  el.micNotice.textContent = text;
-  el.micNotice.hidden = !text;
-}
-
-/** 入力デバイスを列挙して select を埋める。
- *
- * 権限取得前はブラウザが label を空文字で返す（deviceId も出さないことがある）ので、
- * **label が1つでも取れているか**を「許可済み」の判定に使う。未許可のうちは
- * 一覧を出しても意味のある選択ができないため select を無効のままにする。
- */
-async function refreshMicList() {
-  let devices = [];
-  try {
-    devices = await navigator.mediaDevices.enumerateDevices();
-  } catch {
-    return; // 列挙できない環境では既定のマイクのまま動かす
-  }
-  if (state.micRequest?.result === null) return;
-  const inputs = devices.filter((d) => d.kind === "audioinput");
-  const granted = inputs.some((d) => d.label);
-  el.micSelect.textContent = "";
-  el.micSelect.appendChild(new Option("既定のマイク", ""));
-  for (const d of inputs) {
-    if (!d.deviceId || d.deviceId === "default") continue; // 先頭の既定項目と重複する
-    el.micSelect.appendChild(new Option(d.label || "マイク", d.deviceId));
-  }
-  el.micSelect.disabled = !granted;
-  if (!granted) {
-    el.micSelect.value = "";
-    return;
-  }
-  // 保存された選択を復元する。見つからなければ既定へ落とすが、**黙って落とさない** —
-  // ピンマイクのつもりで内蔵マイクが使われるのが、この機能で一番まずい失敗
-  const wanted = state.micReady ? state.micDeviceId : storageGet(STORAGE_MIC_DEVICE) || "";
-  const found = wanted === "" || inputs.some((d) => d.deviceId === wanted);
-  el.micSelect.value = found ? wanted : "";
-  if (!found) {
-    state.micDeviceId = "";
-    storageSet(STORAGE_MIC_DEVICE, "");
-    showMicNotice("前回選んだマイクが見つかりません。既定のマイクを使います。");
-  }
-}
-
-/** 指定デバイスのマイクストリームを取る（グラフには触らない）。 */
-function getMicStream(deviceId) {
-  const audio = {
-    channelCount: 1,
-    echoCancellation: true,
-    noiseSuppression: true,
-    autoGainControl: true,
-  };
-  // exact にするのは、開けなかったときに例外にしたいから。制約を緩めると
-  // ブラウザが黙って別のマイクを選び、先生は気付けない
-  if (deviceId) audio.deviceId = { exact: deviceId };
-  return navigator.mediaDevices.getUserMedia({ audio });
-}
-
-/** 取得済みのストリームをワークレットへつなぎ替える。
- *
- * 「新しい source を connect → 旧 source を disconnect → 旧 track を stop」の順で行う。
- * `getUserMedia` の await はこの前に済んでいて、その間は旧マイクが生きたままなので、
- * 切替で無音の穴を作らない。
- * マイクの切替では `AudioContext` と現在の `AudioWorkletNode` を使い回す。
- */
-function attachStream(stream, deviceId) {
-  const source = state.audioCtx.createMediaStreamSource(stream);
-  source.connect(state.workletNode);
-  if (state.micSource) state.micSource.disconnect();
-  if (state.micStream) state.micStream.getTracks().forEach((t) => t.stop());
-  state.micSource = source;
-  state.micStream = stream;
-  state.micDeviceId = deviceId;
-  for (const track of stream.getAudioTracks()) track.onended = setButtons;
-  setButtons();
-  storageSet(STORAGE_MIC_DEVICE, deviceId);
-}
-
-/** select の操作。失敗したら選択を元へ戻し、理由を出す。 */
-async function onMicSelected() {
-  const wanted = el.micSelect.value;
-  if (!state.micReady) return;
-  if (wanted === state.micDeviceId && state.micRequest?.result !== null) return;
-  await requestMic("select", wanted).done;
-}
-
-function hasLiveMic() {
-  return state.micStream.getAudioTracks().some((track) => track.readyState === "live");
-}
-
-function requestMic(intent, deviceId) {
-  let resolve;
-  const request = {
-    intent,
-    deviceId,
-    result: null,
-    done: new Promise((done) => { resolve = done; }),
-    settle(result) {
-      if (this.result !== null) return;
-      this.result = result;
-      resolve(result);
-    },
-  };
-  state.micRequest?.settle({ status: "superseded" });
-  state.micRequest = request;
-  (async () => {
-    let stream;
-    let acquiredId = request.deviceId;
-    let notice = "";
-    try {
-      try {
-        stream = await getMicStream(acquiredId);
-      } catch (err) {
-        if (state.micRequest !== request) return;
-        if (request.intent !== "recover" || !acquiredId) throw err;
-        stream = await getMicStream("");
-        acquiredId = "";
-        notice = "前回選んだマイクを使えませんでした。既定のマイクを使います。";
-      }
-      if (state.micRequest !== request) {
-        stream.getTracks().forEach((track) => track.stop());
-        return;
-      }
-      attachStream(stream, acquiredId);
-      el.micSelect.value = acquiredId;
-      showMicNotice(notice);
-      el.micStatus.textContent = request.intent === "select"
-        ? "マイクを切り替えました。" : "マイク取得済み。";
-      request.settle({ status: "ready" });
-    } catch (error) {
-      if (stream && stream !== state.micStream) {
-        stream.getTracks().forEach((track) => track.stop());
-      }
-      if (state.micRequest !== request) return;
-      el.micSelect.value = state.micDeviceId;
-      if (request.intent === "select") {
-        showMicNotice(`このマイクを使えませんでした（${error.name}）。前のマイクのままです。`);
-      }
-      request.settle({ status: "failed", error });
-    }
-    refreshMicList();
-  })();
-  return request;
 }
 
 function renderLocalTeacherCode(revealed) {
@@ -353,7 +179,7 @@ async function init() {
     state.startPending = true;
     setButtons();
     try {
-      await ensureMic();
+      await microphone.ensureReady();
       if (session !== "live" && state.sessionState === session && state.ws === ws) {
         sendControl("start");
       }
@@ -372,12 +198,7 @@ async function init() {
     }
   });
 
-  // マイク選択（#30）。許可済みなら再読み込み直後から一覧が出る
-  el.micSelect.addEventListener("change", onMicSelected);
-  if (navigator.mediaDevices) {
-    navigator.mediaDevices.addEventListener?.("devicechange", refreshMicList);
-    refreshMicList(); // ピンマイクの抜き差しにも追随する
-  }
+  microphone.watchDevices();
 }
 
 function applyRecording(on) {
@@ -508,8 +329,8 @@ function applyStats(msg) {
 }
 
 function applySessionState(s) {
-  if (s === "live" && state.sessionState !== "live" && state.workletNode) {
-    replaceAudioWorklet();
+  if (s === "live" && state.sessionState !== "live") {
+    microphone.resetCapture();
   }
   state.sessionState = s;
   if (s !== "ended") {
@@ -529,8 +350,7 @@ function applySessionState(s) {
 function setButtons() {
   const connected = state.joined;
   const s = state.sessionState;
-  const recoverMic = s === "live" &&
-    (!state.micReady || state.audioCtx.state !== "running" || !hasLiveMic());
+  const recoverMic = s === "live" && !microphone.isReady();
   el.startBtn.textContent = recoverMic ? "マイクを再開" : s === "paused" ? "再開" : "開始";
   el.startBtn.disabled = !connected || state.startPending || (s === "live" && !recoverMic);
   el.pauseBtn.disabled = !connected || s !== "live";
@@ -571,92 +391,295 @@ function updateMicMeter(buffer) {
   el.micMeterBar.classList.toggle("silent", level < 0.02);
 }
 
-function replaceAudioWorklet() {
-  const previous = state.workletNode;
-  const node = new AudioWorkletNode(state.audioCtx, "pcm16-downsampler");
-  node.port.onmessage = (ev) => {
-    if (state.workletNode !== node) return;
-    updateMicMeter(ev.data);
-    if (
-      state.sessionState === "live" &&
-      state.joined &&
-      state.ws.readyState === WebSocket.OPEN
-    ) {
-      state.ws.send(ev.data);
+function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange, onPcm) {
+  const STORAGE_MIC_DEVICE = "lb_mic_device_id";
+  let micReady = false;
+  let audioCtx = null;
+  let audioMute = null;
+  let workletNode = null;
+  let micSource = null;
+  let micStream = null;
+  let micDeviceId = ""; // 空文字 = 既定のマイク
+  let micRequest = null;
+
+  // ---- マイク選択（#30。再読み込み後も保持する: 生徒側 F-06 と同じ作法） ----
+  // localStorage はプライベートブラウズ等で例外を投げるため保護する
+  // （ここで初期化が死ぬと配信そのものが始められなくなる）
+
+  function storageGet(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
     }
+  }
+
+  function storageSet(key, value) {
+    try {
+      localStorage.setItem(key, value);
+    } catch {
+      /* 保存できなくても選択そのものは効く */
+    }
+  }
+
+  function showMicNotice(text) {
+    micNotice.textContent = text;
+    micNotice.hidden = !text;
+  }
+
+  /** 入力デバイスを列挙して select を埋める。
+   *
+   * 権限取得前はブラウザが label を空文字で返す（deviceId も出さないことがある）ので、
+   * **label が1つでも取れているか**を「許可済み」の判定に使う。未許可のうちは
+   * 一覧を出しても意味のある選択ができないため select を無効のままにする。
+   */
+  async function refreshMicList() {
+    let devices = [];
+    try {
+      devices = await navigator.mediaDevices.enumerateDevices();
+    } catch {
+      return; // 列挙できない環境では既定のマイクのまま動かす
+    }
+    if (micRequest?.result === null) return;
+    const inputs = devices.filter((d) => d.kind === "audioinput");
+    const granted = inputs.some((d) => d.label);
+    micSelect.textContent = "";
+    micSelect.appendChild(new Option("既定のマイク", ""));
+    for (const d of inputs) {
+      if (!d.deviceId || d.deviceId === "default") continue; // 先頭の既定項目と重複する
+      micSelect.appendChild(new Option(d.label || "マイク", d.deviceId));
+    }
+    micSelect.disabled = !granted;
+    if (!granted) {
+      micSelect.value = "";
+      return;
+    }
+    // 保存された選択を復元する。見つからなければ既定へ落とすが、**黙って落とさない** —
+    // ピンマイクのつもりで内蔵マイクが使われるのが、この機能で一番まずい失敗
+    const wanted = micReady ? micDeviceId : storageGet(STORAGE_MIC_DEVICE) || "";
+    const found = wanted === "" || inputs.some((d) => d.deviceId === wanted);
+    micSelect.value = found ? wanted : "";
+    if (!found) {
+      micDeviceId = "";
+      storageSet(STORAGE_MIC_DEVICE, "");
+      showMicNotice("前回選んだマイクが見つかりません。既定のマイクを使います。");
+    }
+  }
+
+  /** 指定デバイスのマイクストリームを取る（グラフには触らない）。 */
+  function getMicStream(deviceId) {
+    const audio = {
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    };
+    // exact にするのは、開けなかったときに例外にしたいから。制約を緩めると
+    // ブラウザが黙って別のマイクを選び、先生は気付けない
+    if (deviceId) audio.deviceId = { exact: deviceId };
+    return navigator.mediaDevices.getUserMedia({ audio });
+  }
+
+  /** 取得済みのストリームをワークレットへつなぎ替える。
+   *
+   * 「新しい source を connect → 旧 source を disconnect → 旧 track を stop」の順で行う。
+   * `getUserMedia` の await はこの前に済んでいて、その間は旧マイクが生きたままなので、
+   * 切替で無音の穴を作らない。
+   * マイクの切替では `AudioContext` と現在の `AudioWorkletNode` を使い回す。
+   */
+  function attachStream(stream, deviceId) {
+    const source = audioCtx.createMediaStreamSource(stream);
+    source.connect(workletNode);
+    if (micSource) micSource.disconnect();
+    if (micStream) micStream.getTracks().forEach((t) => t.stop());
+    micSource = source;
+    micStream = stream;
+    micDeviceId = deviceId;
+    for (const track of stream.getAudioTracks()) track.onended = onReadinessChange;
+    onReadinessChange();
+    storageSet(STORAGE_MIC_DEVICE, deviceId);
+  }
+
+  /** select の操作。失敗したら選択を元へ戻し、理由を出す。 */
+  async function onMicSelected() {
+    const wanted = micSelect.value;
+    if (!micReady) return;
+    if (wanted === micDeviceId && micRequest?.result !== null) return;
+    await requestMic("select", wanted).done;
+  }
+
+  function hasLiveMic() {
+    return micStream.getAudioTracks().some((track) => track.readyState === "live");
+  }
+
+  function requestMic(intent, deviceId) {
+    let resolve;
+    const request = {
+      result: null,
+      done: new Promise((done) => { resolve = done; }),
+      settle(result) {
+        if (this.result !== null) return;
+        this.result = result;
+        resolve(result);
+      },
+    };
+    micRequest?.settle({ status: "superseded" });
+    micRequest = request;
+    (async () => {
+      let stream;
+      let acquiredId = deviceId;
+      let notice = "";
+      try {
+        try {
+          stream = await getMicStream(acquiredId);
+        } catch (err) {
+          if (micRequest !== request) return;
+          if (intent !== "recover" || !acquiredId) throw err;
+          stream = await getMicStream("");
+          acquiredId = "";
+          notice = "前回選んだマイクを使えませんでした。既定のマイクを使います。";
+        }
+        if (micRequest !== request) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        attachStream(stream, acquiredId);
+        micSelect.value = acquiredId;
+        showMicNotice(notice);
+        micStatus.textContent = intent === "select"
+          ? "マイクを切り替えました。" : "マイク取得済み。";
+        request.settle({ status: "ready" });
+      } catch (error) {
+        if (stream && stream !== micStream) {
+          stream.getTracks().forEach((track) => track.stop());
+        }
+        if (micRequest !== request) return;
+        micSelect.value = micDeviceId;
+        if (intent === "select") {
+          showMicNotice(`このマイクを使えませんでした（${error.name}）。前のマイクのままです。`);
+        }
+        request.settle({ status: "failed", error });
+      }
+      refreshMicList();
+    })();
+    return request;
+  }
+
+  function replaceAudioWorklet() {
+    const previous = workletNode;
+    const node = new AudioWorkletNode(audioCtx, "pcm16-downsampler");
+    node.port.onmessage = (ev) => {
+      if (workletNode !== node) return;
+      onPcm(ev.data);
+    };
+    node.connect(audioMute);
+    workletNode = node;
+    if (micSource) {
+      micSource.connect(node);
+      if (previous) micSource.disconnect(previous);
+    }
+    if (previous) {
+      previous.port.onmessage = null;
+      previous.port.postMessage("stop");
+      previous.port.close();
+      previous.disconnect();
+    }
+  }
+
+  async function ensureReady() {
+    const initialRequest = micRequest;
+    const wasPending = initialRequest?.result === null;
+    if (audioCtx && audioCtx.state !== "running") {
+      await audioCtx.resume();
+    }
+    if (micReady) {
+      let request = wasPending || micRequest !== initialRequest ? micRequest : null;
+      if (!request && !hasLiveMic()) {
+        request = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");
+      }
+      while (request) {
+        const result = await request.done;
+        if (request !== micRequest) {
+          request = micRequest;
+          continue;
+        }
+        if (result.status === "failed" && !hasLiveMic()) throw result.error;
+        break;
+      }
+      if (!isReady()) {
+        throw new Error("音声入力を再開できませんでした。もう一度お試しください。");
+      }
+      micStatus.textContent = "マイク取得済み。";
+      return;
+    }
+    // **マイクを取ってから**音声グラフを作る。`AudioContext.resume()` はユーザー操作の
+    // 文脈でしか解決しないうえ、許可が下りなければグラフは要らない。
+    // 許可を拒否されたあと「開始」を押し直すとここへ戻ってくるので、
+    // グラフの構築は一度きりにする（毎回作ると AudioContext が積み上がる）
+    const wanted = storageGet(STORAGE_MIC_DEVICE) || "";
+    let deviceId = wanted;
+    let stream;
+    try {
+      stream = await getMicStream(wanted);
+    } catch (err) {
+      if (!wanted) throw err; // 既定のマイクすら取れない＝呼び出し側で理由を出す
+      // 前回のマイクが無くなっただけ。許可の取得ごと失敗させずに既定でやり直す
+      stream = await getMicStream("");
+      deviceId = "";
+      showMicNotice("前回選んだマイクを使えませんでした。既定のマイクを使います。");
+    }
+    if (audioCtx === null) {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      await ctx.resume();
+      await ctx.audioWorklet.addModule("/static/audio-worklet.js");
+      const mute = ctx.createGain();
+      mute.gain.value = 0; // ワークレットをグラフに保持しつつスピーカーには出さない
+      mute.connect(ctx.destination);
+      audioCtx = ctx;
+      ctx.onstatechange = onReadinessChange;
+      audioMute = mute;
+      replaceAudioWorklet();
+    }
+    attachStream(stream, deviceId);
+    micReady = true;
+    micStatus.textContent = "マイク取得済み。";
+    await refreshMicList(); // 許可が下りたのでラベル付きの一覧が取れる
+  }
+
+  function isReady() {
+    return micReady && audioCtx.state === "running" && hasLiveMic();
+  }
+
+  function watchDevices() {
+    // マイク選択（#30）。許可済みなら再読み込み直後から一覧が出る
+    micSelect.addEventListener("change", onMicSelected);
+    if (navigator.mediaDevices) {
+      navigator.mediaDevices.addEventListener?.("devicechange", refreshMicList);
+      refreshMicList();
+    }
+  }
+
+  return {
+    watchDevices,
+    ensureReady,
+    isReady,
+    resetCapture() {
+      if (workletNode) replaceAudioWorklet();
+    },
   };
-  node.connect(state.audioMute);
-  state.workletNode = node;
-  if (state.micSource) {
-    state.micSource.connect(node);
-    if (previous) state.micSource.disconnect(previous);
-  }
-  if (previous) {
-    previous.port.onmessage = null;
-    previous.port.postMessage("stop");
-    previous.port.close();
-    previous.disconnect();
-  }
 }
 
-async function ensureMic() {
-  const initialRequest = state.micRequest;
-  const wasPending = initialRequest?.result === null;
-  if (state.audioCtx && state.audioCtx.state !== "running") {
-    await state.audioCtx.resume();
+const microphone = createMicrophone(el, setButtons, handlePcm);
+
+function handlePcm(buffer) {
+  updateMicMeter(buffer);
+  if (
+    state.sessionState === "live" &&
+    state.joined &&
+    state.ws.readyState === WebSocket.OPEN
+  ) {
+    state.ws.send(buffer);
   }
-  if (state.micReady) {
-    let request = wasPending || state.micRequest !== initialRequest ? state.micRequest : null;
-    if (!request && !hasLiveMic()) {
-      request = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");
-    }
-    while (request) {
-      const result = await request.done;
-      if (request !== state.micRequest) {
-        request = state.micRequest;
-        continue;
-      }
-      if (result.status === "failed" && !hasLiveMic()) throw result.error;
-      break;
-    }
-    if (state.audioCtx.state !== "running" || !hasLiveMic()) {
-      throw new Error("音声入力を再開できませんでした。もう一度お試しください。");
-    }
-    el.micStatus.textContent = "マイク取得済み。";
-    return;
-  }
-  // **マイクを取ってから**音声グラフを作る。`AudioContext.resume()` はユーザー操作の
-  // 文脈でしか解決しないうえ、許可が下りなければグラフは要らない。
-  // 許可を拒否されたあと「開始」を押し直すとここへ戻ってくるので、
-  // グラフの構築は一度きりにする（毎回作ると AudioContext が積み上がる）
-  const wanted = storageGet(STORAGE_MIC_DEVICE) || "";
-  let deviceId = wanted;
-  let stream;
-  try {
-    stream = await getMicStream(wanted);
-  } catch (err) {
-    if (!wanted) throw err; // 既定のマイクすら取れない＝呼び出し側で理由を出す
-    // 前回のマイクが無くなっただけ。許可の取得ごと失敗させずに既定でやり直す
-    stream = await getMicStream("");
-    deviceId = "";
-    showMicNotice("前回選んだマイクを使えませんでした。既定のマイクを使います。");
-  }
-  if (state.audioCtx === null) {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    await ctx.resume();
-    await ctx.audioWorklet.addModule("/static/audio-worklet.js");
-    const mute = ctx.createGain();
-    mute.gain.value = 0; // ワークレットをグラフに保持しつつスピーカーには出さない
-    mute.connect(ctx.destination);
-    state.audioCtx = ctx;
-    ctx.onstatechange = setButtons;
-    state.audioMute = mute;
-    replaceAudioWorklet();
-  }
-  attachStream(stream, deviceId);
-  state.micReady = true;
-  el.micStatus.textContent = "マイク取得済み。";
-  await refreshMicList(); // 許可が下りたのでラベル付きの一覧が取れる
 }
 
 init();

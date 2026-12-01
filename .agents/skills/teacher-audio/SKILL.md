@@ -8,7 +8,7 @@ description: 先生ページの開始・一時停止・音声処理休止・マ�
 マイクを利用できる状態で先生が「開始」「再開」を押したら、新しい音声を取り込み、翻訳字幕へ届ける。一時停止中は音声を送信しない。
 違反すると、先生画面は「配信中」でも生徒の字幕が更新されない。
 
-既存の [lesson-endurance](../lesson-endurance/SKILL.md) は `Pipeline.feed_audio` にPCMが届くことを前提とする。このスキルは前段の `ensureMic`、実AudioWorklet、先生側の送信処理を検査する。
+既存の [lesson-endurance](../lesson-endurance/SKILL.md) は `Pipeline.feed_audio` にPCMが届くことを前提とする。このスキルは前段の `microphone.ensureReady`、実AudioWorklet、先生側の送信処理を検査する。
 
 ## 全探索と50分入力を実行する
 
@@ -57,17 +57,17 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/school_a
 
 | 対象 | 照合する契約 |
 |---|---|
-| `web/teacher.js` | `init` のクリック、`ensureMic`、`requestMic`、`hasLiveMic`、`attachStream`、Workletからの送信、`connect`、`applySessionState`、`setButtons`。マイク選択・列挙は再開経路との対応を読む |
+| `web/teacher.js` | `createMicrophone` の取得、再開、Workletの入れ替えと、ページの開始操作、`handlePcm` の送信条件、`connect`、`applySessionState`、`setButtons`。マイク選択・列挙は再開経路との対応を読む |
 | `web/audio-worklet.js` | `PCM16Downsampler.process` の48kHz→16kHz変換と1600サンプル送信 |
 | `server/connection.py`、`server/lesson.py` | 参加、開始、音声を実Pipelineへ渡す処理 |
 | `server/pipeline.py`、`server/caption_delivery.py` | PCM受理、ASR、Turn確定、翻訳、先生と英中生徒への配信、停止 |
 | `server/audio`、`server/asr_backlog.py`、`server/inference.py`、`server/turn` | energy VAD、simple Turn、制御Executorによる完了と待ち行列 |
 | `server/roster.py`、`server/delivery.py`、`server/caption_history.py`、`server/mt/cache.py`、`server/config.py` | 受信者、送信、履歴、キャッシュ、設定 |
 | `scripts/formal/lesson_liveness.py`、`scripts/formal/lesson_endurance.py` | 再利用するScenario、決定的計算、Clock、TimedExecutor、callback処理 |
-| `scripts/qa_native_browser.py`、`scripts/qa_browser.py`、`tests/conftest.py`、`tests/helpers.py`、`server/main.py`、`web/student.js` | 別コマンドの実サーバー起動・合成機器・字幕観測 |
+| `scripts/qa_native_browser.py`、`scripts/qa_teacher_capture.js`、`scripts/qa_browser.py`、`tests/conftest.py`、`tests/helpers.py`、`server/main.py`、`web/student.js` | 別コマンドの実サーバー起動・合成機器・字幕観測 |
 
 ```powershell
-git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- web/teacher.js web/audio-worklet.js server scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py scripts/qa_native_browser.py scripts/qa_browser.py tests/conftest.py tests/helpers.py web/student.js
+git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- web/teacher.js web/audio-worklet.js server scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py scripts/qa_native_browser.py scripts/qa_teacher_capture.js scripts/qa_browser.py tests/conftest.py tests/helpers.py web/student.js
 ```
 
 メディア状態・クリック処理・await境界が変わったら操作の合法性と代役を照合する。実ブラウザーとの一致、全探索、正常50分入力、破壊検出と復元を確認した後だけ、この同期コミット、Pythonの `SYNC_COMMIT`、基準結果を更新する。同期先は検証した対象ファイルと同じ内容を持つ基のブランチの履歴から選ぶ。未確認の変更が溜まった場合は `/maintain-formal-verification-skill` を使う。
