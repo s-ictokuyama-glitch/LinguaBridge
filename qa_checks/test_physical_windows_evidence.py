@@ -25,6 +25,7 @@ import uvicorn
 
 from server.asr.fake_engine import FakeASREngine
 from server.main import create_app
+from server.publication import Publication
 from server.mt.fake_engine import FakeTranslationEngine
 from tests.conftest import JOIN_CODE, make_ws_test_config
 
@@ -32,7 +33,10 @@ from tests.conftest import JOIN_CODE, make_ws_test_config
 RUN_PHYSICAL_MIC = os.environ.get("LINGUABRIDGE_RUN_PHYSICAL_MIC_QA") == "1"
 EDGE = Path("C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe")
 
+CAPTURE_PROBE = Path(__file__).resolve().parents[1] / "scripts/qa_teacher_capture.js"
+
 CDP_CHECK = r"""
+import {readFileSync} from 'node:fs';
 const debugPort = process.argv[1];
 const targetUrl = process.argv[2];
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -136,22 +140,23 @@ async function waitFor(expression, description) {
 
 await call('Runtime.enable');
 await call('Page.enable');
+await call('Page.addScriptToEvaluateOnNewDocument', {source: readFileSync(process.argv[3], 'utf8')});
 await call('Page.navigate', {url: targetUrl});
 await waitFor("typeof state !== 'undefined' && state.joined", 'teacher join');
 await evaluate("document.querySelector('#start-btn').click(); true", true);
 await waitFor(
-  "state.micReady && state.sessionState === 'live' && state.audioCtx",
+  "qaCapture.stream && state.sessionState === 'live' && qaCapture.context",
   'physical microphone capture',
 );
 await pause(2500);
 const observed = await evaluate(`({
   secure: window.isSecureContext,
-  micReady: state.micReady,
+  micReady: Boolean(qaCapture.stream),
   sessionState: state.sessionState,
-  audioState: state.audioCtx.state,
-  sampleRate: state.audioCtx.sampleRate,
+  audioState: qaCapture.context.state,
+  sampleRate: qaCapture.context.sampleRate,
   micStatus: document.querySelector('#mic-status').textContent,
-  tracks: state.micStream.getAudioTracks().map(track => ({
+  tracks: qaCapture.stream.getAudioTracks().map(track => ({
     label: track.label,
     readyState: track.readyState,
     muted: track.muted,
@@ -170,7 +175,7 @@ def _discarding_loopback_server(tmp_path: Path):
     config = make_ws_test_config()
     config.recording.out_dir = str(recording_dir)
     app = create_app(
-        config,
+        config, Publication(config.server),
         asr_engine=FakeASREngine(),
         mt_engine=FakeTranslationEngine(),
         join_code=JOIN_CODE,
@@ -280,7 +285,7 @@ def test_teach01_physical_microphone_sends_pcm_frames_over_loopback_ws_without_p
         browser_stderr = ""
         try:
             result = subprocess.run(
-                [node, "--input-type=module", "-e", CDP_CHECK, str(debug_port), teacher_url],
+                [node, "--input-type=module", "-e", CDP_CHECK, str(debug_port), teacher_url, str(CAPTURE_PROBE)],
                 text=True,
                 encoding="utf-8",
                 errors="replace",

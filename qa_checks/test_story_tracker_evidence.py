@@ -898,6 +898,7 @@ def test_browser_source_sets_are_file_only_exact_and_exclude_scratch(
         "server/__pycache__/generated.py": b"scratch",
         "scripts/qa_browser.py": b"browser",
         "scripts/qa_native_browser.py": b"native",
+        "scripts/qa_teacher_capture.js": b"capture",
         "scripts/qa_evidence_manifest.py": b"manifest",
         "scripts/story_tracker.py": b"tracker",
         "tests/conftest.py": b"fixtures",
@@ -930,6 +931,7 @@ def test_browser_source_sets_are_file_only_exact_and_exclude_scratch(
     assert native == controlled | {
         "server/pipeline.py",
         "scripts/qa_native_browser.py",
+        "scripts/qa_teacher_capture.js",
         "tests/conftest.py",
     }
 
@@ -976,6 +978,7 @@ def _browser_proof_workspace(tmp_path, monkeypatch, *, kind="browser"):
             {
                 "server/pipeline.py": b"pipeline\n",
                 "scripts/qa_native_browser.py": b"native\n",
+                "scripts/qa_teacher_capture.js": b"capture\n",
                 "tests/conftest.py": b"fixtures\n",
             }
         )
