@@ -15,7 +15,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "4efcb9f6edd2b1e39aea9c173d9b8b29870861f1"
+SYNC_COMMIT = "2f2dfabdab91bee84266ee60465fefd6102e2acf"
 CAPTURE = Path(__file__).with_suffix(".cjs")
 
 
@@ -135,7 +135,7 @@ MUTATIONS = (
     ("wrong_pcm_samples", "initial", "pcm_samples", "web/audio-worklet.js",
      "clamped * 0x7fff", "clamped * 0x3fff"),
     ("wrong_translation", "initial", "caption_delivery", "server/caption_delivery.py",
-     "text=translated.text,", 'text="wrong translation",'),
+     "text=translation.text,", 'text="wrong translation",'),
 )
 
 

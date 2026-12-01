@@ -398,7 +398,7 @@ MUTATIONS = (
     ("drain_before_mt", "drain_completion", "held_drain", "server/pipeline.py",
      "        await self.captions.drain(timeout)", "        return"),
     ("wrong_translation", "caption_delivery", "held_drain", "server/caption_delivery.py",
-     "text=translated.text,", 'text="wrong translation",'),
+     "text=translation.text,", 'text="wrong translation",'),
     ("wrong_recognition", "recognition_delivery", "held_drain", "server/caption_delivery.py",
      "text_ja=turn.text,", 'text_ja="wrong recognition",'),
 )

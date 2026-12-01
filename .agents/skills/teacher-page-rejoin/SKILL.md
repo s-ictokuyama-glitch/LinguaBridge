@@ -74,7 +74,7 @@ Silero、Haas ONNX int8、Hy-MT2 と Playwright が入った開発環境を使�
 | `config.yaml`、`scripts/formal/teacher_page_rejoin.py`、`teacher_rejoin_media.js`、`scripts/qa_teacher_capture.js` | 出荷構成、操作集合、仮想マイクの再生完了と観測位置 |
 
 ```powershell
-$rejoinBaseline = git log --reverse --format=%H --find-object=64ea0a1aa4780d1a2088e6aac497613ac3aca958 -- web/teacher.js | Select-Object -First 1
+$rejoinBaseline = git log --reverse --format=%H --find-object=f9452cd91704fdedc34d787f9c5fb03a47441732 -- web/teacher.js | Select-Object -First 1
 git diff $rejoinBaseline -- config.yaml web server
 ```
 

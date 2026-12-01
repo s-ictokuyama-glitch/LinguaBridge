@@ -1,9 +1,34 @@
 """本体の依存方向と、検査が実行時の循環を捉えることを固定する。"""
+import ast
 import tempfile
 import unittest
 from pathlib import Path
 
 from scripts.check_architecture import ROOT, import_graph, violations
+
+
+class EvidenceBootstrapArchitecture(unittest.TestCase):
+    def test_standalone_validators_agree_before_project_imports(self):
+        files = ["field_story_evidence.py", "perf01_evidence.py", "quality_evidence.py"]
+        definitions = (
+            "_EarlyWindowsFileBasicInfo", "_early_change_time_ns",
+            "_early_revision", "_early_import_source_state",
+        )
+        reference = {}
+        for filename in files:
+            tree = ast.parse((ROOT / "scripts" / filename).read_text(encoding="utf-8"))
+            found = {
+                node.name: ast.dump(node)
+                for node in tree.body
+                if isinstance(node, (ast.ClassDef, ast.FunctionDef)) and node.name in definitions
+            }
+            with self.subTest(filename=filename):
+                self.assertEqual(set(found), set(definitions))
+                if filename == files[0]:
+                    reference = found
+                else:
+                    for name in definitions:
+                        self.assertEqual(found[name], reference[name], f"{filename}: {name}")
 
 
 class ServerArchitecture(unittest.TestCase):

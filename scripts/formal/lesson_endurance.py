@@ -422,7 +422,7 @@ MUTATIONS = (
     ("unbounded_translation_cache", "retained_state_bound", "server/mt/cache.py",
      "            while len(self._entries) > self._maxsize:", "            while False:"),
     ("wrong_caption", "caption_delivery", "server/caption_delivery.py",
-     "text=translated.text,", 'text="wrong translation",'),
+     "text=translation.text,", 'text="wrong translation",'),
 )
 
 

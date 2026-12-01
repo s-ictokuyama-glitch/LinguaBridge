@@ -380,7 +380,7 @@ MUTATIONS = (
      "                    if self.roster.send(client, captions[selected]):",
      "                    await client.ws.send_json(captions[selected])\n                    if True:"),
     ("wrong_translation", "bilingual_delivery", "error", "server/caption_delivery.py",
-     "text=translated.text,", "text='broken',"),
+     "text=translation.text,", "text='broken',"),
     ("unbounded_send_queue", "send_queue_bound", "overflow", "server/delivery.py",
      "asyncio.Queue(maxsize=maxsize)", "asyncio.Queue(maxsize=0)"),
     ("ignore_send_error", "fault_disconnect", "error", "server/delivery.py",

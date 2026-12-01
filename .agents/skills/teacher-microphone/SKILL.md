@@ -55,7 +55,7 @@ Node VMで実 `web/teacher.js` を読み、実 `init` が登録した開始・�
 
 ## 実装との同期を保つ
 
-同期コミットは `df2dd6e93f83fd85a5186898071392599b7e2875`。
+同期コミットは `2f2dfabdab91bee84266ee60465fefd6102e2acf`。
 
 | ファイル・関数 | 確認する対応 |
 |---|---|
@@ -67,7 +67,7 @@ Node VMで実 `web/teacher.js` を読み、実 `init` が登録した開始・�
 | `scripts/formal/teacher_microphone.cjs` | イベント生成、独立契約、Media API・DOM代役、破壊検出 |
 
 ```powershell
-git diff df2dd6e93f83fd85a5186898071392599b7e2875 -- web/teacher.js
+git diff 2f2dfabdab91bee84266ee60465fefd6102e2acf -- web/teacher.js
 ```
 
 対象コードを変更したらawait境界・同期単位・ボタン活性・API要求の意味を照合し、必要なら生成器と契約を更新する。正常対照、全破壊の指定違反と終了コード、復元を確認した後だけ、この同期コミットと検証器の `SYNC_COMMIT`、基準結果を進める。基のブランチから到達可能で、確認した製品内容を持つコミットを選ぶ。未確認の変更が溜まった場合は `/maintain-formal-verification-skill` を使う。

@@ -160,11 +160,11 @@ def mutation_check(directory):
         raise RuntimeError("unhealthy control for caption mutation")
     sender = scratch / "server/caption_delivery.py"
     source = sender.read_text(encoding="utf-8")
-    before = "text=translated.text,"
+    before = "text=translation.text,"
     if source.count(before) != 1:
         raise RuntimeError("caption mutation site changed")
-    sender.write_text(source.replace(before, 'text="broken" if selected == "zh" and job.utterance.seq == 2 '
-                                     'else translated.text,'), encoding="utf-8")
+    sender.write_text(source.replace(before, 'text="broken" if translation.lang == "zh" and utterance.seq == 2 '
+                                     'else translation.text,'), encoding="utf-8")
     broken = read_report(command)
     violation = broken.get("violation", {})
     if broken["status"] != "FAIL" or violation.get("property") != "caption_delivery":
