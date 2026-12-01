@@ -170,7 +170,7 @@ def test_mt_factory_enforces_model_file_guard(
     ),
 )
 def test_student_can_retry_supported_language_on_same_websocket_after_bad_lang(
-    invalid_join: dict[str, str],
+    invalid_join: dict[str, str], fake_network_inventory,
 ) -> None:
     config = make_ws_test_config()
     app = create_app(

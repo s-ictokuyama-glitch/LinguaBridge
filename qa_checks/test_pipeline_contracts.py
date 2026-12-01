@@ -15,6 +15,7 @@ from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 from server.mt.hymt_engine import HyMt2Engine
 from server.pipeline import Pipeline
+from server.publication import Publication
 from server.lesson import Lesson
 from server.roster import Roster
 from tests.helpers import (
@@ -107,11 +108,15 @@ def test_asr05_exact_threshold_is_not_discarded(metrics):
 
 
 @pytest.mark.parametrize("action, state", [("pause", "paused"), ("end", "ended")])
-def test_turn02_controls_flush_pending_morph_turn(action, state):
+def test_turn02_controls_flush_pending_morph_turn(action, state, fake_network_inventory):
     config = make_ws_test_config()
     config.turn = load_config(ROOT / "config.yaml").turn
     assert config.turn.strategy == "morph"
-    app = create_app(config, asr_engine=FakeASREngine(), mt_engine=FakeTranslationEngine(), join_code=JOIN_CODE, teacher_code=TEACHER_CODE)
+    app = create_app(
+        config, Publication(config.server),
+        asr_engine=FakeASREngine(), mt_engine=FakeTranslationEngine(),
+        join_code=JOIN_CODE, teacher_code=TEACHER_CODE,
+    )
     with TestClient(app) as client:
         with client.websocket_connect("/ws") as teacher, client.websocket_connect("/ws") as student:
             join_student(student, "en")
