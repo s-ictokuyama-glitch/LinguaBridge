@@ -17,9 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import statistics
 import time
-from collections import Counter, deque
+from collections import Counter
 from collections.abc import Callable
 from functools import partial
 
@@ -42,6 +41,7 @@ from server.caption_history import Utterance
 from server.inference import (
     InferenceFailed, InferenceRunner, InferenceSucceeded, InferenceTimedOut, Runner, finish_cleanup,
 )
+from server.latency import LatencySamples
 from server.mt.base import TranslationEngine
 from server.model_files import TranslationModelError
 from server.roster import Roster
@@ -50,15 +50,6 @@ from server.turn import TurnAssembler, build_boundary_classifier
 from server.turn.assembler import Turn, TurnPart
 
 logger = logging.getLogger(__name__)
-
-
-# 遅延中央値の算出に使う直近captionの件数（stats用）
-_DELAY_SAMPLE_SIZE = 20
-
-
-def _median_ms(samples: deque[int]) -> int:
-    """統計用の中央値（ミリ秒）。サンプルが無ければ 0 = 「まだ材料が無い」。"""
-    return int(statistics.median(samples)) if samples else 0
 
 
 # 同じ過負荷通知を先生へ送る最短間隔（秒）。溢れている間は毎件発生しうるので、
@@ -113,10 +104,7 @@ class Pipeline:
         self.partials_sent = 0
         self.partials_stale = 0
         self._batch_interims_skipped = 0
-        # 通算の推論回数（#32）。「生徒が増えても ASR は増えない」「同一言語の人数で
-        # Hy-MT2 は増えない」を実エンジンの実負荷で数値にするための計数器。
-        # `_asr_ms_samples` / `_mt_ms_samples` は deque(maxlen=) の**標本**なので
-        # 通算回数には使えない（中央値と回数は別物）
+        # 推論回数は通算値。Stats の中央値に使う直近の標本とは別に計数する（#32）。
         self.asr_calls = 0  # 確定 Segment の ASR 推論回数（partial は含めない）
         self.asr_partial_calls = 0  # interim（partial）の ASR 推論回数
         # 上限超過で受け取らなかった音声フレーム数（`limits.max_audio_bytes`）。
@@ -152,10 +140,8 @@ class Pipeline:
         self._silence_warning_s = config.monitoring.silence_warning_s
         self._overload_queue_depth = config.monitoring.overload_queue_depth
         self._overload_audio_s = config.monitoring.overload_audio_seconds
-        # 遅延の内訳（#30）。`_delay_samples`（closed_at から生徒に届くまでの総遅延）を
-        # 段ごとに割るための材料。どちらも「1件あたりの推論にかかった時間」であって
-        # 待ち時間は含まない（待ちは秒数・件数の側で表す）
-        self._asr_ms_samples: deque[int] = deque(maxlen=_DELAY_SAMPLE_SIZE)
+        # 確定 Segment の推論時間。待ち時間は含まない（#30）。
+        self._asr_ms_samples = LatencySamples()
         self._live_since: float | None = None  # 無音計測の基準（live遷移でリセット）
         self._mic_silent_warned = False
 
@@ -509,7 +495,7 @@ class Pipeline:
             # 内訳（#30）。合計は上の audio_queue_seconds のまま変えていない
             asr_wait_seconds=round(self.asr_wait_seconds, 2),
             asr_active_seconds=round(self.asr_active_seconds, 2),
-            median_asr_ms=_median_ms(self._asr_ms_samples),
+            median_asr_ms=self._asr_ms_samples.median_ms(),
             mt_queue_depth=self.captions.queue_depth,
             median_mt_ms=captions.median_mt_ms,
             mt_cache_hit_rate=round(cache.hit_rate, 3),

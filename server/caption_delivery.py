@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import itertools
 import logging
-import statistics
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -17,6 +16,7 @@ from server.config import AppConfig
 from server.inference import (
     InferenceFailed, InferenceRunner, InferenceSucceeded, InferenceTimedOut, Runner, finish_cleanup,
 )
+from server.latency import LatencySamples
 from server.model_files import TranslationModelError
 from server.mt.base import TranslationEngine
 from server.mt.cache import CacheKey, CacheStats, TranslationCache
@@ -26,7 +26,6 @@ from server.turn.assembler import Turn
 logger = logging.getLogger(__name__)
 
 _SOURCE_LANG = "ja"
-_DELAY_SAMPLE_SIZE = 20
 
 
 @dataclass
@@ -78,8 +77,8 @@ class CaptionDelivery:
         self._worker_task: asyncio.Task[None] | None = None
         self._stop_task: asyncio.Task[None] | None = None
         self._calls = 0
-        self._delay_samples: deque[int] = deque(maxlen=_DELAY_SAMPLE_SIZE)
-        self._mt_ms_samples: deque[int] = deque(maxlen=_DELAY_SAMPLE_SIZE)
+        self._delay_samples = LatencySamples()
+        self._mt_ms_samples = LatencySamples()
         self._mt = mt_engine
         self._mt_engine_name = config.mt.engine
         # 発話をまたぐ翻訳キャッシュ（#26 B-4）。「はい」「もう一度言います」のような
@@ -130,8 +129,8 @@ class CaptionDelivery:
 
     def metrics(self) -> CaptionMetrics:
         return CaptionMetrics(
-            int(statistics.median(self._delay_samples)) if self._delay_samples else 0,
-            int(statistics.median(self._mt_ms_samples)) if self._mt_ms_samples else 0,
+            self._delay_samples.median_ms(),
+            self._mt_ms_samples.median_ms(),
             self._mt_cache.stats(), self._calls,
         )
 

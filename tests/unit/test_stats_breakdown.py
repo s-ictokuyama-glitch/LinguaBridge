@@ -21,6 +21,9 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from collections.abc import Callable
+from types import SimpleNamespace
+from typing import TypeVar
 
 import numpy as np
 import pytest
@@ -28,15 +31,17 @@ import pytest
 from server.asr.fake_engine import FakeASREngine
 from server.asr.base import ASRResult
 from server.config import AppConfig, VadConfig
+from server.inference import InferenceSucceeded
 from server.mt.fake_engine import FakeTranslationEngine
 from server.pipeline import Pipeline
 from server.roster import Roster
 from tests.helpers import RecordingSocket
-from tests.helpers import SAMPLE_RATE, silence_pcm, speech_pcm
+from tests.helpers import SAMPLE_RATE, silence_pcm, speech_pcm, wait_for
 
 SPEECH_S = 1.0
 SILENCE_S = 1.2  # 既定 turn 戦略（morph）の force_silence_ms(1000ms) を超える長さ
 MT_WORK_S = 0.05  # 「推論した」と「キャッシュで返した」を中央値で見分けられる長さ
+T = TypeVar("T")
 
 
 class GatedASR(FakeASREngine):
@@ -203,6 +208,78 @@ def test_medians_are_populated_after_processing() -> None:
             stats = pipeline.stats_snapshot()
             assert stats.median_asr_ms >= 0  # フェイクASRは一瞬なので値は問わない
             assert stats.median_mt_ms >= MT_WORK_S * 1000 * 0.8
+        finally:
+            await pipeline.stop()
+
+    asyncio.run(scenario())
+
+
+class TimedRunner:
+    def __init__(self, elapsed_ms: Callable[[], int]) -> None:
+        self.elapsed_ms = elapsed_ms
+
+    async def run(self, operation: Callable[[], T], *, timeout: float | None) -> InferenceSucceeded[T]:
+        return InferenceSucceeded(operation(), self.elapsed_ms())
+
+    async def aclose(self) -> None:
+        pass
+
+
+def test_stats_latency_window_and_replay_accounting(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> None:
+        elapsed_ms = 0
+        monkeypatch.setattr("server.audio.vad.time", SimpleNamespace(monotonic=lambda: 0.0))
+        monkeypatch.setattr("server.caption_delivery.time", SimpleNamespace(
+            monotonic=lambda: (elapsed_ms + 40.25) / 1000,
+        ))
+        asr = FakeASREngine()
+        asr.PHRASES = {1000 + i: f"授業の項目{i}。" for i in range(1, 22)}
+        config = AppConfig(vad=VadConfig(engine="energy", threshold=300))
+        roster = Roster()
+        await roster.add(RecordingSocket(), "student", "en")
+        pipeline = Pipeline(
+            roster, config, asr, FakeTranslationEngine(config.language_codes),
+            asr_runner=TimedRunner(lambda: elapsed_ms), mt_runner=TimedRunner(lambda: elapsed_ms + 20),
+        )
+
+        def medians() -> tuple[int, int, int]:
+            stats = pipeline.stats_snapshot()
+            return stats.median_asr_ms, stats.median_mt_ms, stats.median_delay_ms
+
+        assert medians() == (0, 0, 0)
+        await pipeline.set_accepting_audio(True)
+        await pipeline.start()
+        try:
+            for number in range(1, 21):
+                elapsed_ms = 3 * number
+                await pipeline.feed_audio(utterance_bytes(1000 + number))
+                await pipeline.drain()
+            assert medians() == (31, 51, 71)
+
+            elapsed_ms = 63
+            await pipeline.feed_audio(utterance_bytes(1021))
+            await pipeline.drain()
+            assert medians() == (34, 54, 74)
+
+            elapsed_ms = 120
+            await pipeline.feed_audio(utterance_bytes(1021))
+            await pipeline.drain()
+            assert medians() == (37, 54, 77)
+            assert (pipeline.stats_snapshot().mt_calls, pipeline.stats_snapshot().mt_cache_hits) == (21, 1)
+
+            socket = RecordingSocket()
+            student = await roster.add(socket, "student", "zh")
+            await pipeline.captions.replay_history(student, last_seq=20)
+            await pipeline.drain()
+            assert medians() == (37, 57, 77)
+            assert (pipeline.stats_snapshot().mt_calls, pipeline.stats_snapshot().mt_cache_hits) == (22, 2)
+            async with asyncio.timeout(2):
+                replayed = [await wait_for(socket, "caption") for _ in range(2)]
+            assert [(frame["seq"], frame["delay_ms"]) for frame in replayed] == [(21, 0), (22, 0)]
+
+            await pipeline.set_accepting_audio(False)
+            assert medians() == (0, 0, 0)
+            assert (pipeline.stats_snapshot().asr_calls, pipeline.stats_snapshot().mt_calls) == (22, 22)
         finally:
             await pipeline.stop()
 
