@@ -8,13 +8,12 @@ import json
 from pathlib import Path
 
 import pytest
-from tests.helpers import TestClient
 
 from server.config import AppConfig, Language
 from server.recorder import SessionRecorder
 from tests.unit.test_recorder import make_utterance
 from tests.integration.test_recording import GatedASR, make_app, transcript
-from tests.integration.test_ws_boundary import join_student, join_teacher, send_utterance
+from tests.helpers import TestClient, join_student, join_teacher, send_utterance
 
 
 def receive_kind(ws, kind, **fields):

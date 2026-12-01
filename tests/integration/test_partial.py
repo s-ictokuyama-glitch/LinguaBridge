@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server import ws_protocol as proto
 from server.publication import Publication
@@ -24,9 +23,18 @@ from server.asr.fake_engine import FakeASREngine
 from server.config import PartialConfig
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.helpers import chunks, silence_pcm, speech_pcm, wait_for
-from tests.integration.test_ws_boundary import join_student, join_teacher
+from tests.helpers import (
+    JOIN_CODE,
+    TEACHER_CODE,
+    TestClient,
+    chunks,
+    join_student,
+    join_teacher,
+    make_ws_test_config,
+    silence_pcm,
+    speech_pcm,
+    wait_for,
+)
 
 PHRASE = FakeASREngine.PHRASES[2000]  # 「光合成には日光が必要です。」= StrongEnd
 

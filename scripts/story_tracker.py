@@ -1474,7 +1474,8 @@ def browser_source_files(*, native: bool) -> list[Path]:
             ),
             ROOT / "scripts/qa_native_browser.py",
             ROOT / "scripts/qa_teacher_capture.js",
-            ROOT / "tests/conftest.py",
+            ROOT / "tests/__init__.py",
+            ROOT / "tests/helpers.py",
         ]
     return files
 
@@ -2165,7 +2166,8 @@ def current_browser_proof(
                 required_harness |= {
                     "scripts/qa_native_browser.py",
                     "scripts/qa_teacher_capture.js",
-                    "tests/conftest.py",
+                    "tests/__init__.py",
+                    "tests/helpers.py",
                 }
             if not required_harness <= hashes.keys() or "web/student.js" not in hashes:
                 continue

@@ -117,7 +117,8 @@ def _prepare_runner_root(root: Path) -> None:
         "scripts/qa_teacher_capture.js": b"capture probe\n",
         "scripts/qa_evidence_manifest.py": b"evidence helper\n",
         "scripts/story_tracker.py": b"consumer\n",
-        "tests/conftest.py": b"fixtures\n",
+        "tests/__init__.py": b"",
+        "tests/helpers.py": b"helpers\n",
         "docs/qa/stories.tsv": b"story\n",
     }.items():
         path = root / relative
@@ -144,7 +145,8 @@ def test_runners_bind_repository_imports_before_executing_them(monkeypatch) -> N
         "scripts/qa_native_browser.py",
         "scripts/qa_browser.py",
         "scripts/qa_evidence_manifest.py",
-        "tests/conftest.py",
+        "tests/__init__.py",
+        "tests/helpers.py",
     } <= native_names
     assert any(name.startswith("server/") for name in native_names)
     assert set(native._loaded_native_repo_modules()) <= set(
@@ -501,7 +503,8 @@ def test_native_runner_uses_the_native_envelope_kind_and_helper_source(
         "scripts/qa_teacher_capture.js",
         "scripts/qa_evidence_manifest.py",
         "scripts/story_tracker.py",
-        "tests/conftest.py",
+        "tests/__init__.py",
+        "tests/helpers.py",
         "docs/qa/stories.tsv",
     }
     assert sealed.browser_payload["results"] == []
@@ -552,15 +555,19 @@ def test_controlled_runner_keeps_a_source_drift_result_unsealed(
     assert not (run / "source-hashes.json").exists()
 
 
-@pytest.mark.parametrize("runner_name", ["controlled", "native"])
+@pytest.mark.parametrize(("runner_name", "source_name"), [
+    ("controlled", "web/student.js"),
+    ("native", "web/student.js"),
+    ("native", "tests/helpers.py"),
+])
 def test_runner_keeps_source_aba_result_unsealed(
-    tmp_path: Path, monkeypatch, runner_name: str,
+    tmp_path: Path, monkeypatch, runner_name: str, source_name: str,
 ) -> None:
     controlled, native = _load_runners(monkeypatch)
     runner = controlled if runner_name == "controlled" else native
     root = tmp_path / "repo"
     _prepare_runner_root(root)
-    source = root / "web/student.js"
+    source = root / source_name
     original = source.read_bytes()
     script = "qa_browser.py" if runner_name == "controlled" else "qa_native_browser.py"
     monkeypatch.setattr(runner, "ROOT", root)

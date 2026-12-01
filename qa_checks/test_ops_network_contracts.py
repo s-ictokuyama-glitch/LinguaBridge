@@ -18,8 +18,7 @@ from server.asr.fake_engine import FakeASREngine
 from server.config import ServerConfig
 from server.mt.fake_engine import FakeTranslationEngine
 from server.publication import Publication
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.helpers import TestClient
+from tests.helpers import JOIN_CODE, TestClient, make_ws_test_config
 
 
 def test_teacher_info_publishes_startup_ip_port_and_code_until_network_changes(

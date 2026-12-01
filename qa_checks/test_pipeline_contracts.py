@@ -6,7 +6,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server.asr.base import ASREngine, ASRResult
 from server.asr.fake_engine import FakeASREngine
@@ -18,9 +17,17 @@ from server.mt.hymt_engine import HyMt2Engine
 from server.pipeline import Pipeline
 from server.lesson import Lesson
 from server.roster import Roster
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.helpers import chunks, silence_pcm, speech_pcm
-from tests.integration.test_ws_boundary import join_student, join_teacher
+from tests.helpers import (
+    JOIN_CODE,
+    TEACHER_CODE,
+    TestClient,
+    chunks,
+    join_student,
+    join_teacher,
+    make_ws_test_config,
+    silence_pcm,
+    speech_pcm,
+)
 from tests.unit.test_backpressure import segment_of
 from tests.unit.test_turn_assembler import make, part
 from tests.unit.test_vad import feed_all, make_morph_segmenter

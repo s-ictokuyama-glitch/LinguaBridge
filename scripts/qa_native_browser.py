@@ -186,6 +186,9 @@ ROOT = _SELF_PATH.parent.parent
 _SELF_IMPORT_STATE = _early_self_state(_SELF_PATH, root=ROOT)
 
 
+_NATIVE_TEST_FILES = ("tests/__init__.py", "tests/helpers.py")
+
+
 def _early_native_import_files(root: Path) -> tuple[Path, ...]:
     is_junction = getattr(os.path, "isjunction", lambda _path: False)
     server_root = root / "server"
@@ -199,7 +202,7 @@ def _early_native_import_files(root: Path) -> tuple[Path, ...]:
         _SELF_PATH,
         root / "scripts/qa_browser.py",
         root / "scripts/qa_evidence_manifest.py",
-        root / "tests/conftest.py",
+        *(root / name for name in _NATIVE_TEST_FILES),
     }
 
     def walk(directory: Path) -> None:
@@ -257,7 +260,7 @@ from server.main import create_app
 from server.network import resolve_ip
 from server.publication import Publication
 from server.mt.fake_engine import FakeTranslationEngine
-from tests.conftest import JOIN_CODE, make_ws_test_config
+from tests.helpers import JOIN_CODE, make_ws_test_config
 import uvicorn
 
 # Importing the controlled runner installs its own private prefix.  All local
@@ -273,7 +276,8 @@ def _loaded_native_repo_modules() -> tuple[Path, ...]:
         Path(os.path.abspath(__file__)),
         ROOT / "scripts/qa_browser.py",
         ROOT / "scripts/qa_evidence_manifest.py",
-        ROOT / "tests/conftest.py",
+        Path(os.path.abspath(sys.modules["tests"].__file__)),
+        Path(os.path.abspath(sys.modules["tests.helpers"].__file__)),
     }
     server_root = Path(os.path.abspath(ROOT / "server"))
     for module in tuple(sys.modules.values()):
@@ -1424,7 +1428,7 @@ def _evidence_sources() -> tuple[Path, ...]:
         ROOT / "scripts/qa_teacher_capture.js",
         ROOT / "scripts/qa_evidence_manifest.py",
         ROOT / "scripts/story_tracker.py",
-        ROOT / "tests/conftest.py",
+        *(ROOT / name for name in _NATIVE_TEST_FILES),
         ROOT / "docs/qa/stories.tsv",
     )
 

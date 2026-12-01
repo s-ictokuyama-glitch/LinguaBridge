@@ -12,8 +12,7 @@ from server.mt.fake_engine import FakeTranslationEngine
 from server.pipeline import Pipeline
 from server.lesson import Lesson
 from server.roster import Roster
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.helpers import speech_pcm
+from tests.helpers import JOIN_CODE, make_ws_test_config, speech_pcm
 from tests.unit.test_backpressure import segment_of
 from qa_checks.test_pipeline_contracts import NORMAL, ScriptedASR, Socket
 

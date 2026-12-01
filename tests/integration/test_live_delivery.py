@@ -20,10 +20,15 @@ from websockets.exceptions import InvalidStatus
 
 from server.network import InterfaceAddress
 from server.serving import ListenerSpec, TLSFiles, start_listeners
-from tests.conftest import JOIN_CODE
-from tests.helpers import TEACHER_CODE, utterance_bytes
 from tests.listeners import receive, run_in_worker, wait_until
-from tests.integration.test_ws_boundary import PHRASE_1000, PHRASE_2000, PHRASE_3000
+from tests.helpers import (
+    JOIN_CODE,
+    PHRASE_1000,
+    PHRASE_2000,
+    PHRASE_3000,
+    TEACHER_CODE,
+    utterance_bytes,
+)
 
 UTTERANCES = [(1000, PHRASE_1000), (2000, PHRASE_2000), (3000, PHRASE_3000)]
 

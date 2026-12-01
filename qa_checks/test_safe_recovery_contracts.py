@@ -5,14 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server.asr.fake_engine import FakeASREngine
 from server.delivery import ClientSender
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.integration.test_ws_boundary import join_teacher
+from tests.helpers import JOIN_CODE, TEACHER_CODE, TestClient, join_teacher, make_ws_test_config
 
 
 class _Socket:

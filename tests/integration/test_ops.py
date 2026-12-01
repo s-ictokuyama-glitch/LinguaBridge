@@ -11,7 +11,6 @@ import threading
 import time
 
 import pytest
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server.publication import Publication
 from server.asr.fake_engine import FakeASREngine
@@ -20,7 +19,7 @@ from server.engines import build_asr_engine
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 from server.network import InterfaceAddress
-from tests.conftest import JOIN_CODE, make_ws_test_config
+from tests.helpers import JOIN_CODE, TEACHER_CODE, TestClient, make_ws_test_config
 
 
 def make_app(*, asr_engine=None):

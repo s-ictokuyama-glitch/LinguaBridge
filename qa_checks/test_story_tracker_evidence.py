@@ -901,7 +901,8 @@ def test_browser_source_sets_are_file_only_exact_and_exclude_scratch(
         "scripts/qa_teacher_capture.js": b"capture",
         "scripts/qa_evidence_manifest.py": b"manifest",
         "scripts/story_tracker.py": b"tracker",
-        "tests/conftest.py": b"fixtures",
+        "tests/__init__.py": b"",
+        "tests/helpers.py": b"helpers",
         "docs/qa/stories.tsv": b"stories",
     }
     for relative, value in files.items():
@@ -932,7 +933,8 @@ def test_browser_source_sets_are_file_only_exact_and_exclude_scratch(
         "server/pipeline.py",
         "scripts/qa_native_browser.py",
         "scripts/qa_teacher_capture.js",
-        "tests/conftest.py",
+        "tests/__init__.py",
+        "tests/helpers.py",
     }
 
 
@@ -979,7 +981,8 @@ def _browser_proof_workspace(tmp_path, monkeypatch, *, kind="browser"):
                 "server/pipeline.py": b"pipeline\n",
                 "scripts/qa_native_browser.py": b"native\n",
                 "scripts/qa_teacher_capture.js": b"capture\n",
-                "tests/conftest.py": b"fixtures\n",
+                "tests/__init__.py": b"",
+                "tests/helpers.py": b"helpers\n",
             }
         )
     source_files = []

@@ -7,7 +7,6 @@ from pathlib import Path
 from unittest.mock import Mock, call
 
 import pytest
-from tests.helpers import TestClient
 
 from server import engines
 from server.asr.fake_engine import FakeASREngine
@@ -16,7 +15,7 @@ from server.main import create_app
 from server.model_files import require_model_files
 from server.mt.fake_engine import FakeTranslationEngine
 from server.publication import Publication
-from tests.conftest import JOIN_CODE, make_ws_test_config
+from tests.helpers import JOIN_CODE, TestClient, make_ws_test_config
 
 
 MODEL_TARGETS = (

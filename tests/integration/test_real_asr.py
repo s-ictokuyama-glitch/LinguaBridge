@@ -12,7 +12,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server import ws_protocol as proto
 from server.publication import Publication
@@ -21,8 +20,15 @@ from server.audio.vad import Segment, SileroVAD, VoiceSegmenter
 from server.config import AppConfig, VadConfig
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
-from tests.conftest import JOIN_CODE
-from tests.helpers import SAMPLE_RATE, chunks, silence_pcm, wait_for
+from tests.helpers import (
+    JOIN_CODE,
+    SAMPLE_RATE,
+    TEACHER_CODE,
+    TestClient,
+    chunks,
+    silence_pcm,
+    wait_for,
+)
 
 # モデル読込（module fixture の setup）も制限時間に含まれる。ディスクキャッシュが冷えた
 # 初回や、ウイルス対策の走査中は既定の20秒を超えうる。thread 方式の timeout は

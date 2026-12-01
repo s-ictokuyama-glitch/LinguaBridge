@@ -22,8 +22,7 @@ from server.audio.vad import Segment
 from server.mt.fake_engine import FakeTranslationEngine
 from server.pipeline import Pipeline
 from server.roster import Roster
-from tests.helpers import RecordingSocket, silence_pcm, speech_pcm
-from tests.conftest import JOIN_CODE, make_ws_test_config
+from tests.helpers import JOIN_CODE, RecordingSocket, make_ws_test_config, silence_pcm, speech_pcm
 
 SAMPLE_RATE = 16000
 

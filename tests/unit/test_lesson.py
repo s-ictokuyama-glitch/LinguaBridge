@@ -12,8 +12,15 @@ from server.lesson import Lesson
 from server.mt.fake_engine import FakeTranslationEngine
 from server.pipeline import Pipeline
 from server.roster import Roster
-from tests.conftest import JOIN_CODE, make_ws_test_config
-from tests.helpers import TEACHER_CODE, RecordingSocket, speech_pcm, utterance_bytes, wait_for
+from tests.helpers import (
+    JOIN_CODE,
+    RecordingSocket,
+    TEACHER_CODE,
+    make_ws_test_config,
+    speech_pcm,
+    utterance_bytes,
+    wait_for,
+)
 from tests.unit.test_rate_limit import FakeClock
 
 

@@ -8,14 +8,12 @@ import wave
 
 import numpy as np
 import pytest
-from tests.helpers import TEACHER_CODE, TestClient
 
 from server.config import AppConfig, AsrConfig, MtConfig, VadConfig
 from server.engines import build_asr_engine, build_mt_engine
 from server.main import create_app
 from server.publication import Publication
-from tests.conftest import JOIN_CODE
-from tests.helpers import chunks, silence_pcm
+from tests.helpers import JOIN_CODE, TEACHER_CODE, TestClient, chunks, silence_pcm
 from tests.net_guard import guard_network
 
 

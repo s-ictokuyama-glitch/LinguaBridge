@@ -1,4 +1,4 @@
-"""テスト用のPCM生成ヘルパー。
+"""テスト用のPCM生成とWebSocket操作のヘルパー。
 
 FakeASREngine の規約: 発話中の最初の非ゼロサンプル値がフレーズ辞書のキー
 （1000/2000/3000）に一致すると既知の日本語文になる。
@@ -14,10 +14,13 @@ import numpy as np
 from starlette.testclient import TestClient as StarletteTestClient, WebSocketTestSession
 
 from server.config import AppConfig, VadConfig
-from server.ws_protocol import ServerMessage, parse_server_message
+from server.ws_protocol import Joined, JoinRejected, ServerMessage, SessionStateMsg, parse_server_message
 
 JOIN_CODE = "4831"
 TEACHER_CODE = "604831"
+PHRASE_1000 = "おはようございます。"
+PHRASE_2000 = "光合成には日光が必要です。"
+PHRASE_3000 = "今日は天気がいいですね。"
 TestClient = partial(StarletteTestClient, client=("127.0.0.1", 50000))
 
 SAMPLE_RATE = 16000
@@ -122,6 +125,32 @@ async def _wait_for_recording(socket: RecordingSocket, kind: str, **fields: obje
             frame = await socket.receive_json()
             if frame.get("type") == kind and all(frame.get(k) == v for k, v in fields.items()):
                 return frame
+
+
+def join_student(
+    ws: WebSocketTestSession, lang: str, code: str = JOIN_CODE, last_seq: int | None = None,
+    *, expected: type[Joined] | type[JoinRejected] = Joined,
+) -> Joined | JoinRejected:
+    payload: dict = {"type": "join", "role": "student", "code": code, "lang": lang}
+    if last_seq is not None:
+        payload["last_seq"] = last_seq
+    ws.send_json(payload)
+    return wait_for(ws, expected)
+
+
+def join_teacher(ws: WebSocketTestSession, code: str = TEACHER_CODE) -> Joined:
+    ws.send_json({"type": "join", "role": "teacher", "code": code})
+    return wait_for(ws, Joined)
+
+
+def start_session(teacher: WebSocketTestSession) -> None:
+    teacher.send_json({"type": "control", "action": "start"})
+    wait_for(teacher, SessionStateMsg, state="live")
+
+
+def send_utterance(teacher: WebSocketTestSession, key: int) -> None:
+    for chunk in utterance_bytes(key):
+        teacher.send_bytes(chunk)
 
 
 def make_ws_test_config() -> AppConfig:
