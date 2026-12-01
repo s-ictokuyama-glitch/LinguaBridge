@@ -3,22 +3,24 @@
 import asyncio
 import json
 import threading
-import time
 
-from server.audio.vad import InterimSegment
+from server import pipeline as pipeline_module
 from server.asr.base import ASRResult
-from server.asr.fake_engine import FakeASREngine
+from server.lesson import Lesson
 from server.mt.fake_engine import FakeTranslationEngine
 from server.pipeline import Pipeline
-from server.lesson import Lesson
 from server.roster import Roster
-from tests.helpers import JOIN_CODE, make_ws_test_config, speech_pcm
-from tests.unit.test_backpressure import segment_of
-from qa_checks.test_pipeline_contracts import NORMAL, ScriptedASR, Socket
-
-
-def interim():
-    return InterimSegment(speech_pcm(2000, 0.6), 0, 0.6, time.monotonic())
+from server.turn.assembler import TurnAssembler
+from tests.helpers import (
+    JOIN_CODE,
+    RecordingSocket,
+    make_ws_test_config,
+    silence_pcm,
+    speech_pcm,
+    wait_for,
+)
+from tests.listeners import wait_until
+from qa_checks.test_pipeline_contracts import NORMAL, ScriptedASR
 
 
 async def build(tmp_path, asr):
@@ -26,7 +28,7 @@ async def build(tmp_path, asr):
     config.recording.out_dir = str(tmp_path)
     config.partial.enabled = True
     roster = Roster(config.limits)
-    teacher, student = Socket(), Socket()
+    teacher, student = RecordingSocket(), RecordingSocket()
     await roster.add(teacher, "teacher")
     await roster.add(student, "student", "en")
     mt = FakeTranslationEngine()
@@ -37,60 +39,75 @@ async def build(tmp_path, asr):
     return pipeline, lesson, teacher, student, mt
 
 
-async def wait_for(predicate):
-    async with asyncio.timeout(2):
-        while not predicate():
-            await asyncio.sleep(0.01)
+async def feed_pause(pipeline):
+    await pipeline.feed_audio(speech_pcm(2000, 0.8).tobytes())
+    await pipeline.feed_audio(silence_pcm(0.1).tobytes())
 
 
 def test_mon03_partial_never_enters_recording_or_confirmed_state(tmp_path):
     async def scenario():
         partial = "まだ確定していない説明"
-        pipeline, lesson, teacher, student, mt = await build(tmp_path, ScriptedASR([ASRResult(partial), ASRResult(NORMAL)]))
+        asr = ScriptedASR([ASRResult(partial), ASRResult(NORMAL)])
+        pipeline, lesson, teacher, student, mt = await build(tmp_path, asr)
         await pipeline.start()
         try:
-            await asyncio.wait_for(pipeline._warmup_task, 2)
-            pipeline._enqueue_interim(interim())
-            await asyncio.wait_for(pipeline._asr_queue.join(), 2)
-            await wait_for(lambda: any(f["type"] == "turn.partial" for f in teacher.frames))
-            assert pipeline.captions.history.seq_head == 0 and pipeline.captions.history.since(0) == []
-            assert mt.calls == [] and not lesson._recorder.has_entries
-            assert all(f["type"] not in {"caption", "turn.partial"} for f in student.frames)
-            await pipeline._enqueue_asr(segment_of(1))
-            await asyncio.wait_for(pipeline._asr_queue.join(), 2)
-            await asyncio.wait_for(student.caption.wait(), 2)
+            await wait_until(lambda: pipeline.ready, "pipeline ready")
+            await feed_pause(pipeline)
+            preview = await wait_for(teacher, "turn.partial", ja=partial)
+            await pipeline.drain(timeout=2)
+            assert pipeline.captions.history.seq_head == 0
+            assert pipeline.captions.history.since(0) == []
+            assert mt.calls == []
+            assert all(frame["type"] not in {"caption", "turn.partial"} for frame in student.sent)
+
+            await pipeline.feed_audio(silence_pcm(0.5).tobytes())
+            final = await wait_for(teacher, "asr_final", seq=1, ja=NORMAL)
+            assert final["turn_id"] == preview["turn_id"]
+            await wait_for(student, "caption", seq=1, ja=NORMAL)
             directory = await lesson.control("end")
-            entries = [json.loads(line) for line in (directory / "transcript.jsonl").read_text(encoding="utf-8").splitlines()]
-            assert [(e["seq"], e["ja"]) for e in entries] == [(1, NORMAL)]
-            assert [(u.seq, u.text_ja) for u in pipeline.captions.history.since(0)] == [(1, NORMAL)]
+            assert directory is not None
+            transcript = (directory / "transcript.jsonl").read_text(encoding="utf-8")
+            entries = [json.loads(line) for line in transcript.splitlines()]
+            assert [(entry["seq"], entry["ja"]) for entry in entries] == [(1, NORMAL)]
+            assert [(turn.seq, turn.text_ja) for turn in pipeline.captions.history.since(0)] == [(1, NORMAL)]
             assert mt.calls == [(NORMAL, "en")]
-            assert partial not in (directory / "transcript.jsonl").read_text(encoding="utf-8")
+            assert partial not in transcript
+            assert all(frame["type"] != "turn.partial" for frame in student.sent)
         finally:
             await pipeline.stop()
+
     asyncio.run(scenario())
 
 
 def test_mon03_busy_final_queue_skips_partial_without_delaying_final(tmp_path):
     async def scenario():
-        pipeline, lesson, _, _, _ = await build(tmp_path, ScriptedASR([ASRResult(NORMAL)]))
-        await pipeline._enqueue_asr(segment_of(1))
-        pipeline._enqueue_interim(interim())
-        assert pipeline.interims_skipped == 1
-        assert pipeline._asr_queue.qsize() == 1
-        await pipeline.start()
+        pipeline, _, teacher, student, _ = await build(tmp_path, ScriptedASR([ASRResult(NORMAL)]))
         try:
-            await asyncio.wait_for(pipeline._asr_queue.join(), 2)
+            await pipeline.feed_audio(speech_pcm(2000, 0.8).tobytes())
+            await pipeline.feed_audio(silence_pcm(0.5).tobytes())
+            assert pipeline.asr_queue_depth == 1
+            skipped = pipeline.interims_skipped
+            await feed_pause(pipeline)
+            assert pipeline.interims_skipped == skipped + 1
+            assert pipeline.asr_queue_depth == 1
+
+            await pipeline.start()
+            await pipeline.drain(timeout=2)
+            await wait_for(teacher, "asr_final", seq=1, ja=NORMAL)
+            await wait_for(student, "caption", seq=1, ja=NORMAL)
             assert pipeline.asr_partial_calls == 0 and pipeline.asr_calls == 1
             assert pipeline.captions.history.seq_head == 1
         finally:
             await pipeline.stop()
+
     asyncio.run(scenario())
 
 
-class GatedASR(FakeASREngine):
-    def __init__(self):
-        super().__init__()
-        self.entered, self.release = threading.Event(), threading.Event()
+class GatedASR(ScriptedASR):
+    def __init__(self, results):
+        super().__init__(results)
+        self.entered = threading.Event()
+        self.release = threading.Event()
 
     def transcribe(self, pcm16, sample_rate):
         self.entered.set()
@@ -99,35 +116,54 @@ class GatedASR(FakeASREngine):
         return super().transcribe(pcm16, sample_rate)
 
 
-def test_mon03_stale_turn_is_dropped_and_next_partial_can_run(tmp_path):
+def test_mon03_stale_turn_is_dropped_and_next_partial_can_run(tmp_path, monkeypatch):
     async def scenario():
-        asr = GatedASR()
-        pipeline, lesson, teacher, _, mt = await build(tmp_path, asr)
+        stale, fresh = "すでに過ぎた説明", "続いている説明"
+        asr = GatedASR([ASRResult(stale), ASRResult(fresh), ASRResult("")])
+        assembler = None
+
+        def capture_assembler(*args, **kwargs):
+            nonlocal assembler
+            assembler = TurnAssembler(*args, **kwargs)
+            return assembler
+
+        monkeypatch.setattr(pipeline_module, "TurnAssembler", capture_assembler)
+        pipeline, lesson, teacher, student, mt = await build(tmp_path, asr)
+        assert assembler is not None
         await pipeline.start()
         try:
-            await asyncio.wait_for(pipeline._warmup_task, 2)
-            pipeline._enqueue_interim(interim())
-            await wait_for(asr.entered.is_set)
-            old_turn = pipeline._assembler.current_turn_id
-            pipeline._enqueue_interim(interim())
-            assert pipeline.interims_skipped == 1  # One in-flight partial only.
-            # Isolate a turn rollover during inference through the assembler's
-            # public lifecycle, without pretending it is a browser/network race.
-            pipeline._assembler.discard_reserved()
-            new_turn = pipeline._assembler.reserve_turn_id()
+            await wait_until(lambda: pipeline.ready, "pipeline ready")
+            await feed_pause(pipeline)
+            await wait_until(asr.entered.is_set, "interim ASR starts")
+            old_turn = assembler.current_turn_id
+            assert old_turn is not None
+            await feed_pause(pipeline)
+            assert pipeline.interims_skipped == 1
+
+            # The single worker serializes audio events, so inject a rollover at
+            # the assembler while the first recognition is explicitly held.
+            assert assembler.on_boundary() is None
+            new_turn = assembler.reserve_turn_id()
             assert new_turn != old_turn
             asr.release.set()
-            await asyncio.wait_for(pipeline._asr_queue.join(), 2)
+            await pipeline.drain(timeout=2)
             assert pipeline.partials_stale == 1 and pipeline.partials_sent == 0
-            assert not pipeline._interim_in_flight
-            assert all(f["type"] != "turn.partial" for f in teacher.frames)
-            pipeline._enqueue_interim(interim())
-            await asyncio.wait_for(pipeline._asr_queue.join(), 2)
-            await wait_for(lambda: any(f["type"] == "turn.partial" for f in teacher.frames))
-            assert [f["turn_id"] for f in teacher.frames if f["type"] == "turn.partial"] == [new_turn]
-            assert pipeline.captions.history.seq_head == 0 and pipeline.captions.history.since(0) == []
-            assert mt.calls == [] and not lesson._recorder.has_entries
+
+            await feed_pause(pipeline)
+            preview = await wait_for(teacher, "turn.partial")
+            assert (preview["turn_id"], preview["ja"]) == (new_turn, fresh)
+            await pipeline.drain(timeout=2)
+            assert pipeline.partials_sent == 1
+            assert [frame["ja"] for frame in teacher.sent if frame["type"] == "turn.partial"] == [fresh]
+            assert pipeline.captions.history.seq_head == 0
+            assert pipeline.captions.history.since(0) == []
+            assert mt.calls == []
+            assert all(frame["type"] not in {"caption", "turn.partial"} for frame in student.sent)
+            # The scripted final is filtered, so saving would expose a leaked interim.
+            assert await lesson.control("end") is None
+            assert not list(tmp_path.rglob("transcript.jsonl"))
         finally:
             asr.release.set()
             await pipeline.stop()
+
     asyncio.run(scenario())

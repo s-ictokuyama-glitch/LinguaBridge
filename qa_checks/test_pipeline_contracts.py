@@ -21,6 +21,7 @@ from server.roster import Roster
 from tests.helpers import (
     JOIN_CODE,
     TEACHER_CODE,
+    RecordingSocket,
     TestClient,
     chunks,
     join_student,
@@ -28,8 +29,10 @@ from tests.helpers import (
     make_ws_test_config,
     silence_pcm,
     speech_pcm,
+    utterance_bytes,
+    wait_for,
 )
-from tests.unit.test_backpressure import segment_of
+from tests.listeners import wait_until
 from tests.unit.test_turn_assembler import make, part
 from tests.unit.test_vad import feed_all, make_morph_segmenter
 
@@ -45,20 +48,6 @@ class ScriptedASR(ASREngine):
         return next(self.results)
 
 
-class Socket:
-    def __init__(self):
-        self.frames = []
-        self.caption = asyncio.Event()
-
-    async def send_json(self, payload):
-        self.frames.append(payload)
-        if payload["type"] == "caption":
-            self.caption.set()
-
-    async def close(self, code=1000):
-        pass
-
-
 @pytest.mark.parametrize("bad", [
     ASRResult(text=" "),
     ASRResult(text="雑音", no_speech_prob=0.600001),
@@ -71,7 +60,7 @@ def test_asr05_filtered_result_never_enters_confirmed_path(bad, tmp_path):
         config = make_ws_test_config()
         config.recording.out_dir = str(tmp_path)
         roster = Roster(config.limits)
-        teacher, student = Socket(), Socket()
+        teacher, student = RecordingSocket(), RecordingSocket()
         await roster.add(teacher, "teacher")
         await roster.add(student, "student", "en")
         mt = FakeTranslationEngine()
@@ -81,18 +70,21 @@ def test_asr05_filtered_result_never_enters_confirmed_path(bad, tmp_path):
         await lesson.control("start")
         await pipeline.start()
         try:
-            await asyncio.wait_for(pipeline._warmup_task, 2)
+            await wait_until(lambda: pipeline.ready, "pipeline ready")
             for _ in range(2):
-                await pipeline._enqueue_asr(segment_of(1))
-            await asyncio.wait_for(pipeline._asr_queue.join(), 2)
-            await pipeline.captions.drain(timeout=2)
-            await asyncio.wait_for(student.caption.wait(), 2)
+                for chunk in utterance_bytes(2000):
+                    await pipeline.feed_audio(chunk)
+            await pipeline.drain(timeout=2)
+            await wait_for(teacher, "asr_final", seq=1, ja=NORMAL)
+            await wait_for(student, "caption", seq=1, ja=NORMAL)
+            assert pipeline.asr_calls == 2
             assert pipeline.captions.history.seq_head == 1
             assert [(u.seq, u.text_ja) for u in pipeline.captions.history.since(0)] == [(1, NORMAL)]
             assert mt.calls == [(NORMAL, "en")]
-            assert [(m["seq"], m["ja"]) for m in teacher.frames if m["type"] == "asr_final"] == [(1, NORMAL)]
-            assert [(m["seq"], m["ja"]) for m in student.frames if m["type"] == "caption"] == [(1, NORMAL)]
+            assert [(m["seq"], m["ja"]) for m in teacher.sent if m["type"] == "asr_final"] == [(1, NORMAL)]
+            assert [(m["seq"], m["ja"]) for m in student.sent if m["type"] == "caption"] == [(1, NORMAL)]
             directory = await lesson.control("end")
+            assert directory is not None
             entries = [json.loads(line) for line in (directory / "transcript.jsonl").read_text(encoding="utf-8").splitlines()]
             assert [(entry["seq"], entry["ja"]) for entry in entries] == [(1, NORMAL)]
         finally:
