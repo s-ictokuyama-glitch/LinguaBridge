@@ -32,12 +32,14 @@ import statistics
 import sys
 from pathlib import Path
 
+import yaml
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from scripts.bench import run_phase_subprocess, system_info  # noqa: E402
 from scripts.replay_ab import read_replay_result, run_replay_ab  # noqa: E402
-from server.config import load_config  # noqa: E402
+from server.config import AppConfig, load_config  # noqa: E402
 
 # (キー, 表示名, 説明)。キーは scripts/bench.py の PHASES と一致させる
 CONDITIONS = [
@@ -88,19 +90,21 @@ def load_e2e_runs(work_dir: Path, name: str) -> list[dict]:
     return runs
 
 
-def morph_label(config) -> str:
+def morph_label(config: AppConfig) -> str:
     m = config.turn.morph
     return f"morph check{m.check_silence_ms} / start{m.start_speech_ms} / force{m.force_silence_ms}"
 
 
-def run_e2e_ab(rounds: int, work_dir: Path, after_label: str) -> list[dict] | None:
+def run_e2e_ab(rounds: int, work_dir: Path) -> list[dict] | None:
     """turn.strategy の切り替え前後を交互に測定する。"""
-    results = run_replay_ab(ROOT, work_dir, rounds, {("turn", "strategy"): ("morph", "simple")})
-    if results is None:
+    comparison = run_replay_ab(ROOT, work_dir, rounds, {("turn", "strategy"): ("morph", "simple")})
+    if comparison is None:
         return None
+    results, snapshot = comparison
+    config = AppConfig.model_validate(yaml.safe_load(snapshot) or {})
     return [
         {"label": "simple（#27 以前）", "runs": results["before"]},
-        {"label": after_label, "runs": results["after"]},
+        {"label": morph_label(config), "runs": results["after"]},
     ]
 
 
@@ -431,7 +435,7 @@ def main() -> int:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if args.e2e_ab:
-        e2e = run_e2e_ab(args.e2e_rounds, out_dir / "_turn-e2e", morph_label(config)) or []
+        e2e = run_e2e_ab(args.e2e_rounds, out_dir / "_turn-e2e") or []
     for spec in args.e2e_from:
         directory, _, label = spec.partition("=")
         e2e.append({"label": label or directory, "runs": load_e2e_runs(Path(directory), "after")})

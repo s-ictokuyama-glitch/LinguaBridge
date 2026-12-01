@@ -57,7 +57,7 @@ NOISE_FLOOR_S = 0.2
 
 def run_e2e_ab(rounds: int, work_dir: Path) -> dict | None:
     """#26 の前後を交互に測定する。"""
-    results = run_replay_ab(
+    comparison = run_replay_ab(
         ROOT, work_dir, rounds,
         {
             ("mt", "hy_mt2", "temperature"): (0.0, 0.7),
@@ -65,7 +65,10 @@ def run_e2e_ab(rounds: int, work_dir: Path) -> dict | None:
         },
         capture_output=True,
     )
-    return results if results and results["before"] else None
+    if comparison is None:
+        return None
+    results, _snapshot = comparison
+    return results if results["before"] else None
 
 
 def aggregate_runs(runs: list[dict]) -> dict:

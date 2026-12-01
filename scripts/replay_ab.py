@@ -28,14 +28,14 @@ def run_replay_ab(
     before_edits: dict[tuple[str, ...], tuple[str | int | float, str | int | float]],
     *,
     capture_output: bool = False,
-) -> dict[str, list[dict]] | None:
+) -> tuple[dict[str, list[dict]], bytes] | None:
     """設定を固定し、同じ周回内で before、after の順に計測する。"""
     original = (root / "config.yaml").read_bytes()
     work_dir = work_dir.resolve()
     work_dir.mkdir(parents=True, exist_ok=True)
     runs: dict[str, list[dict]] = {"before": [], "after": []}
     if rounds <= 0:
-        return runs
+        return runs, original
 
     before = yaml.safe_load(original)
     for (*parents, key), (expected, replacement) in before_edits.items():
@@ -79,4 +79,4 @@ def run_replay_ab(
                 if result is None:
                     return None
                 runs[name].append(result)
-    return runs
+    return runs, original

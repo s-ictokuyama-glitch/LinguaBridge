@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 from threading import Barrier
 
 import pytest
 
-from scripts import baseline, tune_hymt, tune_turn
+from scripts import baseline, replay_client, tune_hymt, tune_turn
 from server.config import load_config
 
+
+MORPH_LABEL = "morph check500 / start96 / force1000"
 
 SAMPLE_CONFIG = """
 mt:
@@ -51,7 +55,7 @@ def replay(request, tmp_path, monkeypatch):
             return module.run_e2e(0.1, work)
         if module is tune_hymt:
             return module.run_e2e_ab(rounds, work)
-        return module.run_e2e_ab(rounds, work, "morph")
+        return module.run_e2e_ab(rounds, work)
 
     yield module, invoke, config, original
     assert config.read_text(encoding="utf-8") == original
@@ -107,11 +111,11 @@ def test_repeated_replays_use_only_current_successful_results(replay, monkeypatc
     else:
         assert first == [
             {"label": "simple（#27 以前）", "runs": [{"marker": "1"}, {"marker": "3"}]},
-            {"label": "morph", "runs": [{"marker": "2"}, {"marker": "4"}]},
+            {"label": MORPH_LABEL, "runs": [{"marker": "2"}, {"marker": "4"}]},
         ]
         assert second == [
             {"label": "simple（#27 以前）", "runs": [{"marker": "5"}]},
-            {"label": "morph", "runs": [{"marker": "6"}]},
+            {"label": MORPH_LABEL, "runs": [{"marker": "6"}]},
         ]
 
 
@@ -198,7 +202,7 @@ def test_concurrent_comparisons_keep_their_config_snapshot(tmp_path, monkeypatch
     monkeypatch.setattr(subprocess, "run", run)
     work_dir = tmp_path / "runs"
     with ThreadPoolExecutor(max_workers=2) as pool:
-        turn = pool.submit(tune_turn.run_e2e_ab, 2, work_dir, "morph")
+        turn = pool.submit(tune_turn.run_e2e_ab, 2, work_dir)
         hymt = pool.submit(tune_hymt.run_e2e_ab, 2, work_dir)
         turn_result = turn.result()
         hymt_result = hymt.result()
@@ -206,7 +210,7 @@ def test_concurrent_comparisons_keep_their_config_snapshot(tmp_path, monkeypatch
     after = {"marker": ["morph", 0.0, 512]}
     assert turn_result == [
         {"label": "simple（#27 以前）", "runs": [{"marker": ["simple", 0.0, 512]}] * 2},
-        {"label": "morph", "runs": [after] * 2},
+        {"label": MORPH_LABEL, "runs": [after] * 2},
     ]
     assert hymt_result == {
         "before": [{"marker": ["morph", 0.7, 0]}] * 2,
@@ -226,9 +230,108 @@ def test_comparison_rejects_unexpected_config_value(tmp_path, monkeypatch, capsy
         encoding="utf-8",
     )
     monkeypatch.setattr(tune_turn, "ROOT", tmp_path)
-    assert tune_turn.run_e2e_ab(1, tmp_path / "runs", "morph") is None
+    assert tune_turn.run_e2e_ab(1, tmp_path / "runs") is None
     assert list((tmp_path / "runs").iterdir()) == []
     assert "strategy: morph" in capsys.readouterr().out
+
+
+def test_turn_cli_labels_the_configuration_read_when_e2e_starts(tmp_path, monkeypatch):
+    config = tmp_path / "config.yaml"
+    config.write_text(SAMPLE_CONFIG, encoding="utf-8")
+    out_dir = tmp_path / "runs"
+    monkeypatch.setattr(tune_turn, "ROOT", tmp_path)
+    monkeypatch.setattr(sys, "argv", [
+        "tune_turn.py", "--repeat", "1", "--e2e-ab", "--e2e-rounds", "1",
+        "--out-dir", str(out_dir),
+    ])
+    monkeypatch.setattr(tune_turn, "system_info", lambda: {
+        "cpu": "test", "cores": 1, "threads": 1, "ram_gb": 8, "date": "2030-01-01",
+    })
+
+    def earlier_phase(*_args):
+        config.write_text(
+            SAMPLE_CONFIG.replace(
+                "strategy: morph", "strategy: morph\n  morph:\n    check_silence_ms: 320",
+            ),
+            encoding="utf-8",
+        )
+
+    def replay(command, **_kwargs):
+        out = Path(command[command.index("--out-dir") + 1])
+        snapshot = Path(command[command.index("--config") + 1])
+        measured = load_config(snapshot).turn.morph.check_silence_ms
+        write_report(out, str(measured))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(tune_turn, "run_phase_subprocess", earlier_phase)
+    monkeypatch.setattr(subprocess, "run", replay)
+    assert tune_turn.main() == 0
+    report = json.loads((out_dir / "2030-01-01-turn-detection.json").read_bytes())
+    assert report["e2e"][1] == {
+        "label": "morph check320 / start96 / force1000", "runs": [{"marker": "320"}],
+    }
+
+
+@pytest.mark.parametrize("mode", ["custom", "no-update", "default"])
+def test_replay_cli_reports_the_pass_and_only_updates_the_default_when_enabled(
+    tmp_path, monkeypatch, mode,
+):
+    root = tmp_path / "repo"
+    root.mkdir()
+    default = root / "config.yaml"
+    default_bytes = b"mt:\n  engine: nllb\n"
+    default.write_bytes(default_bytes)
+    custom = tmp_path / "custom.yaml"
+    custom_bytes = b"# exact bytes\r\nmt:\r\n  engine: nllb\r\n  cache_size: 7\r\n"
+    custom.write_bytes(custom_bytes)
+    arguments = ["replay_client.py", "--out-dir", "runs", "--engine", "hy-mt2"]
+    if mode == "custom":
+        arguments += ["--config", custom.name]
+    elif mode == "no-update":
+        arguments += ["--no-config-update"]
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", arguments)
+    monkeypatch.setattr(replay_client, "ROOT", root)
+    monkeypatch.setattr(replay_client, "_assert_producer_modules_current", lambda: None)
+    monkeypatch.setattr(replay_client, "system_info", lambda: {
+        "cpu": "test", "cores": 1, "threads": 1, "ram_gb": 8, "os": "test", "date": "2030-01-01",
+    })
+    out = root / "runs"
+
+    def begin(run_dir, *, arguments, config_input_sha256, **_kwargs):
+        assert run_dir == out
+        assert arguments["no_config_update"] is (mode != "default")
+        if mode == "custom":
+            assert arguments["config"] == {
+                "source": str(custom), "snapshot": "_work/input-config.yaml",
+            }
+            assert (out / "_work/input-config.yaml").read_bytes() == custom_bytes
+            assert config_input_sha256 == hashlib.sha256(custom_bytes).hexdigest()
+        else:
+            assert config_input_sha256 is None
+            assert not (out / "_work/input-config.yaml").exists()
+
+    def seal(_manifest, *, artifacts, **_kwargs):
+        assert default.read_bytes() == default_bytes
+        assert all(artifact.is_file() for artifact in artifacts)
+
+    def run(engine, _args, _scratch, config, **_kwargs):
+        if mode == "custom":
+            assert load_config(config).mt.cache_size == 7
+        return {
+            "engine": engine, "minutes": 2, "students": 10, "latency": None, "memory": None,
+            "captions": 1, "disconnects": 0, "reconnect_failures": 0, "crashes": 0,
+            "verdict": {"passed": True}, "errors": [],
+        }
+
+    monkeypatch.setattr(replay_client, "begin_performance_run", begin)
+    monkeypatch.setattr(replay_client, "complete_performance_run", seal)
+    monkeypatch.setattr(replay_client, "run_engine_test", run)
+    assert replay_client.main() == 0
+    markdown = (out / "2030-01-01-acceptance.md").read_text(encoding="utf-8")
+    assert "合格構成: 翻訳エンジン = hy-mt2" in markdown
+    assert "config.yaml の既定に反映" not in markdown
+    assert load_config(default).mt.engine == ("hy-mt2" if mode == "default" else "nllb")
 
 
 def test_turn_archive_reader_keeps_existing_directory_support(tmp_path):

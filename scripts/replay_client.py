@@ -26,6 +26,7 @@ import asyncio
 from collections import Counter
 import contextlib
 import datetime
+import hashlib
 import json
 import os
 import random
@@ -143,7 +144,7 @@ def _replay_bootstrap_isolated_process() -> bool:
                 str(Path(os.path.abspath(__file__))),
                 *sys.argv[1:],
             ]
-            raise SystemExit(subprocess.call(command, cwd=str(ROOT), env=environment))
+            raise SystemExit(subprocess.call(command, env=environment))
     if not qualified_flags:
         return False
     site_packages = _replay_venv_site_packages()
@@ -228,6 +229,7 @@ from scripts.acceptance import (  # noqa: E402
     resource_trend,
 )
 from scripts.performance_evidence import (  # noqa: E402
+    SOAK_CONFIG_INPUT,
     begin_performance_run,
     capture_imported_module_state,
     complete_performance_run,
@@ -1358,7 +1360,7 @@ def run_engine_test(
         "audio_bytes_planned": results.audio_bytes_planned,
         "audio_bytes_sent": results.audio_bytes_sent,
         "corpus": getattr(args, "corpus", "ja"),
-        "effective_config": cfg.resolve().relative_to(Path(args.out_dir).resolve()).as_posix(),
+        "effective_config": cfg.resolve().relative_to((ROOT / args.out_dir).resolve()).as_posix(),
         "disconnect_every_s": getattr(args, "disconnect_every_s", None),
         "mt_cache_size": getattr(args, "mt_cache_size", None),
         "langs": getattr(args, "langs", None) or ["en", "zh"],
@@ -1684,7 +1686,7 @@ def build_report(results: list[dict], system: dict) -> str:
     passed = [r for r in results if r["verdict"]["passed"]]
     if passed:
         chosen = passed[0]["engine"]
-        add(f"- **合格構成: 翻訳エンジン = {chosen}**（config.yaml の既定に反映）")
+        add(f"- **合格構成: 翻訳エンジン = {chosen}**")
         if len(results) > 1:
             add(f"- 既定エンジン {results[0]['engine']} が基準を満たさなかったため {chosen} で再判定し合格")
     else:
@@ -1786,10 +1788,24 @@ def main() -> int:
     args.partial = None if args.partial is None else args.partial == "on"
     args.langs = [c.strip() for c in args.langs.split(",")] if args.langs else None
 
-    out_dir = Path(args.out_dir)
+    out_dir = ROOT / args.out_dir
     ensure_new_performance_run(out_dir)
-    base_config = load_config(args.config or ROOT / "config.yaml")
-    args.no_config_update = args.no_config_update or args.config is not None
+    scratch = out_dir / "_work"
+    scratch.mkdir(parents=True, exist_ok=True)
+    arguments = vars(args)
+    config_input_sha256 = None
+    if args.config is None:
+        base_config = load_config(ROOT / "config.yaml")
+    else:
+        config_input = args.config.absolute()
+        config_bytes = config_input.read_bytes()
+        base_config = AppConfig.model_validate(yaml.safe_load(config_bytes.decode("utf-8")) or {})
+        (out_dir / SOAK_CONFIG_INPUT).write_bytes(config_bytes)
+        config_input_sha256 = hashlib.sha256(config_bytes).hexdigest()
+        args.no_config_update = True
+        arguments = vars(args) | {
+            "config": {"source": str(config_input), "snapshot": SOAK_CONFIG_INPUT},
+        }
     default_engine = base_config.mt.engine
     if args.engine:
         engines = [args.engine]
@@ -1798,8 +1814,6 @@ def main() -> int:
         other = "nllb" if default_engine == "hy-mt2" else "hy-mt2"
         engines = [default_engine, other]
 
-    scratch = out_dir / "_work"
-    scratch.mkdir(parents=True, exist_ok=True)
     effective_configs = {
         engine: write_config(
             engine,
@@ -1817,9 +1831,10 @@ def main() -> int:
     source_manifest = begin_performance_run(
         out_dir,
         kind="soak",
-        arguments=args,
+        arguments=arguments,
         effective_configs=effective_configs.values(),
         root=ROOT,
+        config_input_sha256=config_input_sha256,
     )
     system = system_info()
 

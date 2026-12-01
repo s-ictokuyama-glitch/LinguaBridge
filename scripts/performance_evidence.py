@@ -387,6 +387,7 @@ from server.config import AppConfig, load_config  # noqa: E402
 
 MANIFEST_NAME = "source-manifest.json"
 MANIFEST_SCHEMA = 5
+SOAK_CONFIG_INPUT = "_work/input-config.yaml"
 PERFORMANCE_KINDS = {"soak", "scale"}
 
 _COMMON_DISTRIBUTIONS = {
@@ -1388,6 +1389,16 @@ def normalize_arguments(kind: str, arguments: Mapping[str, Any] | Any) -> dict[s
     if missing:
         raise PerformanceEvidenceError(f"manifest引数が不足しています: {', '.join(missing)}")
     result = {key: _json_value(values[key]) for key in _ARGUMENT_KEYS[kind]}
+    if kind == "soak" and (config := values.get("config")) is not None:
+        if (
+            not isinstance(config, dict)
+            or set(config) != {"source", "snapshot"}
+            or not isinstance(config["source"], str)
+            or not config["source"]
+            or config["snapshot"] != SOAK_CONFIG_INPUT
+        ):
+            raise PerformanceEvidenceError("manifestのconfig入力が不正です")
+        result["config"] = config.copy()
     if kind == "scale":
         for key in ("students", "lang_counts"):
             raw = result[key]
@@ -1453,9 +1464,10 @@ def performance_input_files(
     kind: str,
     arguments: Mapping[str, Any] | Any,
     *,
+    run_dir: Path,
     read_set: ValidationReadSet | None = None,
 ) -> list[Path]:
-    """Resolve the exact audio/corpus files fed to the run."""
+    """Resolve the audio/corpus and any explicit replay configuration."""
     args = normalize_arguments(kind, arguments)
     if kind == "soak" and args["audio"]:
         files = [_resolve_input(root, str(args["audio"]), read_set=read_set)]
@@ -1505,6 +1517,8 @@ def performance_input_files(
         raise PerformanceEvidenceError(f"未知の性能入力corpusです: {args['corpus']}")
     if not files:
         raise PerformanceEvidenceError("性能runへ与える音源がありません")
+    if "config" in args:
+        files.append(_absolute_path(run_dir / SOAK_CONFIG_INPUT))
     missing = [path for path in files if not path.is_file()]
     if missing:
         raise PerformanceEvidenceError(
@@ -2628,6 +2642,7 @@ def begin_performance_run(
     effective_configs: Iterable[Path],
     root: Path,
     started_at: str | None = None,
+    config_input_sha256: str | None = None,
 ) -> Path:
     """Write an incomplete start snapshot before any measurement is launched."""
     require_qualified_producer_bootstrap()
@@ -2635,15 +2650,17 @@ def begin_performance_run(
     lock_mode = _lock_mode()
     _require_qualified_lock_mode(lock_mode)
     config_paths = {config.resolve() for config in effective_configs}
-    ensure_new_performance_run(run_dir, allowed_files=config_paths)
-    path = run_dir / MANIFEST_NAME
     normalized = normalize_arguments(kind, arguments)
+    input_config = run_dir / SOAK_CONFIG_INPUT if "config" in normalized else None
+    allowed_files = {*config_paths, input_config} if input_config else config_paths
+    ensure_new_performance_run(run_dir, allowed_files=allowed_files)
+    path = run_dir / MANIFEST_NAME
     if not config_paths or any(not config.is_file() for config in config_paths):
         raise PerformanceEvidenceError("開始前の実効configを1件以上保存する必要があります")
     started_value = started_at or _aware_now()
     _parse_time(started_value, "started_at")
     source_files = performance_source_files(root, kind)
-    input_files = performance_input_files(root, kind, normalized)
+    input_files = performance_input_files(root, kind, normalized, run_dir=run_dir)
     # Lock configs before parsing them, then extend the lock set with every
     # model/tokenizer/TLS and package-metadata file that parsing selected.
     _acquire_run_locks(
@@ -2694,7 +2711,7 @@ def begin_performance_run(
             root, kind, read_set=discovery_read_set
         )
         discovered_inputs = performance_input_files(
-            root, kind, normalized, read_set=discovery_read_set
+            root, kind, normalized, run_dir=run_dir, read_set=discovery_read_set
         )
         discovered_runtime_files, discovered_distributions = (
             _effective_runtime_assets(
@@ -2714,6 +2731,8 @@ def begin_performance_run(
             )
         source_hashes = hash_files(source_files, root)
         input_hashes = hash_files(input_files, root)
+        if input_config and input_hashes[_key(input_config, root)] != config_input_sha256:
+            raise PerformanceEvidenceError("保存したconfig入力が読み込んだ内容と一致しません")
         config_hashes = {
             _run_relative(config, run_dir): _sha256(config) for config in sorted(config_paths)
         }
@@ -2844,7 +2863,10 @@ def _complete_performance_run_locked(
     kind = payload.get("kind")
     args = normalize_arguments(str(kind), payload.get("arguments", {}))
     current_sources = hash_files(performance_source_files(root, str(kind)), root)
-    current_inputs = hash_files(performance_input_files(root, str(kind), args), root)
+    current_inputs = hash_files(
+        performance_input_files(root, str(kind), args, run_dir=manifest_path.parent),
+        root,
+    )
     changed: list[str] = []
     if current_sources != payload.get("source_hashes"):
         changed.append("source")
@@ -3132,7 +3154,7 @@ def validate_performance_manifest(
 
     args = normalize_arguments(kind, payload.get("arguments", {}))
     source_files = performance_source_files(root, kind, read_set=read_set)
-    input_files = performance_input_files(root, kind, args, read_set=read_set)
+    input_files = performance_input_files(root, kind, args, run_dir=run_dir, read_set=read_set)
     source_set = tuple(source_files)
     input_set = tuple(input_files)
     expected_sources = hash_files(
@@ -3276,7 +3298,7 @@ def validate_performance_manifest(
     # directory revisions catch transient membership changes; these exact set
     # comparisons also reject persistent additions/removals deterministically.
     final_sources = performance_source_files(root, kind, read_set=read_set)
-    final_inputs = performance_input_files(root, kind, args, read_set=read_set)
+    final_inputs = performance_input_files(root, kind, args, run_dir=run_dir, read_set=read_set)
     final_effective = _normalized_run_hash_paths(
         run_dir,
         configuration.get("effective"),
