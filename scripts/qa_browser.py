@@ -480,7 +480,7 @@ def test_cards(page):
 @case("STU-02", "follow_pause_and_latest")
 def test_follow(page):
     join(page)
-    for seq in range(1,31):
+    for seq in range(3, 31):
         caption(page, seq, text="Long caption " * 25)
 
     initial = page.locator("#cards").evaluate(
@@ -518,6 +518,19 @@ def test_follow(page):
     assert paused["top"] == before["top"]
     assert page.evaluate("state.following") is False
     expect(page.locator("#latest-btn")).to_be_visible()
+
+    cards = page.locator("#cards")
+    for seq, anchoring in [(2, "auto"), (1, "none")]:
+        cards.evaluate("(el, value) => { el.style.overflowAnchor = value; }", anchoring)
+        reading_seq = cards.evaluate("""el => [...el.children].find(
+            card => card.getBoundingClientRect().bottom > el.getBoundingClientRect().top
+        ).dataset.seq""")
+        reading = cards.locator(f'[data-seq="{reading_seq}"]')
+        top = reading.evaluate("el => el.getBoundingClientRect().top")
+        caption(page, seq, text="A recovered caption " * 20)
+        after_top = reading.evaluate("el => el.getBoundingClientRect().top")
+        assert abs(after_top - top) <= 1, (anchoring, reading_seq, top, after_top)
+        expect(page.locator("#latest-btn")).to_be_visible()
 
     page.locator("#latest-btn").click()
     assert page.evaluate("state.following") is True
