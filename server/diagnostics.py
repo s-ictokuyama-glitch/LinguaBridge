@@ -107,7 +107,8 @@ def inspect_windows(config: ServerConfig) -> dict:
         )
         output = result.stdout
     except subprocess.TimeoutExpired as exc:
-        output = (exc.stdout or b"").decode("utf-8", errors="replace")
+        partial = exc.stdout
+        output = partial.decode("utf-8", errors="replace") if isinstance(partial, bytes) else partial or ""
     except (OSError, subprocess.SubprocessError, ValueError):
         pass  # stderrにはOSやポリシーの詳細が含まれるため収集しない。
     for line in output.splitlines():

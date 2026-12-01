@@ -287,7 +287,8 @@ class TestConnectionDiagnostics:
         print_report(report)
         assert capsys.readouterr().out.startswith("Live Translation 接続診断（読み取り専用）")
 
-    def test_slow_firewall_does_not_discard_listener_results(self, tmp_path, monkeypatch):
+    @pytest.mark.parametrize("as_bytes", [True, False], ids=["bytes", "text"])
+    def test_slow_firewall_does_not_discard_listener_results(self, tmp_path, monkeypatch, as_bytes):
         import json
         import subprocess
         from http.client import HTTPConnection
@@ -297,8 +298,8 @@ class TestConnectionDiagnostics:
         def slow(args, **kwargs):
             output = json.dumps({"listeners": {
                 "status": "observed", "detail": "取得済み", "items": [{"OwningProcess": 456}]
-            }}).encode("utf-8")
-            raise subprocess.TimeoutExpired(args, 20, output=output)
+            }}, ensure_ascii=False)
+            raise subprocess.TimeoutExpired(args, 20, output=output.encode("utf-8") if as_bytes else output)
 
         def denied(*args, **kwargs):
             raise PermissionError()
@@ -310,6 +311,7 @@ class TestConnectionDiagnostics:
         config.server.cert_dir = str(tmp_path)
         report = diagnose(config)
         assert report["listeners"]["items"] == [{"OwningProcess": 456}]
+        assert report["listeners"]["detail"] == "取得済み"
         assert report["firewall"]["status"] == "unknown"
 
     def test_tls_checks_ip_and_key_without_changing_or_exporting_files(self, tmp_path, monkeypatch):
