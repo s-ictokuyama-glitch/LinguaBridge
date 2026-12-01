@@ -30,14 +30,16 @@ import argparse
 import json
 import statistics
 import sys
-import tempfile
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from scripts.bench import run_phase_subprocess, system_info  # noqa: E402
-from server.config import load_config  # noqa: E402
+from scripts.replay_ab import read_replay_result, run_replay_ab  # noqa: E402
+from server.config import AppConfig, load_config  # noqa: E402
 
 # (キー, 表示名, 説明)。キーは scripts/bench.py の PHASES と一致させる
 CONDITIONS = [
@@ -63,12 +65,6 @@ CLASSIFIER_CONDITIONS = [
 ]
 DEFAULT_REPEAT = 2
 
-# E2E の before/after。config.yaml のこの1箇所だけを切り替えて撮る。
-# 既定が morph になった（#27）ので、作るのは **before**（#27 以前の挙動）の方
-E2E_BEFORE_EDITS = {"strategy: morph": "strategy: simple"}
-E2E_MINUTES = 2.0
-
-
 def aggregate(runs: list[dict]) -> dict:
     """周回の代表値。区切りの判定は決定的なので、ばらつくのは時間の指標だけ。"""
     head = runs[0]
@@ -88,70 +84,27 @@ def load_e2e_runs(work_dir: Path, name: str) -> list[dict]:
     """`<work_dir>/<name>-N/*-acceptance.json` を集める（過去の計測の読み直しにも使う）。"""
     runs = []
     for out in sorted(work_dir.glob(f"{name}-*")):
-        raw = next(iter(sorted(out.glob("*-acceptance.json"))), None)
-        if raw is None:
-            continue
-        payload = json.loads(raw.read_text(encoding="utf-8"))
-        if payload.get("results"):
-            runs.append(payload["results"][0])
+        result = read_replay_result(out)
+        if result is not None:
+            runs.append(result)
     return runs
 
 
-def morph_label(config) -> str:
+def morph_label(config: AppConfig) -> str:
     m = config.turn.morph
     return f"morph check{m.check_silence_ms} / start{m.start_speech_ms} / force{m.force_silence_ms}"
 
 
-def run_e2e_ab(rounds: int, work_dir: Path, after_label: str) -> list[dict] | None:
-    """turn.strategy だけを切り替えて E2E を背中合わせで撮る（#26 と同じ手順）。
-
-    単発を過去の記録値と比べるとドリフトを効果として読む（#26 で実際に読んだ）。
-    config.yaml の1行だけを交互に書き換え、同じ時間帯に両方を撮る。
-    """
-    import subprocess
-
-    config_path = ROOT / "config.yaml"
-    original = config_path.read_text(encoding="utf-8")
-    work_dir.mkdir(parents=True, exist_ok=True)
-    results: dict[str, list[dict]] = {"before": [], "after": []}
-    try:
-        for index in range(1, rounds + 1):
-            for name in ("before", "after"):
-                text = original
-                for old, new in (E2E_BEFORE_EDITS if name == "before" else {}).items():
-                    if old not in text:
-                        print(f"!!! config.yaml に '{old}' が無いので before を作れない")
-                        return None
-                    text = text.replace(old, new, 1)
-                config_path.write_text(text, encoding="utf-8")
-                print(f"=== e2e {name} round {index}/{rounds} ===", flush=True)
-                out = Path(tempfile.mkdtemp(prefix=f"{name}-{index}-", dir=work_dir))
-                proc = subprocess.run(
-                    [
-                        sys.executable, str(ROOT / "scripts" / "replay_client.py"),
-                        "--minutes", str(E2E_MINUTES),
-                        "--engine", "hy-mt2",
-                        "--out-dir", str(out),
-                        "--no-config-update",
-                    ],
-                    cwd=str(ROOT),
-                )
-                if proc.returncode != 0:
-                    print(f"!!! e2e {name} round {index}: 失敗 (exit {proc.returncode})")
-                    return None
-                raw = next(iter(sorted(out.glob("*-acceptance.json"))), None)
-                if raw is None:
-                    print(f"!!! e2e {name} round {index}: レポートが出ていない")
-                    return None
-                payload = json.loads(raw.read_text(encoding="utf-8"))
-                if not payload.get("results"):
-                    return None
-                results[name].append(payload["results"][0])
-    finally:
-        config_path.write_text(original, encoding="utf-8")  # 必ず戻す
+def run_e2e_ab(rounds: int, work_dir: Path) -> list[dict] | None:
+    """turn.strategy の切り替え前後を交互に測定する。"""
+    comparison = run_replay_ab(ROOT, work_dir, rounds, {("turn", "strategy"): ("morph", "simple")})
+    if comparison is None:
+        return None
+    results, snapshot = comparison
+    config = AppConfig.model_validate(yaml.safe_load(snapshot) or {})
     return [
         {"label": "simple（#27 以前）", "runs": results["before"]},
-        {"label": after_label, "runs": results["after"]},
+        {"label": morph_label(config), "runs": results["after"]},
     ]
 
 
@@ -296,7 +249,7 @@ def build_report(info: dict, results: dict, e2e: dict | None) -> str:
             "リプレイ音源（`tests/fixtures/ja/` の10文）は**1文ずつ独立した完結文**なので、"
             "文法境界の連結はここでは効かない（字幕枚数は変わらない）。"
             "この表で読むのは**連結が効かない音声で代償だけ払っていないか**。"
-            "CPU は1コア=100%。`turn.strategy` の1行だけを切り替えて交互に撮っている。"
+            "CPU は1コア=100%。`turn.strategy` だけが異なる設定で交互に撮っている。"
         )
         add()
 
@@ -482,7 +435,7 @@ def main() -> int:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if args.e2e_ab:
-        e2e = run_e2e_ab(args.e2e_rounds, out_dir / "_turn-e2e", morph_label(config)) or []
+        e2e = run_e2e_ab(args.e2e_rounds, out_dir / "_turn-e2e") or []
     for spec in args.e2e_from:
         directory, _, label = spec.partition("=")
         e2e.append({"label": label or directory, "runs": load_e2e_runs(Path(directory), "after")})

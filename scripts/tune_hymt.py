@@ -12,7 +12,7 @@
 測っているもの:
   1. B-5 デコード: 貪欲 vs サンプリングの遅延・決定性・往復翻訳CER
   2. B-6 スレッド配分: (ASR cpu_threads × MT n_threads) の組合せを競合下で比較
-  3. (--e2e-ab) E2E の before/after: config.yaml を切り替えて交互にリプレイする
+  3. (--e2e-ab) E2E の before/after: 条件ごとの設定で交互にリプレイする
 
 **計測中は他の重い処理を走らせないこと**。どちらの数値も CPU 競合で簡単に汚れる。
 
@@ -26,15 +26,14 @@ from __future__ import annotations
 import argparse
 import json
 import statistics
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from scripts.bench import run_phase_subprocess, system_info  # noqa: E402
+from scripts.replay_ab import run_replay_ab  # noqa: E402
 from server.config import load_config  # noqa: E402
 
 DECODING_PHASE = "mt-decoding:hy-mt2"
@@ -51,59 +50,25 @@ THREAD_PHASES = [
 ]
 DEFAULT_REPEAT = 3
 
-# E2E の before/after。config.yaml のこの2箇所だけを #26 の前の挙動へ戻して撮る
-E2E_BEFORE_EDITS = {"temperature: 0.0": "temperature: 0.7", "cache_size: 512": "cache_size: 0"}
-E2E_MINUTES = 2.0
-
-
-def run_e2e_ab(rounds: int, work_dir: Path) -> dict | None:
-    """#26 の前後を**背中合わせ**で撮る。
-
-    単発の E2E は背景プロセスや発熱で 0.2s 程度は動く。過去に記録した数値と
-    比べると、そのドリフトを変更の効果として読んでしまう（実際に一度読んだ）。
-    config.yaml だけを切り替えて交互に撮り、ドリフトを両者へ等しく被せる。
-    """
-    config_path = ROOT / "config.yaml"
-    original = config_path.read_text(encoding="utf-8")
-    work_dir.mkdir(parents=True, exist_ok=True)
-    results: dict[str, list[dict]] = {"before": [], "after": []}
-    try:
-        for index in range(1, rounds + 1):
-            for name in ("before", "after"):
-                text = original
-                for old, new in (E2E_BEFORE_EDITS if name == "before" else {}).items():
-                    if old not in text:
-                        print(f"!!! config.yaml に '{old}' が無いので before を作れない")
-                        return None
-                    text = text.replace(old, new, 1)
-                config_path.write_text(text, encoding="utf-8")
-                print(f"=== e2e {name} round {index}/{rounds} ===", flush=True)
-                out = Path(tempfile.mkdtemp(prefix=f"{name}-{index}-", dir=work_dir))
-                proc = subprocess.run(
-                    [sys.executable, str(ROOT / "scripts" / "replay_client.py"),
-                     "--minutes", str(E2E_MINUTES), "--engine", "hy-mt2",
-                     "--out-dir", str(out), "--no-config-update"],
-                    cwd=str(ROOT), capture_output=True, text=True,
-                    encoding="utf-8", errors="replace",
-                )
-                if proc.returncode != 0:
-                    print(f"!!! e2e {name} round {index}: 失敗 (exit {proc.returncode})")
-                    return None
-                raw = next(iter(sorted(out.glob("*-acceptance.json"))), None)
-                if raw is None:
-                    print(f"!!! e2e {name} round {index}: レポートが出ていない")
-                    return None
-                payload = json.loads(raw.read_text(encoding="utf-8"))
-                if not payload.get("results"):
-                    return None
-                results[name].append(payload["results"][0])
-    finally:
-        # 例外でも必ず戻す。ここを落とすとリポジトリの設定が書き換わったまま残る
-        config_path.write_text(original, encoding="utf-8")
-    return results if results["before"] and results["after"] else None
 # 「差があった」と言うために越えてほしい周回間のばらつき。実測の散らばりがこれを
 # 超えるなら、組合せ間の差はノイズと区別できない（値は開発機の観測から）
 NOISE_FLOOR_S = 0.2
+
+
+def run_e2e_ab(rounds: int, work_dir: Path) -> dict | None:
+    """#26 の前後を交互に測定する。"""
+    comparison = run_replay_ab(
+        ROOT, work_dir, rounds,
+        {
+            ("mt", "hy_mt2", "temperature"): (0.0, 0.7),
+            ("mt", "cache_size"): (512, 0),
+        },
+        capture_output=True,
+    )
+    if comparison is None:
+        return None
+    results, _snapshot = comparison
+    return results if results["before"] else None
 
 
 def aggregate_runs(runs: list[dict]) -> dict:
@@ -230,7 +195,7 @@ def build_report(info: dict, results: dict) -> str:
         add("## E2E before / after（実サーバー + 擬似生徒10名・2分）")
         add()
         add(
-            "`config.yaml` の `temperature` と `cache_size` だけを切り替えて**交互に**撮った。"
+            "`temperature` と `cache_size` だけが異なる設定で**交互に**撮った。"
             "過去に記録した数値と比べると機械側のドリフトを変更の効果として読むため、"
             "背中合わせで撮る。before = サンプリング＋キャッシュ無効（#26 の前）。"
         )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -505,6 +506,52 @@ def seal_run(root, run, manifest):
         finished_at="2026-09-07T02:00:00+09:00",
     )
     return report, payload
+
+
+@pytest.mark.parametrize("changed_before_start", [False, True])
+def test_custom_config_input_is_sealed_with_the_loaded_bytes(tmp_path, changed_before_start) -> None:
+    root, audio = make_root(tmp_path)
+    run = root / "runs" / "fresh-soak"
+    effective = prepare_config(root, run)
+    input_path = run / "_work" / "input-config.yaml"
+    original = b"# exact source bytes\r\nmt:\r\n  cache_size: 7\r\n"
+    source = root / "chosen.yaml"
+    input_path.write_bytes(original)
+    config_arg = {"source": str(source), "snapshot": "_work/input-config.yaml"}
+    arguments = {**soak_args(root, audio), "config": config_arg}
+    digest = hashlib.sha256(original).hexdigest()
+    if changed_before_start:
+        input_path.write_bytes(original.replace(b": 7", b": 8"))
+
+    def begin():
+        return begin_performance_run(
+            run,
+            kind="soak",
+            arguments=arguments,
+            effective_configs=[effective],
+            root=root,
+            started_at="2026-09-07T00:30:00+09:00",
+            config_input_sha256=digest,
+        )
+
+    if changed_before_start:
+        with pytest.raises(PerformanceEvidenceError, match="config入力"):
+            begin()
+        assert not (run / MANIFEST_NAME).exists()
+        return
+
+    report, sealed = seal_run(root, run, begin())
+    input_key = input_path.relative_to(root).as_posix()
+    assert sealed["arguments"]["config"] == config_arg
+    assert sealed["input_hashes"][input_key] == digest
+    assert input_key in sealed["continuous_lock"]["files"]
+    assert sealed["configuration"]["base"]["path"] == "config.yaml"
+    assert set(sealed["configuration"]["effective"]) == {"_work/accept-hy-mt2.yaml"}
+    validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+    input_path.write_bytes(original.replace(b": 7", b": 8"))
+    with pytest.raises(PerformanceEvidenceError, match="入力snapshot"):
+        validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
 
 
 def _install_read_race(monkeypatch, trigger, action) -> None:
