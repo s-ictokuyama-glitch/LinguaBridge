@@ -42,8 +42,8 @@
         "lesson": "live",
         "pcm": {
           "frames": 15,
-          "nonzero_frames": 12,
-          "peak": 32122
+          "nonzero_frames": 13,
+          "peak": 32234
         },
         "captions": {
           "en": 1,
@@ -51,7 +51,7 @@
         }
       },
       "after_final_pause": {
-        "binary": 31,
+        "binary": 30,
         "audio": "running",
         "tracks": [
           "live"
@@ -59,9 +59,9 @@
         "micReady": true,
         "lesson": "paused",
         "pcm": {
-          "frames": 16,
+          "frames": 15,
           "nonzero_frames": 13,
-          "peak": 32122
+          "peak": 32234
         },
         "captions": {
           "en": 2,
@@ -106,7 +106,7 @@
         }
       },
       "resumed": {
-        "binary": 31,
+        "binary": 30,
         "audio": "running",
         "tracks": [
           "live"
@@ -114,9 +114,9 @@
         "micReady": true,
         "lesson": "live",
         "pcm": {
-          "frames": 16,
-          "nonzero_frames": 15,
-          "peak": 32139
+          "frames": 15,
+          "nonzero_frames": 12,
+          "peak": 32118
         },
         "captions": {
           "en": 1,
@@ -124,7 +124,7 @@
         }
       },
       "after_final_pause": {
-        "binary": 31,
+        "binary": 30,
         "audio": "running",
         "tracks": [
           "live"
@@ -132,9 +132,9 @@
         "micReady": true,
         "lesson": "paused",
         "pcm": {
-          "frames": 16,
-          "nonzero_frames": 15,
-          "peak": 32139
+          "frames": 15,
+          "nonzero_frames": 12,
+          "peak": 32118
         },
         "captions": {
           "en": 2,
@@ -188,7 +188,7 @@
         "lesson": "live",
         "pcm": {
           "frames": 15,
-          "nonzero_frames": 9,
+          "nonzero_frames": 8,
           "peak": 32767
         },
         "captions": {
@@ -197,7 +197,7 @@
         }
       },
       "after_final_pause": {
-        "binary": 31,
+        "binary": 30,
         "audio": "running",
         "tracks": [
           "live"
@@ -205,8 +205,8 @@
         "micReady": true,
         "lesson": "paused",
         "pcm": {
-          "frames": 16,
-          "nonzero_frames": 10,
+          "frames": 15,
+          "nonzero_frames": 8,
           "peak": 32767
         },
         "captions": {
@@ -221,13 +221,14 @@
     }
   ],
   "playwright": "1.64.1",
-  "browser": "157.0.4341.46",
+  "browser": "158.0.4370.45",
   "status": "PASS",
   "source_sha256": {
-    "web/teacher.js": "93081132015a3361963fc24df69204fa3ca7e089150b663083d09ce4b22706a6",
-    "web/audio-worklet.js": "35604f3ed8c18f439529189ccb1fcfae7f63df6ef26b272fac95fe3a544904e2",
+    "web/teacher.js": "623baf9fb4b696d40afcc1ec926d1c20275770b20c6e22404fa177b2d81eea6e",
+    "web/audio-worklet.js": "8ee0bed0e46b109a821da554d32bebf0a4d460f361d0562761d15e56ba63cd37",
     "server/connection.py": "f2428f8ff939d06f77aef62e371e3418c4f122cea792493973ff364803ed8f09",
     "server/pipeline.py": "849358d2d7da78a0bdc6db2ad3bc062bfedf56fe6a0fff4f6b3c9d0a79e63267",
-    "scripts/qa_native_browser.py": "3d16948c7c4e5200e0ae32709b8e99d9dd8c43b4d90f1cf027d54c5e269fca5d"
+    "scripts/qa_native_browser.py": "c8b36f5270df3f2fb533cf58b54dee0893f047329bd569b2ad44bdd4103c9eaf",
+    "scripts/qa_teacher_capture.js": "dae21ceda2ca29d30f14993c30815bec740550bc08aa0aaf7db84d041a3a4f17"
   }
 }

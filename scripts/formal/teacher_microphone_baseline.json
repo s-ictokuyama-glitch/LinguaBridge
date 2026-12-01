@@ -1,8 +1,8 @@
 {
   "status": "PASS",
-  "sync_commit": "df2dd6e93f83fd85a5186898071392599b7e2875",
-  "node": "v24.22.1",
-  "source_sha256": "09f34509468a006c73983c2fd748cdbabf520d8dde1c785ea11c4d8ca3e57a26",
+  "sync_commit": "2f2dfabdab91bee84266ee60465fefd6102e2acf",
+  "node": "v24.22.3",
+  "source_sha256": "82bedc76b98e6e23c312cf2e16fa89f8ef74ffa383934202087b92b6e5603cf5",
   "bounds": {
     "initial_states": 4,
     "selections": 2,
@@ -160,10 +160,7 @@
             "live": true,
             "context": "running"
           },
-          "trace": [
-            "select:mic-b",
-            "complete:0:reject"
-          ]
+          "trace": []
         }
       },
       {
@@ -235,5 +232,5 @@
     "restored": "PASS",
     "restored_matches": true
   },
-  "elapsed_seconds": 14.200998
+  "elapsed_seconds": 20.1001478
 }
