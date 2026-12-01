@@ -16,7 +16,8 @@ from tests.helpers import TEACHER_CODE, TestClient
 from server.publication import Publication
 from server.asr.fake_engine import FakeASREngine
 from server.config import ServerConfig, AppConfig, AsrConfig, ModelsConfig, MtConfig
-from server.main import build_asr_engine, create_app
+from server.engines import build_asr_engine
+from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 from server.network import InterfaceAddress
 from tests.conftest import JOIN_CODE, make_ws_test_config

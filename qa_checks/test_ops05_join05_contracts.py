@@ -4,33 +4,37 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+from unittest.mock import Mock, call
 
 import pytest
 from tests.helpers import TestClient
 
-from server import main
+from server import engines
 from server.asr.fake_engine import FakeASREngine
 from server.config import AppConfig, AsrConfig, ModelsConfig, MtConfig
+from server.main import create_app
 from server.model_files import require_model_files
 from server.mt.fake_engine import FakeTranslationEngine
+from server.publication import Publication
 from tests.conftest import JOIN_CODE, make_ws_test_config
 
 
 MODEL_TARGETS = (
-    pytest.param("asr", "ASRモデル", "directory", id="asr"),
-    pytest.param("nllb", "NLLBモデル", "directory", id="nllb"),
-    pytest.param("tokenizer", "NLLBトークナイザ", "directory", id="tokenizer"),
-    pytest.param("hy-mt2.gguf", "Hy-MT2のGGUF", "file", id="hy-mt2"),
+    pytest.param("asr", "ASRモデル", "directory", False, id="asr"),
+    pytest.param("nllb", "翻訳モデル", "directory", True, id="nllb"),
+    pytest.param("tokenizer", "翻訳モデル", "directory", True, id="tokenizer"),
+    pytest.param("hy-mt2.gguf", "翻訳モデル", "file", True, id="hy-mt2"),
 )
 
 
-@pytest.mark.parametrize("relative_path,what,path_kind", MODEL_TARGETS)
+@pytest.mark.parametrize("relative_path,what,path_kind,translation", MODEL_TARGETS)
 @pytest.mark.parametrize("condition", ("missing", "one-byte-below"))
 def test_model_file_guard_rejects_missing_or_undersized_artifacts(
     tmp_path: Path,
     relative_path: str,
     what: str,
     path_kind: str,
+    translation: bool,
     condition: str,
 ) -> None:
     path = tmp_path / relative_path
@@ -45,13 +49,17 @@ def test_model_file_guard_rejects_missing_or_undersized_artifacts(
         artifact.write_bytes(b"x")
 
     with pytest.raises(FileNotFoundError) as caught:
-        require_model_files(path, min_bytes, what)
+        require_model_files(path, min_bytes, what, translation_models_dir=tmp_path if translation else None)
 
     message = str(caught.value)
     assert what in message
-    assert str(path) in message
-    assert "scripts/download_models.py" in message
-    assert "モデルを取得してください" in message
+    if translation:
+        assert str(tmp_path) in message
+        assert relative_path not in message
+        assert "配布パッケージを展開し直してください" in message
+    else:
+        assert str(path) in message
+        assert "scripts/download_models.py を実行してモデルを取得してください" in message
     if condition == "missing":
         assert "見つからない" in message
     else:
@@ -89,16 +97,16 @@ def test_asr_factory_enforces_model_file_guard(
     constructed = object()
     engine_module = importlib.import_module(module_name)
     monkeypatch.setattr(engine_module, class_name, lambda *_args, **_kwargs: constructed)
-    guard_calls: list[tuple[Path, int, str]] = []
-    monkeypatch.setattr(main, "require_model_files", lambda *args: guard_calls.append(args))
+    guard = Mock()
+    monkeypatch.setattr(engines, "require_model_files", guard)
     config = AppConfig(
         models=ModelsConfig(dir=str(tmp_path)),
         asr=AsrConfig(engine=engine),
         mt=MtConfig(engine="fake"),
     )
 
-    assert main.build_asr_engine(config) is constructed
-    assert guard_calls == [(tmp_path / relative_path, 10_000_000, "ASRモデル")]
+    assert engines.build_asr_engine(config) is constructed
+    guard.assert_called_once_with(tmp_path / relative_path, 10_000_000, "ASRモデル")
 
 
 @pytest.mark.parametrize(
@@ -109,8 +117,8 @@ def test_asr_factory_enforces_model_file_guard(
             "server.mt.nllb_engine",
             "NllbEngine",
             (
-                ("nllb-200-distilled-600M-ct2", 100_000_000, "NLLBモデル"),
-                ("nllb-tokenizer", 100_000, "NLLBトークナイザ"),
+                ("nllb-200-distilled-600M-ct2", 100_000_000),
+                ("nllb-tokenizer", 100_000),
             ),
             id="nllb",
         ),
@@ -118,7 +126,7 @@ def test_asr_factory_enforces_model_file_guard(
             "hy-mt2",
             "server.mt.hymt_engine",
             "HyMt2Engine",
-            (("hy-mt2/Hy-MT2-1.8B-Q4_K_M.gguf", 500_000_000, "Hy-MT2のGGUF"),),
+            (("hy-mt2/Hy-MT2-1.8B-Q4_K_M.gguf", 500_000_000),),
             id="hy-mt2",
         ),
     ),
@@ -129,23 +137,23 @@ def test_mt_factory_enforces_model_file_guard(
     engine: str,
     module_name: str,
     class_name: str,
-    expected_calls: tuple[tuple[str, int, str], ...],
+    expected_calls: tuple[tuple[str, int], ...],
 ) -> None:
     constructed = object()
     engine_module = importlib.import_module(module_name)
     monkeypatch.setattr(engine_module, class_name, lambda *_args, **_kwargs: constructed)
-    guard_calls: list[tuple[Path, int, str]] = []
-    monkeypatch.setattr(main, "require_model_files", lambda *args: guard_calls.append(args))
+    guard = Mock()
+    monkeypatch.setattr(engines, "require_model_files", guard)
     config = AppConfig(
         models=ModelsConfig(dir=str(tmp_path)),
         asr=AsrConfig(engine="fake"),
         mt=MtConfig(engine=engine),
     )
 
-    assert main.build_mt_engine(config) is constructed
-    assert guard_calls == [
-        (tmp_path / relative_path, min_bytes, what)
-        for relative_path, min_bytes, what in expected_calls
+    assert engines.build_mt_engine(config) is constructed
+    assert guard.call_args_list == [
+        call(tmp_path / relative_path, min_bytes, "翻訳モデル", translation_models_dir=tmp_path)
+        for relative_path, min_bytes in expected_calls
     ]
 
 
@@ -165,8 +173,9 @@ def test_mt_factory_enforces_model_file_guard(
 def test_student_can_retry_supported_language_on_same_websocket_after_bad_lang(
     invalid_join: dict[str, str],
 ) -> None:
-    app = main.create_app(
-        make_ws_test_config(),
+    config = make_ws_test_config()
+    app = create_app(
+        config, Publication(config.server),
         asr_engine=FakeASREngine(),
         mt_engine=FakeTranslationEngine(["en", "zh"]),
         join_code=JOIN_CODE,

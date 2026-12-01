@@ -182,7 +182,7 @@ def test_startup_timeout_override_reaches_app_and_keeps_failed_startup_unready(t
         "limits": {"inference_startup_timeout_s": 1.5},
     }))
     config = load_config(BASE, override=override)
-    monkeypatch.setattr(f"server.main.build_{kind}_engine", partial(HangingStartup, tmp_path))
+    monkeypatch.setattr(f"server.engines.build_{kind}_engine", partial(HangingStartup, tmp_path))
 
     async def scenario():
         app = create_app(config, Publication(config.server))

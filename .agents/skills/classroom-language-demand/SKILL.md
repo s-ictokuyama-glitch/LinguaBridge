@@ -65,7 +65,7 @@ Silero・Haas・morph・Hy-MT2に日本語音源03、02、07、05をこの順に
 | `server/pipeline.py`、`server/audio/`、`server/turn/`、`server/asr_backlog.py` | `feed_audio` から認識、Turnの確定、`_publish_turn`、排出まで |
 | `server/caption_delivery.py`、`server/caption_history.py`、`server/mt/cache.py` | `confirm`、`publish` の言語別宛先、`_translate` の再利用、`_process_mt_job` の送信先 |
 | `server/roster.py`、`server/delivery.py`、`server/ws_protocol.py` | 接続の追加と退出、IDの照合、接続別キューの送信と字幕形式 |
-| `server/main.py`、`server/inference*.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py`、`config.yaml` | モデルの生成、推論結果をワーカーへ戻す位置、言語・人数・Turnの出荷設定 |
+| `server/main.py`、`server/engines.py`、`server/inference*.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py`、`config.yaml` | モデルの生成、推論結果をワーカーへ戻す位置、言語・人数・Turnの出荷設定 |
 | `scripts/formal/lesson_liveness.py`、`scripts/formal/lesson_audio_boundary_real.py`、`scripts/make_fixture_audio.ps1` | モデル代役、Future完了、受信Socket、日本語音源 |
 
 ```powershell

@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 import asyncio
 import logging
+import subprocess
 import sys
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -15,7 +16,7 @@ from unittest.mock import Mock
 import pytest
 
 from server.config import AppConfig, Language, ModelsConfig, MtConfig
-from server.main import build_asr_engine, build_mt_engine
+from server.engines import build_asr_engine, build_mt_engine
 from server.mt.hymt_engine import HYMT_LANG_LABELS, HyMt2Engine, build_prompt
 from server.mt.nllb_engine import NLLB_LANG_CODES, NllbEngine
 from server.model_files import TranslationModelError
@@ -73,6 +74,38 @@ def test_build_mt_engine_fake_covers_any_config_language():
         languages=[Language(code="en", label="English"), Language(code="xx", label="Test")],
     )
     assert build_mt_engine(config) is not None
+
+
+def test_fake_engine_factories_pickle_without_http_or_real_engines():
+    probe = """
+import pickle
+import sys
+from functools import partial
+
+from server.config import AppConfig, AsrConfig, MtConfig
+from server.engines import build_asr_engine, build_mt_engine
+
+config = AppConfig(asr=AsrConfig(engine="fake"), mt=MtConfig(engine="fake"))
+for factory, expected in (
+    (build_asr_engine, "FakeASREngine"),
+    (build_mt_engine, "FakeTranslationEngine"),
+):
+    restored = pickle.loads(pickle.dumps(partial(factory, config)))
+    assert type(restored()).__name__ == expected
+
+unexpected = set(sys.modules) & {
+    "server.main", "fastapi", "starlette", "uvicorn",
+    "server.asr.fw_engine", "server.asr.haas_onnx_engine",
+    "server.asr.haas_sherpa_engine", "server.asr.sherpa_engine",
+    "server.mt.hymt_engine", "server.mt.nllb_engine",
+}
+assert not unexpected, unexpected
+"""
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", probe], cwd=Path(__file__).resolve().parents[2],
+        capture_output=True, encoding="utf-8", timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_build_mt_engine_detects_incomplete_model(tmp_path: Path):

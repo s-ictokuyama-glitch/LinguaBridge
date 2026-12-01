@@ -10,7 +10,7 @@ import pytest
 from server.asr.hallucination import hallucination_reason
 from server.audio.vad import Segment, VoiceSegmenter, build_frame_vad
 from server.config import load_config
-from server.main import build_asr_engine
+from server.engines import build_asr_engine
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests/fixtures/ja/01.wav"

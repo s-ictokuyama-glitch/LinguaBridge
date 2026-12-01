@@ -56,7 +56,7 @@ Node.jsで製品のJavaScriptを読み込み、先生の開始操作からソケ
 | `web/audio-worklet.js`、`web/teacher.js` | `PCM16Downsampler.process` の補間、端数の持ち越し、量子化と送信。先生ページの `ensureMic`、WorkletからWebSocketへの転送。 |
 | `server/connection.py`、`server/lesson.py`、`server/pipeline.py`、`server/audio/`、`server/turn/` | `Connection.receive`、授業の開始、`feed_audio`、区間分割・認識・発話の確定、排出。 |
 | `server/caption_delivery.py`、`server/caption_history.py`、`server/roster.py`、`server/delivery.py` | 翻訳結果を発話と言語に結び付け、各接続が受信するまで。 |
-| `config.yaml`、`server/main.py`、`server/inference*.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py` | 出荷モデルの生成、ASR・MTの推論と結果の受け渡し。 |
+| `config.yaml`、`server/main.py`、`server/engines.py`、`server/inference*.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py` | 出荷モデルの生成、ASR・MTの推論と結果の受け渡し。 |
 | `scripts/formal/`、`scripts/make_fixture_audio.ps1` | `teacher_audio.cjs` のページとマイク代役、`teacher_audio.py` の授業再生、`lesson_liveness` と `lesson_endurance` の期待字幕・仮想時計、`classroom_language_demand.start_lesson` と `lesson_audio_boundary_real.read_fixture`。 |
 
 ```powershell

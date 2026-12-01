@@ -27,7 +27,8 @@ from server.publication import Publication
 from server.asr.base import ASREngine, ASRResult
 from server.asr.fake_engine import FakeASREngine
 from server.config import AppConfig, AsrConfig, ModelsConfig, MtConfig
-from server.main import build_mt_engine, create_app
+from server.engines import build_mt_engine
+from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 from server.pipeline import Pipeline
 from server.roster import Roster

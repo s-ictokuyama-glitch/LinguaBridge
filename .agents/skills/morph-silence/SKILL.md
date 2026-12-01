@@ -72,7 +72,7 @@ Python で入力を列挙し、製品の `Pipeline.feed_audio` に直接渡す�
 | `config.yaml`、`server/config.py`、`server/audio/vad.py` | 出荷時の閾値、`SileroVAD.is_speech`、`VoiceSegmenter.feed`、`_close`、`_process_idle_frame`、`_tick_post_silence` |
 | `server/pipeline.py`、`server/asr_backlog.py`、`server/turn/` | `feed_audio`、ASRワーカー、`_close_pending_turn`、`TurnAssembler.add_segment/on_boundary`、`drain`。保留した原文がどの入力で確定するか |
 | `server/caption_history.py`、`server/caption_delivery.py`、`server/roster.py`、`server/delivery.py` | 発話番号の採番、翻訳ジョブ、言語別の宛先、各接続の送信キュー |
-| `server/main.py`、`server/inference_process.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py` | 教材音声の照合で使うモデル構築・推論・停止 |
+| `server/main.py`、`server/engines.py`、`server/inference_process.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py` | 教材音声の照合で使うモデル構築・推論・停止 |
 | `scripts/formal/lesson_audio_boundary{,_real}.py`、`silero_contract.py`、`lesson_liveness{,_real}.py` | 判定代役、教材の読み込み、受信口、翻訳代役 |
 
 ```powershell

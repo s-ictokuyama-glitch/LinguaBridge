@@ -65,7 +65,7 @@ $report = Join-Path $run $manifest.primary_report
 | 対象 | 対応する処理 |
 |---|---|
 | `server/inference.py` | 注入するスレッド経路の期限、標準Future、Executor、stopと共通の停止待機 |
-| `server/inference_process.py`、`server/main.py` | 本番のモデル構築、プロセス世代、期限切れ後の再生成と停止時の回収 |
+| `server/engines.py`、`server/main.py`、`server/inference_process.py` | 本番のモデル構築、プロセス世代、期限切れ後の再生成と停止時の回収 |
 | `server/pipeline.py` | start、warmup、feed_audio、ASR worker、確定発話、stop、統計 |
 | `server/audio/ingest.py`、`server/audio/vad.py`、`server/asr_backlog.py`、`server/turn/assembler.py` | PCM変換、分割、音声容量、Turn確定 |
 | `server/caption_delivery.py`、`server/caption_history.py`、`server/mt/cache.py` | MT投入・起床・翻訳、履歴、キャッシュ、受信記録 |
