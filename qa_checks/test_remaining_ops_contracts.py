@@ -71,39 +71,33 @@ def test_ops03_teacher_page_opens_once_when_pipeline_becomes_ready(
 
 
 WFD = r"{5d624f94-8850-40c3-a3fa-a4fd2080baf3}\vwifimp_wfd\fixture"
-HOTSPOT_GUID = "7a3fdb32-0ac1-4611-99cb-917200492b75"
 
 
-def windows_inventory(*, pnp_id=WFD, shared=True, up=True):
-    """実際の Windows 列挙スクリプトへ CIM と ICS のローカル取得結果を渡す。"""
+def windows_inventory(*, states="'On'", pnp_id=WFD, up=True, second=False):
+    """標準ユーザーの CIM と WinRT の応答を渡し、製品の IPv4 列挙を実行する。"""
     script = r"""
     function Get-NetAdapter {
         [pscustomobject]@{ifIndex=1; HardwareInterface=$true; Status='Up'}
         [pscustomobject]@{ifIndex=2; Virtual=$true; Status=$hotspotStatus; PnPDeviceID=$pnp;
-            InterfaceGuid=$guid}
+            InterfaceGuid='7a3fdb32-0ac1-4611-99cb-917200492b75'}
+        if ($second) { [pscustomobject]@{ifIndex=3; Virtual=$true; Status='Up'; PnPDeviceID=$pnp} }
     }
     function Get-NetIPAddress {
         [pscustomobject]@{InterfaceIndex=1; InterfaceAlias='Wi-Fi'; IPAddress='192.168.1.34';
             AddressState='Preferred'}
         [pscustomobject]@{InterfaceIndex=2; InterfaceAlias='ローカル エリア接続* 10';
             IPAddress='192.168.137.1'; AddressState='Preferred'}
+        if ($second) { [pscustomobject]@{InterfaceIndex=3; InterfaceAlias='Wi-Fi Direct 2';
+            IPAddress='10.42.0.1'; AddressState='Preferred'} }
     }
     function New-Object($ComObject) {
-        if ($ComObject -ne 'HNetCfg.HNetShare') { throw "unexpected COM class $ComObject" }
-        $manager = [pscustomobject]@{}
-        $manager | Add-Member ScriptMethod EnumPrivateConnections {
-            if ($shared) { 'private' }
-        }
-        $manager | Add-Member ScriptMethod NetConnectionProps {
-            if ($args[0] -eq 'private') { [pscustomobject]@{Guid=$guid} }
-        }
-        $manager
+        throw [UnauthorizedAccessException]::new('Standard user cannot enumerate ICS connections')
     }
     """
     result = powershell(
-        f"$pnp='{pnp_id}'; $guid='{HOTSPOT_GUID}'; $shared=${str(shared).lower()}; "
+        f"$pnp='{pnp_id}'; $second=${str(second).lower()}; "
         f"$hotspotStatus='{'Up' if up else 'Disconnected'}'; {script}; "
-        f"& '{ROOT / 'scripts/network_interfaces.ps1'}'"
+        f"& '{ROOT / 'scripts/network_interfaces.ps1'}' -GetTetheringStates {{ {states} }}"
     )
     assert result.returncode == 0, result.stderr
     return [InterfaceAddress(**item) for item in json.loads(result.stdout)]
@@ -113,11 +107,11 @@ def windows_inventory(*, pnp_id=WFD, shared=True, up=True):
 def test_ops13_restart_after_hotspot_switch_publishes_new_hotspot_ip(tmp_path, monkeypatch, capsys):
     """旧 Wi-Fi を残して再起動し、先生 API・画面の URL と QR が共有側に変わる。"""
     config = write_config(tmp_path, None)
-    for up, ip in [(False, "192.168.1.34"), (True, "192.168.137.1")]:
-        inventory = windows_inventory(up=up)
+    for state, ip in [("'Off'", "192.168.1.34"), ("'Off', 'On'", "192.168.137.1")]:
+        inventory = windows_inventory(states=state)
         monkeypatch.setattr("server.network.list_addresses", lambda: inventory)
         startup, served = run_startup(monkeypatch, capsys, config)
-        assert served["status"] == 200
+        assert served.get("status") == 200, startup
         info = served["body"]
         url = f"http://{ip}:8000/?code={info['code']}"
         assert info["join_url"] == url
@@ -126,18 +120,27 @@ def test_ops13_restart_after_hotspot_switch_publishes_new_hotspot_ip(tmp_path, m
 
 
 @WINDOWS
-def test_ops13_ambiguous_wifi_direct_requires_selection_and_vm_keeps_physical_wifi():
-    unconfirmed = windows_inventory(shared=False)
+@pytest.mark.parametrize("args", [
+    {"states": "'Unknown'"}, {"states": "'Off', 'InTransition'"}, {"states": ""},
+    {"states": "throw 'WinRT unavailable'"}, {"second": True},
+    {"up": False}, {"pnp_id": r"ROOT\VMWARE\0001"},
+])
+def test_ops13_uncertain_or_missing_hotspot_requires_selection(args):
+    addresses = windows_inventory(**args)
     with pytest.raises(ValueError, match="選択"):
-        select_address(unconfirmed)
-    assert select_address(unconfirmed, "192.168.1.34").ip == "192.168.1.34"
+        select_address(addresses)
+    assert select_address(addresses, "192.168.1.34").ip == "192.168.1.34"
+
+
+@WINDOWS
+def test_ops13_explicit_ip_duplicate_ip_and_ordinary_virtual_adapters():
     verified = windows_inventory()
     assert select_address(verified, "192.168.1.34").ip == "192.168.1.34"
-    for other in (InterfaceAddress("second hotspot", "10.42.0.1", True, "hotspot"),
-                  InterfaceAddress("VPN", "192.168.137.1", True, "virtual")):
-        with pytest.raises(ValueError, match="選択"):
-            select_address([*verified, other])
-    assert select_address(windows_inventory(pnp_id=r"ROOT\VMWARE\0001")).ip == "192.168.1.34"
+    with pytest.raises(ValueError, match="選択"):
+        select_address([*verified, InterfaceAddress("VPN", "192.168.137.1", True, "virtual")])
+    for states in ("'Off'", "throw 'WinRT unavailable'"):
+        ordinary = windows_inventory(states=states, pnp_id=r"ROOT\VMWARE\0001")
+        assert select_address(ordinary).ip == "192.168.1.34"
 
 
 def run_os_setup(root, mode, mock_os, *, admin=True):
@@ -261,7 +264,7 @@ def test_ops14_non_admin_development_setup_skips_os_settings_and_completes(tmp_p
     marker, result = run_os_setup(tmp_path, "development", mock_os, admin=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert marker.is_file()
-    assert "管理者権限がありません" in result.stdout
+    assert "管理者権限がありません。ファイアウォール許可とスリープ無効化はスキップされます。" in result.stdout
     assert "POWER " not in result.stdout
 
 

@@ -19,6 +19,7 @@ class InterfaceAddress:
     ip: str
     up: bool
     role: str  # physical / virtual / unknown / hotspot / wifi-direct
+    auto_select: bool = True
 
     @property
     def usable(self) -> bool:
@@ -41,9 +42,7 @@ def select_address(
             return matches[0]
         raise ValueError(f"指定IP {requested_ip} が有効なNICに一意に存在しません。再選択してください。")
     usable = [item for item in addresses if item.usable]
-    candidates = [item for item in usable if item.role == "hotspot"]
-    if not candidates and not any(item.role == "wifi-direct" for item in usable):
-        candidates = [item for item in usable if item.role == "physical"]
+    candidates = [item for item in usable if item.auto_select and item.role in ("hotspot", "physical")]
     if len(candidates) == 1 and sum(item.ip == candidates[0].ip for item in usable) == 1:
         return candidates[0]
     raise ValueError("利用中のネットワークを選択してください（--select-network または server.advertise_ip）。")
