@@ -152,6 +152,42 @@ class TestLifecycle:
         asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("fail_during_drain", [False, True], ids=["before-drain", "during-drain"])
+def test_aclose_reaps_a_stalled_fault_close(fail_during_drain):
+    async def scenario():
+        send_failure = asyncio.Event()
+        close_started = asyncio.Event()
+        close_cancelled = asyncio.Event()
+
+        class StalledCloseSocket(FakeSocket):
+            async def send_json(self, data):
+                await send_failure.wait()
+                raise ConnectionResetError("切断済み")
+
+            async def close(self, code=1000):
+                assert code == 1013
+                close_started.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    close_cancelled.set()
+                    raise
+
+        sender = _make(StalledCloseSocket(), send_timeout_s=0.05)
+        sender.send({"seq": 1})
+        async with asyncio.timeout(1):
+            if fail_during_drain:
+                asyncio.get_running_loop().call_soon(send_failure.set)
+            else:
+                send_failure.set()
+                await close_started.wait()
+            await sender.aclose()
+        assert close_cancelled.is_set()
+        assert not sender.send({"seq": 2})
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("maxsize", [1, 4, 32])
 def test_send_never_blocks_regardless_of_queue_size(maxsize: int):
     async def scenario() -> None:

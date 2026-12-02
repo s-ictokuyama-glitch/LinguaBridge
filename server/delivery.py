@@ -109,7 +109,8 @@ class ClientSender:
 
         async def _close() -> None:
             with contextlib.suppress(Exception):
-                await ws.close(code=self._close_code)
+                async with asyncio.timeout(self._send_timeout_s):
+                    await ws.close(code=self._close_code)
 
         # 呼び出し元（送信側・ワーカー）を待たせないため、切断は独立タスクにする。
         # 参照を持たないタスクはGCで消えうるので、aclose まで保持する
@@ -117,17 +118,18 @@ class ClientSender:
 
     async def aclose(self, *, drain_timeout_s: float = 1.0) -> None:
         """送信タスクを畳む。残りは drain_timeout_s まで送り切ってから諦める。"""
-        if self._close_task is not None:
-            with contextlib.suppress(Exception):
-                await self._close_task
-            self._close_task = None
-        if self._task is None:
+        task = self._task
+        if task is None:
             return
         if self._alive:
             with contextlib.suppress(asyncio.TimeoutError):
                 await asyncio.wait_for(self._queue.join(), timeout=drain_timeout_s)
         self._alive = False
-        self._task.cancel()
+        task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
-            await self._task
+            await task
+        # 排出中の送信失敗でも切断タスクが生まれるため、ワーカー停止後に回収する。
+        if self._close_task is not None:
+            await self._close_task
+            self._close_task = None
         self._task = None

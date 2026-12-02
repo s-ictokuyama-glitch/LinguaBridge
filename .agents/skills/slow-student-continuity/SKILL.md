@@ -71,4 +71,4 @@ Python実コードへの有限入力検査であり、無制限の形式証明�
 
 50分は仮想時間である。ASR・MTの計算はIDを返す代役、VADはenergy、Turnはmorphを使う。実モデルの速度・意味精度、Silero、物理マイク、実WebSocket・LAN、ブラウザー、先生交代、記録保存、推論の永久停止は対象外。
 
-ソケットcloseは完了すると仮定する。`ClientSender.aclose` は既に始まったcloseを期限なしで待つため、closeが永久停止した場合の終了時間を保証しない。保持量は観測したコンテナーとタスク数だけを扱う。実時間の50分性能は [lesson-endurance](../lesson-endurance/SKILL.md) の実モデルコマンドで別に確認する。
+この検証ではソケットのcloseは直ちに完了する。障害切断が停止した際の期限とタスクの回収は `tests/unit/test_delivery.py` で検査する。保持量は観測したコンテナーとタスク数だけを扱う。実時間の50分性能は [lesson-endurance](../lesson-endurance/SKILL.md) の実モデルコマンドで別に確認する。
