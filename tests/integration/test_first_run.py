@@ -207,8 +207,14 @@ def test_elevated_exit_code_is_returned():
 
 FAKE_OS = r"""
 $global:calls = @()
-function Get-NetFirewallRule { [CmdletBinding()] param([string]$DisplayName)
-    if ($DisplayName -eq 'LinguaBridge TCP 8080') { return [pscustomobject]@{ DisplayName = $DisplayName } } }
+function Get-NetFirewallRule { [CmdletBinding()] param([string]$DisplayName, $PolicyStore)
+    if ($DisplayName -eq 'LinguaBridge TCP 8080') {
+        return [pscustomobject]@{ DisplayName=$DisplayName; Enabled='True'; Direction='Inbound'; Action='Allow' }
+    }
+    Write-Error 'No matching rules' -Category ObjectNotFound
+}
+function Get-NetFirewallPortFilter { [CmdletBinding()] param([Parameter(ValueFromPipeline)]$Rule)
+    process { [pscustomobject]@{ Protocol=6; LocalPort=@('8080') } } }
 function New-NetFirewallRule { [CmdletBinding()] param($DisplayName, $Direction, $Protocol, $LocalPort, $Action, $Profile)
     $global:calls += "new $DisplayName $Direction $Protocol $LocalPort $Action $Profile"; [pscustomobject]@{} }
 function powercfg { $global:calls += "powercfg $($args -join ' ')"; $global:LASTEXITCODE = 0 }

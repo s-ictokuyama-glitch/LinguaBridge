@@ -516,7 +516,8 @@ def test_server_selfcheck_waits_for_children_before_removing_logs(
     parent = (
         "import subprocess,sys,time,pathlib; "
         f"p=subprocess.Popen([sys.executable,'-c',{child!r}],stdin=subprocess.PIPE); "
-        "pathlib.Path('child.pid').write_text(str(p.pid)); time.sleep(60)"
+        "pending=pathlib.Path(f'child.{p.pid}.tmp'); "
+        "pending.write_text(str(p.pid)); pending.replace('child.pid'); time.sleep(60)"
     )
     popen = subprocess.Popen
     wait_procs = psutil.wait_procs

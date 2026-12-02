@@ -235,7 +235,8 @@ async def _open_teacher_page_when_ready(pipeline: Pipeline, url: str) -> None:
         if pipeline.ready:
             break
         await asyncio.sleep(0.1)
-    webbrowser.open(url)
+    if pipeline.ready:
+        webbrowser.open(url)
 
 
 async def _serve(app: FastAPI, *, open_browser: bool) -> None:

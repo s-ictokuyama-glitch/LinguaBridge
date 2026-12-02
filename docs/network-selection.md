@@ -9,10 +9,11 @@
 
 ## 選択方法
 
-`start.bat` は、稼働中で有効なIPv4を持つ物理NICが1候補なら自動採用する。
+ホットスポットを有効にして再起動すると、Windows の接続プロファイルから読み取った Wi-Fi テザリングの動作状態と、Windows 標準ドライバーの Wi-Fi Direct／Hosted Network アダプターを照合する。共有がオンで、稼働中の該当アダプターが一つであり、その NIC の GUID と IPv4 を WinRT の列挙結果で照合できる場合、そのアダプターを共有先に指定して動作状態を確認する。共有中と確認でき、有効な IPv4 が一つなら自動採用する。共有が切替中、候補がない、稼働中の該当アダプターや IP が複数、または仮想 Wi-Fi が稼働中で共有状態を確認できない場合は手動選択へ進む。[Windows の共有先アダプターを指定する API](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.networkoperatortetheringmanager.createfromconnectionprofile)
+通常の Wi-Fi では、稼働中で有効な IPv4 を持つ物理 NIC が1候補なら自動採用する。
 複数の物理NIC/IPがある場合、または指定IPが消えた場合は、起動ウィンドウに
-NIC名・IP・役割の一覧を表示する。利用中の社内Wi-Fiの番号を入力する。
-Enterや不正な番号は起動を中止する。仮想NICや役割不明のNICを自動採用しない。
+NIC名・IP・役割の一覧を表示する。生徒が接続するネットワークの番号を入力する。
+Enterや不正な番号は起動を中止する。VPN、仮想マシン、役割不明の NIC は手動で選べる。
 OS情報が取得できない場合は、取得できた稼働中IPv4の明示選択を求める。
 候補も取得できない場合は起動しない。
 

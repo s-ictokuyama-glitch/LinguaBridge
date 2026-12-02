@@ -8,6 +8,9 @@
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 Set-Location $root
+$setupMarker = Join-Path $root ".venv\.setup-complete"
+# 手動で再セットアップを始めた場合も、今回の失敗を次回の起動で再試行する。
+if (Test-Path -LiteralPath $setupMarker) { Remove-Item -LiteralPath $setupMarker }
 
 function Section($msg) { Write-Host "`n=== $msg ===" -ForegroundColor Cyan }
 
@@ -86,7 +89,7 @@ if ($isAdmin) {
     Grant-LinguaBridgeFirewall -Ports @($httpPort, $httpsPort)
 
     Section "AC接続時のスリープ無効化"
-    $null = Disable-AcSleep
+    if (-not (Disable-AcSleep)) { throw "AC接続時の電源設定に失敗しました。" }
 }
 
 Section "完了"
@@ -94,5 +97,5 @@ Section "完了"
 # 要否を判定する。ここに到達＝venv・依存・モデル・証明書がすべて揃った状態。
 # 途中で失敗した場合は Assert-ExitOk が exit するためマーカーは書かれず、次回の
 # start.bat がセットアップを（ダウンロード済み分はスキップして）自動で続きから行う。
-"completed $(Get-Date -Format o)" | Set-Content -Encoding UTF8 "$root\.venv\.setup-complete"
+"completed $(Get-Date -Format o)" | Set-Content -Encoding UTF8 -LiteralPath $setupMarker
 Write-Host "セットアップが完了しました。毎授業は start.bat をダブルクリックで起動します。" -ForegroundColor Green

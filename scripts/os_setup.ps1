@@ -5,13 +5,27 @@
 function Grant-LinguaBridgeFirewall([Parameter(Mandatory)][int[]]$Ports) {
     foreach ($p in $Ports) {
         $name = "LinguaBridge TCP $p"
-        if (-not (Get-NetFirewallRule -DisplayName $name -ErrorAction SilentlyContinue)) {
+        try {
+            $rules = @(Get-NetFirewallRule -PolicyStore ActiveStore -DisplayName $name -ErrorAction Stop)
+        } catch {
+            if ($_.CategoryInfo.Category -ne 'ObjectNotFound') { throw }
+            $rules = @()
+        }
+        if ($rules.Count -eq 0) {
             New-NetFirewallRule -DisplayName $name -Direction Inbound -Protocol TCP `
                 -LocalPort $p -Action Allow -Profile Any | Out-Null
             Write-Host "追加: $name"
-        } else {
-            Write-Host "既存: $name"
+            continue
         }
+        foreach ($rule in $rules) {
+            $filters = @($rule | Get-NetFirewallPortFilter -ErrorAction Stop)
+            if ("$($rule.Enabled)" -ne "True" -or "$($rule.Direction)" -ne "Inbound" -or
+                "$($rule.Action)" -ne "Allow" -or $filters.Count -ne 1 -or
+                "$($filters[0].Protocol)" -notin @("TCP", "6") -or "$($filters[0].LocalPort)" -ne "$p") {
+                throw "既存の規則「$name」の内容を確認してください。有効、受信、許可、TCP、ローカルポート $p が必要です。"
+            }
+        }
+        Write-Host "既存: $name"
     }
 }
 
@@ -19,9 +33,11 @@ function Grant-LinguaBridgeFirewall([Parameter(Mandatory)][int[]]$Ports) {
 function Disable-AcSleep {
     $ok = $true
     foreach ($setting in @("standby-timeout-ac", "hibernate-timeout-ac")) {
-        powercfg /change $setting 0 | Out-Host
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "powercfg /change $setting 0 に失敗しました (終了コード $LASTEXITCODE)。"
+        try {
+            powercfg /change $setting 0 | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "終了コード $LASTEXITCODE" }
+        } catch {
+            Write-Warning "powercfg /change $setting 0 に失敗しました: $_"
             $ok = $false
         }
     }
