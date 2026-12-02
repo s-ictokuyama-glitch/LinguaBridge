@@ -246,6 +246,22 @@ def test_boundary_fires_once_after_force_silence():
     assert boundary.at == pytest.approx(1.64, abs=0.11)
 
 
+@pytest.mark.parametrize("check_ms,force_ms", [(96, 96), (80, 95), (64, 96)])
+def test_boundary_arrives_on_the_first_frame_at_its_deadline(check_ms, force_ms):
+    segmenter = VoiceSegmenter(
+        EnergyVAD(300), frame_ms=32, min_silence_ms=check_ms, force_silence_ms=force_ms,
+    )
+    voiced = np.full(512, 2000, dtype=np.int16)
+    quiet = np.zeros(512, dtype=np.int16)
+    segmenter.feed(voiced)
+    events = segmenter.feed(np.tile(quiet, 2))
+    assert all(not isinstance(event, TurnBoundary) for event in events)
+    events.extend(segmenter.feed(quiet))
+    assert [type(event) for event in events] == [Segment, TurnBoundary]
+    assert events[-1].at == pytest.approx(4 * 0.032)
+    assert segmenter.feed(quiet) == []
+
+
 @pytest.mark.parametrize("burst_frames", [1, 2])
 def test_short_sound_restarts_pending_boundary_deadline(burst_frames: int):
     seg = VoiceSegmenter(
