@@ -2902,6 +2902,16 @@ def test_fresh_full_soak_promotes_perf03_and_perf05_only(tmp_path, monkeypatch) 
     assert evidence["results"][0]["student_restore"]["complete_collection"] is True
 
 
+@pytest.mark.parametrize(("last", "drifting"), [(2.0, False), (2.0005, True)])
+def test_soak_rereads_drift_at_sample_precision(last, drifting) -> None:
+    result = qualifying_soak_result()
+    windows = result["drift"]["windows"]
+    windows[0]["median_s"] = 1.0
+    windows[-1]["median_s"] = last
+    audit, = tracker._audit_soak_report({"results": [result]}, performance_manifest("soak"))
+    assert audit["drift"]["drifting"] is drifting
+
+
 def test_soak_cannot_promote_short_or_aggregate_only_restore() -> None:
     short_manifest = performance_manifest("soak", minutes=2.0)
     short = qualifying_soak_result(minutes=2.0, ran_seconds=120.0)

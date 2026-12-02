@@ -255,7 +255,7 @@ Path(os.environ["LINGUABRIDGE_CHILD_PROBE"]).write_text(
 
 def make_results(*, captions: dict | None = None, stats: dict | None = None) -> Results:
     results = Results()
-    results.captions = captions if captions is not None else {(1, "en"): 500, (2, "en"): 1500}
+    results.captions = captions if captions is not None else {(1, "en"): 500, (2, "en"): 1501}
     results.measurement_students = 10
     results.measurement_langs = {"en": 5, "zh": 5}
     results.measurement_seconds = 120.0
@@ -353,8 +353,8 @@ def test_summarize_reads_the_real_results_shape() -> None:
     assert row["dropped_segments"] == 0
     assert row["frames_rejected"] == 0
     assert row["captions"] == 2
-    assert row["median_delay_s"] == 1.5  # sorted([500,1500])[1] / 1000
-    assert row["max_delay_s"] == 1.5
+    assert row["median_delay_s"] == 1.0005
+    assert row["max_delay_s"] == 1.501
     assert row["asr_engine"] == "sherpa"
     assert row["measurement_seconds"] == 120.0
     assert row["ran_seconds"] == 140.0

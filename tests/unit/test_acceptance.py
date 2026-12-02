@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from scripts.acceptance import (
     LATENCY_MAX_LIMIT_S,
     DroppedAudio,
@@ -74,6 +76,20 @@ class TestJudge:
         assert v.passed
         assert v.reasons == []
 
+    @pytest.mark.parametrize(("delays", "rss", "failure"), [
+        ([4999, 5001, 8000], 5000, "N-01"),
+        ([5000, 5000, 8000], 5000, None),
+        ([5000, 5001], 5000, "N-01"),
+        ([1000, 2000, 8001], 5000, "N-01"),
+        ([1000], 5000.000001, "N-05"),
+    ])
+    def test_judges_at_sample_precision(self, delays, rss, failure):
+        verdict = judge(latency_stats(delays), memory_trend([rss] * 4),
+                        crashes=0, reconnect_failures=0, ran_seconds=60, target_seconds=60)
+        assert verdict.passed == (failure is None)
+        if failure:
+            assert any(failure in reason for reason in verdict.reasons)
+
     def test_median_over_budget_fails(self):
         over = latency_stats([6000, 6000, 6000])  # 6s > 5s
         v = judge(over, self._ok_memory(), crashes=0, reconnect_failures=0,
@@ -121,6 +137,17 @@ class TestLatencyDrift:
     def test_none_when_only_one_window(self):
         # 5分窓に1つしか入らない＝推移が取れない
         assert latency_drift([(t, 3000) for t in range(0, 200, 10)]) is None
+
+    @pytest.mark.parametrize(("first", "last", "expected"), [
+        ([1000], [2000], False),             # 絶対閾値と等しい
+        ([1000], [2000, 2001], True),        # 中央値の差は1000.5ms
+        ([2002], [3003], False),             # 相対閾値と等しい
+        ([2002], [3003, 3004], True),        # 相対閾値を0.5ms超える
+    ])
+    def test_drift_uses_both_strict_limits(self, first, last, expected):
+        drift = latency_drift([(0, ms) for ms in first] + [(300, ms) for ms in last])
+        assert drift is not None
+        assert drift.drifting is expected
 
     def test_stable_latency_not_drifting(self):
         samples = [(float(t), 3000) for t in range(0, 1800, 10)]
