@@ -137,7 +137,10 @@ function drawCodeCells() {
 }
 
 function updateJoinButton() {
-  el.joinBtn.disabled = !(el.codeInput.value.trim().length === 4 && state.lang);
+  const connecting = state.ws !== null;
+  el.codeInput.disabled = connecting;
+  el.langOptions.inert = connecting;
+  el.joinBtn.disabled = connecting || !(el.codeInput.value.trim().length === 4 && state.lang);
 }
 
 async function init() {
@@ -216,19 +219,27 @@ async function init() {
 }
 
 function connect(lastSeq) {
+  if (state.ws) return;
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   state.ws = ws;
+  updateJoinButton();
 
   ws.addEventListener("open", () => {
+    if (state.ws !== ws) return;
     const msg = { type: "join", role: "student", code: state.code, lang: state.lang };
     if (lastSeq !== null && lastSeq !== undefined) msg.last_seq = lastSeq;
     ws.send(JSON.stringify(msg));
   });
 
-  ws.addEventListener("message", (ev) => handleMessage(JSON.parse(ev.data)));
+  ws.addEventListener("message", (ev) => {
+    if (state.ws === ws) handleMessage(JSON.parse(ev.data));
+  });
 
   ws.addEventListener("close", () => {
+    if (state.ws !== ws) return;
+    state.ws = null;
+    updateJoinButton();
     el.speakingIndicator.hidden = true; // 切断中に「発話中」を残さない（#29）
     if (!state.joined || state.ended) return;
     setBanner("disconnected");
@@ -283,6 +294,10 @@ function handleMessage(msg) {
       }
       el.joinError.textContent = t(`err_${msg.reason}`);
       el.joinError.hidden = false;
+      const rejected = state.ws;
+      state.ws = null;
+      rejected.close();
+      updateJoinButton();
       break;
     }
     case "caption": {

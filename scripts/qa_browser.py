@@ -456,12 +456,20 @@ def test_query(page):
 def test_bad_code(page):
     page.locator('#lang-options button[data-code="en"]').click()
     page.locator("#code-input").fill("9999")
-    page.locator("#join-btn").click()
+    # 接続の open が届く前に、同じ参加ボタンを連続で押す。
+    page.locator("#join-btn").evaluate("button => { button.click(); button.click(); }")
     expect(page.locator("#join-error")).to_have_text("Wrong join code")
+    assert page.evaluate("qa.sockets.map(socket => socket.readyState)") == [3]
     page.locator("#code-input").fill("4831")
     page.locator("#join-btn").click()
     expect(page.locator("#caption-screen")).to_be_visible()
     expect(page.locator("#join-error")).to_be_hidden()
+    page.evaluate("""() => {
+        qa.sockets[0].emit({type:'join_rejected', reason:'bad_code'});
+        qa.sockets[0].dispatchEvent(new CloseEvent('close'));
+    }""")
+    expect(page.locator("#caption-screen")).to_be_visible()
+    assert page.evaluate("[qa.sockets.length, qa.timers.length]") == [2, 0]
 
 
 @case("STU-01", "cards_order_dedup_plain_text")
@@ -757,8 +765,10 @@ def test_new_session(page):
     caption(page, 2)
     emit(page, {"type": "join_rejected", "reason": "full"})
     expect(page.locator("#cards .card")).to_have_count(2)
-    emit(page, {"type": "join_rejected", "reason": "bad_code"})
     page.evaluate("qa.code='1234'")
+    page.locator("#join-btn").click()
+    expect(page.locator("#join-error")).to_have_text("Wrong join code")
+    expect(page.locator("#cards .card")).to_have_count(0)
     page.locator("#code-input").fill("1234")
     page.locator("#join-btn").click()
     caption(page, 1, text="New lesson")
