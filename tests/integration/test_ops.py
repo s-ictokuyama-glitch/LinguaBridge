@@ -231,10 +231,18 @@ class TestConnectionDiagnostics:
         from server.diagnostics import diagnose, print_report
 
         paths = []
+        inventory_started = threading.Event()
+        page_requested = threading.Event()
+
+        def list_addresses():
+            assert inventory_started.wait(timeout=5), "NIC照会の完了待ちでOS照会が始まらない"
+            return [InterfaceAddress("Wi-Fi", "192.168.5.25", True, "physical")]
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 paths.append(self.path)
+                if self.path == "/":
+                    page_requested.set()
                 self.send_response(503 if self.path == "/ready" else 200)
                 self.end_headers()
                 self.wfile.write({
@@ -259,6 +267,8 @@ class TestConnectionDiagnostics:
         def windows_read(args, **kwargs):
             # OS境界: 読み取り専用スクリプトだけを受け付ける。
             assert args[args.index("-File") + 1].endswith("diagnose_windows.ps1")
+            inventory_started.set()
+            assert page_requested.wait(timeout=5), "OS照会の完了待ちでページ検査が止まった"
             return subprocess.CompletedProcess(args, 0, json.dumps({
                 "listeners": {"status": "observed", "detail": "取得済み", "items": [
                     {"LocalAddress": "127.0.0.1", "LocalPort": server.server_port,
@@ -267,6 +277,7 @@ class TestConnectionDiagnostics:
                 "firewall": {"status": "unknown", "detail": "権限不足"},
             }), "")
 
+        monkeypatch.setattr("server.network.list_addresses", list_addresses)
         monkeypatch.setattr(subprocess, "run", windows_read)
         monkeypatch.setattr("platform.system", lambda: "Windows")
         try:
