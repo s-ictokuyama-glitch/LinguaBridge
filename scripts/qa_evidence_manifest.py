@@ -221,6 +221,25 @@ def _require_source_files_supplier(value: Any) -> SourceFilesSupplier:
     return cast(SourceFilesSupplier, value)
 
 
+def reviewed_tree_files(root: Path, *, suffix: str | None = None) -> list[Path]:
+    """Select reviewed files while surfacing link-like entries for rejection."""
+
+    is_junction = getattr(os.path, "isjunction", lambda _path: False)
+    if root.is_symlink() or bool(is_junction(root)) or not root.is_dir():
+        return [root]
+    result = []
+    for path in root.rglob("*"):
+        if any(
+            part.startswith(".") or part == "__pycache__"
+            for part in path.relative_to(root).parts
+        ):
+            continue
+        link_like = path.is_symlink() or bool(is_junction(path))
+        if link_like or (path.is_file() and (suffix is None or path.suffix == suffix)):
+            result.append(path)
+    return result
+
+
 def _enumerate_source_files(source_files: SourceFilesSupplier) -> tuple[Path, ...]:
     try:
         result = tuple(source_files())
