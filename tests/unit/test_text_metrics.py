@@ -150,6 +150,14 @@ def test_error_rate_is_none_when_reference_is_empty():
     assert c.insertions == 4
 
 
+@pytest.mark.parametrize("suffix", [(), ("語尾",), ("あ", "い") * 20])
+def test_edit_counts_keeps_substitutions_on_a_tie_before_a_common_suffix(suffix):
+    # 「あい」→「いあ」は2置換でも、1削除＋1挿入でも距離2になる。
+    assert edit_counts(("あ", "い") + suffix, ("い", "あ") + suffix) == EditCounts(
+        substitutions=2, ref_len=2 + len(suffix)
+    )
+
+
 # ---- CER ----
 
 
