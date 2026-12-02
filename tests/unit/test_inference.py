@@ -91,6 +91,42 @@ def test_operation_error_is_returned():
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("timeout", [None, 1])
+def test_model_timeout_keeps_its_error_when_waiting_finishes_in_time(timeout):
+    def fail():
+        raise TimeoutError("model timeout")
+
+    async def scenario():
+        runner = InferenceRunner()
+        try:
+            result = await runner.run(fail, timeout=timeout)
+            assert isinstance(result, InferenceFailed)
+            assert isinstance(result.error, TimeoutError)
+            assert str(result.error) == "model timeout"
+        finally:
+            await runner.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_deadline_expires_before_the_caller_resumes_with_a_completed_result(monkeypatch):
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        monkeypatch.setattr(loop, "time", lambda: now)
+        executor = ControlledExecutor()
+        runner = InferenceRunner(executor)
+        running = asyncio.create_task(runner.run(lambda: "result", timeout=1))
+        await executor.submissions.get()
+
+        executor.complete()
+        now += 1
+        assert await running == InferenceTimedOut()
+        runner.stop()
+
+    asyncio.run(scenario())
+
+
 def test_timeout_keeps_running_call_and_cancels_queued_call():
     async def scenario():
         executor = ControlledExecutor()

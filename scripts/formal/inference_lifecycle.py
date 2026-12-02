@@ -146,8 +146,8 @@ async def scenario(sequence):
             if len(calls) == MAX_CALLS:
                 return False
             job_id = len(calls)
-            task = asyncio.create_task(runner.run(operation_for(job_id, event),
-                                                timeout=0 if event == "expire" else None))
+            timeout = {"expire": 0, "timeout_error": 60}.get(event)
+            task = asyncio.create_task(runner.run(operation_for(job_id, event), timeout=timeout))
             if stopped:
                 await callbacks()
                 calls.append(Call(event, "rejected", "failure:RuntimeError", task, None))
@@ -334,7 +334,7 @@ MUTATIONS = (
      "except asyncio.CancelledError:\n            future.cancel()\n            raise",
      'except asyncio.CancelledError:\n            future.cancel()\n            return InferenceFailed(RuntimeError("cancel swallowed"))'),
     ("operation_timeout_as_deadline", "caller_outcome", "timeout_error,finish",
-     "if timeout is None:", "if False:"),
+     "if not deadline.expired():", "if False:"),
     ("duplicate_execution", "execution_order", "ok,finish",
      "future = self._executor.submit(operation)",
      "future = self._executor.submit(operation)\n            self._executor.submit(operation)"),

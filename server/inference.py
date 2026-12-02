@@ -67,10 +67,12 @@ class InferenceRunner:
         except Exception as error:
             return InferenceFailed(error)
 
+        deadline = asyncio.timeout(timeout)
         try:
-            value = await asyncio.wait_for(asyncio.wrap_future(future), timeout)
+            async with deadline:
+                value = await asyncio.wrap_future(future)
         except TimeoutError as error:
-            if timeout is None:
+            if not deadline.expired():
                 return InferenceFailed(error)
             # 未着手ならキャンセルできる。実行中なら次の仕事も同じ実行先で順番を待つ。
             future.cancel()
