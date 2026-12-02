@@ -14,11 +14,12 @@ morph では check_silence_ms(320) 以上・force_silence_ms(640) 未満なの�
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from server import ws_protocol as proto
 from server.publication import Publication
 from server.asr.fake_engine import FakeASREngine
-from server.config import TurnConfig
+from server.config import TurnConfig, TurnMorphConfig
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 from tests.helpers import (
@@ -39,13 +40,13 @@ CONTINUING = FakeASREngine.PHRASES[3000]  # 「今日は天気がいいですね
 TERMINAL = FakeASREngine.PHRASES[2000]  # 「光合成には日光が必要です。」= StrongEnd
 
 
-def make_app(strategy: str):
+def make_app(turn: TurnConfig):
     config = make_ws_test_config()
-    config.turn = TurnConfig(strategy=strategy)
+    config.turn = turn
     return create_app(
         config, Publication(config.server),
         asr_engine=FakeASREngine(),
-        mt_engine=FakeTranslationEngine(["en"]),
+        mt_engine=FakeTranslationEngine(["en", "zh"]),
         join_code=JOIN_CODE, teacher_code=TEACHER_CODE,
     )
 
@@ -64,14 +65,14 @@ def send_two_segments_with_a_short_gap(teacher) -> None:
         teacher.send_bytes(chunk)
 
 
-def captions(strategy: str) -> list[proto.Caption]:
-    app = make_app(strategy)
+def captions(turn: TurnConfig, lang: str = "en") -> list[proto.Caption]:
+    app = make_app(turn)
     with TestClient(app) as client:
         with (
             client.websocket_connect("/ws") as teacher,
             client.websocket_connect("/ws") as student,
         ):
-            join_student(student, "en")
+            join_student(student, lang)
             join_teacher(teacher)
             start_session(teacher)
             wait_for(student, proto.SessionStateMsg, state="live")
@@ -85,16 +86,26 @@ def captions(strategy: str) -> list[proto.Caption]:
 
 def test_simple_splits_at_every_silence():
     """既定の simple は #27 以前と同じく、無音長だけで2枚に割る。"""
-    cards = captions("simple")
+    cards = captions(TurnConfig(strategy="simple"))
     assert [c.ja for c in cards] == [CONTINUING, TERMINAL]
     assert [c.seq for c in cards] == [1, 2]
 
 
 def test_morph_merges_across_a_mid_sentence_gap():
     """morph は継続クラスの Segment を次と連結し、字幕カードを1枚にする。"""
-    cards = captions("morph")
+    cards = captions(TurnConfig(strategy="morph"))
     assert len(cards) == 1
     assert cards[0].ja == CONTINUING + TERMINAL
     assert cards[0].seq == 1
     # 生徒に届く訳文も連結後の1件（＝ Hy-MT2 の呼び出しが1回で済む）
     assert cards[0].text == f"[en] {CONTINUING + TERMINAL}"
+
+
+@pytest.mark.parametrize("lang", ["en", "zh"])
+def test_morph_delivers_separate_captions_at_coincident_deadlines(lang):
+    turn = TurnConfig(strategy="morph", morph=TurnMorphConfig(check_silence_ms=550, force_silence_ms=600))
+    cards = captions(turn, lang)
+    assert [(c.seq, c.ja, c.text) for c in cards] == [
+        (1, CONTINUING, f"[{lang}] {CONTINUING}"),
+        (2, TERMINAL, f"[{lang}] {TERMINAL}"),
+    ]

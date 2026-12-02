@@ -318,7 +318,9 @@ class VoiceSegmenter:
         else:
             self._silence_run += 1
             if self._silence_run >= self._silence_frames_to_close:
-                return [self._close(forced=False)]
+                closed_segment = self._close(forced=False)
+                # _close が今回の無音まで引き継ぐ。両方の期限が同じ枠に来る場合もある。
+                return [closed_segment, *self._silence_boundary(additional_frames=0)]
             interim = self._maybe_interim()
             if interim is not None:
                 events.append(interim)
@@ -335,7 +337,7 @@ class VoiceSegmenter:
         self._continue_after_force = False
         if not speech:
             self._speech_run = 0
-            return self._tick_post_silence()
+            return self._silence_boundary(additional_frames=1)
 
         self._speech_run += 1
         if not continuation and self._speech_run < self._speech_frames_to_open:
@@ -354,11 +356,11 @@ class VoiceSegmenter:
         segment = self._maybe_force_close()
         return [SpeechActivity()] if segment is None else [SpeechActivity(), segment]
 
-    def _tick_post_silence(self) -> list[SegmenterEvent]:
+    def _silence_boundary(self, *, additional_frames: int) -> list[SegmenterEvent]:
         """発話終了後に続く無音を数え、force_silence_ms に達したら1回だけ印を出す。"""
         if self._force_silence_frames is None or self._post_silence_run is None:
             return []
-        self._post_silence_run += 1
+        self._post_silence_run += additional_frames
         if self._post_silence_run < self._force_silence_frames:
             return []
         self._post_silence_run = None  # 1つの無音区間につき1回だけ
