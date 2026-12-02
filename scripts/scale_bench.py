@@ -199,6 +199,7 @@ sys.dont_write_bytecode = True
 
 import scripts.replay_client as replay_client_module  # noqa: E402
 import server.config as server_config_module  # noqa: E402
+from scripts.acceptance import latency_stats  # noqa: E402
 from server.config import load_config  # noqa: E402
 from scripts.replay_client import (  # noqa: E402
     SAMPLE_RATE,
@@ -327,7 +328,7 @@ def summarize(
     全部この行で落ちたので、サーバーを立てずに固定できる形にしてある。
     """
     last = results.stats_samples[-1] if results.stats_samples else {}
-    delays = sorted(results.captions.values())
+    latency = latency_stats(list(results.captions.values()))
     dropped = results.dropped_audio()
     continuous_delivery = continuous_delivery_summary(results)
     return {
@@ -354,8 +355,8 @@ def summarize(
         "captions": len(results.captions),
         "published_seqs": len(results.published_seqs),
         "continuous_delivery_by_student": continuous_delivery,
-        "median_delay_s": (round(delays[len(delays) // 2] / 1000, 2) if delays else None),
-        "max_delay_s": (round(delays[-1] / 1000, 2) if delays else None),
+        "median_delay_s": latency.median_s if latency else None,
+        "max_delay_s": latency.max_s if latency else None,
         "tasks": last.get("tasks", 0),
         "dropped_segments": dropped.segments,
         "frames_rejected": dropped.frames_rejected,

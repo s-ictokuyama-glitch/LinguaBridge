@@ -4595,7 +4595,8 @@ def _audit_soak_report(report: dict, manifest: dict) -> list[dict]:
         if len(usable_windows) >= 2:
             first = float(usable_windows[0]["median_s"])
             last = float(usable_windows[-1]["median_s"])
-            drift_increase = round(last - first, 2)
+            # 整数 ms の偶数標本は中央値が 0.5ms 刻みになる。
+            drift_increase = round(last - first, 4)
             drifting = drift_increase > 1.0 and drift_increase > first * 0.5
 
         resources = result.get("resources") if isinstance(result.get("resources"), list) else []

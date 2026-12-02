@@ -47,9 +47,9 @@ def latency_stats(delays_ms: list[int]) -> LatencyStats | None:
     idx95 = min(len(ordered) - 1, round(0.95 * (len(ordered) - 1)))
     return LatencyStats(
         count=len(ordered),
-        median_s=round(statistics.median(ordered) / 1000, 2),
-        p95_s=round(ordered[idx95] / 1000, 2),
-        max_s=round(ordered[-1] / 1000, 2),
+        median_s=statistics.median(ordered) / 1000,
+        p95_s=ordered[idx95] / 1000,
+        max_s=ordered[-1] / 1000,
     )
 
 
@@ -58,7 +58,7 @@ class MemoryTrend:
     samples: int
     baseline_mb: int  # warmup後・前半の中央値
     final_mb: int  # 後半の中央値
-    peak_mb: int
+    peak_mb: float
     increase_mb: int
     increasing: bool  # リーク傾向ありか
 
@@ -89,7 +89,7 @@ def memory_trend(rss_mb: list[float], warmup_frac: float = 0.1) -> MemoryTrend |
         samples=len(rss_mb),
         baseline_mb=round(baseline),
         final_mb=round(final),
-        peak_mb=round(max(rss_mb)),
+        peak_mb=max(rss_mb),
         increase_mb=round(increase),
         increasing=increasing,
     )
@@ -151,13 +151,14 @@ def latency_drift(
             index=i,
             start_s=i * window_s,
             count=len(buckets[i]),
-            median_s=round(statistics.median(buckets[i]) / 1000, 2),
-            max_s=round(max(buckets[i]) / 1000, 2),
+            median_s=statistics.median(buckets[i]) / 1000,
+            max_s=max(buckets[i]) / 1000,
         )
         for i in sorted(buckets)
     ]
     first, last = windows[0].median_s, windows[-1].median_s
-    increase = round(last - first, 2)
+    # 整数 ms 標本の中央値は 0.5ms 刻み。秒の小数第4位まで保てば差も正確に比較できる。
+    increase = round(last - first, 4)
     return LatencyDrift(
         windows=windows,
         empty_windows=(last_index + 1) - len(windows),
