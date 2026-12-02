@@ -260,6 +260,7 @@ from scripts.qa_evidence_manifest import (  # noqa: E402
     load_sealed_browser_evidence,
     load_sealed_pytest_evidence,
     publish_pytest_evidence,
+    reviewed_tree_files,
     snapshot_supplied_source_hashes,
     snapshot_source_hashes,
     validate_output_parent,
@@ -1411,23 +1412,6 @@ def hash_files(files: list[Path]) -> dict[str, str]:
     }
 
 
-def reviewed_tree_files(root: Path) -> list[Path]:
-    """Return reviewed entries while surfacing links to the secure hasher."""
-
-    is_junction = getattr(os.path, "isjunction", lambda _path: False)
-    if root.is_symlink() or bool(is_junction(root)) or not root.is_dir():
-        return [root]
-    return [
-        path
-        for path in root.rglob("*")
-        if not any(
-            part.startswith(".") or part == "__pycache__"
-            for part in path.relative_to(root).parts
-        )
-        and (path.is_file() or path.is_symlink() or bool(is_junction(path)))
-    ]
-
-
 def qa_source_files() -> list[Path]:
     """Return reviewed QA sources, excluding hidden per-run scratch trees."""
 
@@ -1462,16 +1446,8 @@ def browser_source_files(*, native: bool) -> list[Path]:
         CATALOG,
     ]
     if native:
-        is_junction = getattr(os.path, "isjunction", lambda _path: False)
         files += [
-            *(
-                path
-                for path in reviewed_tree_files(ROOT / "server")
-                if path == ROOT / "server"
-                or path.suffix == ".py"
-                or path.is_symlink()
-                or bool(is_junction(path))
-            ),
+            *reviewed_tree_files(ROOT / "server", suffix=".py"),
             ROOT / "scripts/qa_native_browser.py",
             ROOT / "scripts/qa_teacher_capture.js",
             ROOT / "tests/__init__.py",
