@@ -108,7 +108,11 @@ def mark_of_the_web(path: Path) -> Path:
 
 
 def has_motw(path: Path) -> bool:
-    return os.path.exists(f"{path}:Zone.Identifier")
+    try:
+        with open(f"{path}:Zone.Identifier", "rb"):
+            return True
+    except FileNotFoundError:
+        return False
 
 
 def clear_motw(package: Path) -> subprocess.CompletedProcess:
