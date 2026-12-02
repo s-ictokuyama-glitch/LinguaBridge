@@ -26,7 +26,7 @@ uv run --python 3.12.10 --no-project python -X utf8 -B scripts/formal/inference_
 
 `violations` の `property`、`trace`、`expected`、`actual` を読む。終了コード1は性質の違反、Tracebackや実行期限超過は検証器か環境の失敗として調査する。
 
-- `caller_outcome` は成功値の要求ID、例外の種類、期限切れ、キャンセルの対応を確認する。`timeout=None` で処理自体が投げた TimeoutError は InferenceFailed である。
+- `caller_outcome` は成功値の要求ID、例外の種類、期限切れ、キャンセルの対応を確認する。モデルが期限内に投げた TimeoutError は InferenceFailed である。
 - `execution_order` は開始と完了の順序、重複実行を確認する。
 - `queued_cancellation` は未着手のキャンセルと停止時の待ち行列の取消しを確認する。実行中の Future は呼出側のキャンセル後も残る。
 - `nonblocking_stop` は実スレッドで、稼働中の処理を解放する前に stop が戻ることを確認する。stop用の別スレッドが開始してから2秒以内の帰還を要求する。OSのスケジュールに依存するため、期限違反はスレッドが実際に稼働したかも調べる。
@@ -59,6 +59,6 @@ git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server/inference.py server/
 
 Python実装を実行する有限入力列の全列挙であり、SMT検証や無制限の形式証明ではない。制御用 Executor では最大2要求、10操作の長さ0〜5を調べ、各列末尾で残った推論を完了して停止する。既定の実スレッドでは3要求を使う4ケースを調べる。
 
-制御用 Executor は標準 Future のキャンセル規則と単一実行先の契約を仮定する。単独の期限切れは timeout=0、通常の待機は timeout=None で表す。操作間で8周回のコールバック処理を進め、完了とキャンセルだけは同じ周回の両順序も調べる。全await順序や全スレッド順序の網羅を意味しない。
+制御用 Executor は標準 Future のキャンセル規則と単一実行先の契約を仮定する。単独の期限切れは timeout=0、モデル自身の TimeoutError は timeout=60、そのほかの待機は timeout=None で表す。操作間で8周回のコールバック処理を進め、完了とキャンセルだけは同じ周回の両順序も調べる。全await順序や全スレッド順序の網羅を意味しない。
 
 Haas-ja のモデル読込み、内部スレッド、認識結果を含む実モデルの動作は対象外。GPU、処理中の副作用、ASRとMTを同時に使う経路、字幕・翻訳キャッシュ・記録への反映、正の期限と完了の同時競合、遅延の上限は対象外。既存の [asr-backlog](../asr-backlog/SKILL.md) と [caption-recovery](../caption-recovery/SKILL.md) の検証も併用する。

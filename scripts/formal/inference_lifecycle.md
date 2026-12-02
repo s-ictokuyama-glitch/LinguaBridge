@@ -14,7 +14,7 @@
 
 | 入力 | 実コードの動作と待機境界 |
 |---|---|
-| ok、error、timeout_error | run をタスクにして投入し、submit の観測まで進める。timeout=None。処理の帰結は要求ID、ValueError、TimeoutError |
+| ok、error、timeout_error | run をタスクにして投入し、submit の観測まで進める。ok・error は期限なし、timeout_error は60秒の期限より先にモデルが例外を返す。処理の帰結は要求ID、ValueError、TimeoutError |
 | expire | timeout=0 で投入し、待機終了まで進める。すでに running の要求は残り、queued の要求は取り消される |
 | finish | 実行中の Future を完了し、対応する呼出タスクと後続処理へコールバックを進める |
 | cancel0、cancel1 | 指定した未完了の呼出タスクをキャンセルし、Futureへの伝播を進める |
