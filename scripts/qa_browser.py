@@ -671,9 +671,15 @@ def test_language_caption_replacement(page):
 def test_i18n(page):
     join(page)
     expect(page.locator("#session-banner")).to_have_text("Waiting to start")
-    emit(page,{"type":"recording","on":True})
-    text=page.locator("#record-indicator").inner_text()
-    assert "記録中" not in text, f"English UI still shows Japanese recording state: {text}"
+    indicator = page.locator("#record-indicator")
+    emit(page, {"type": "recording", "on": True})
+    expect(indicator).to_be_visible()
+    expect(indicator).to_have_text("● Recording")
+    select_language(page, "zh")
+    expect(indicator).to_be_visible()
+    expect(indicator).to_have_text("● 正在记录")
+    emit(page, {"type": "recording", "on": False})
+    expect(indicator).to_be_hidden()
 
 
 @case("STU-08", "session_banners")
