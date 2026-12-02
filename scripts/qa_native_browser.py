@@ -1341,37 +1341,36 @@ def replay_backpressure(screens):
     expect(student.locator("#cards .card")).to_have_count(1)
     student.evaluate("window.qaHeldTimers=[]; window.setTimeout=(fn,ms)=>{qaHeldTimers.push({fn,ms});return qaHeldTimers.length}; state.ws.close()")
     expect(student.locator("#session-banner")).to_have_text("Reconnecting…")
-    for index, key in enumerate([1000, 3000, 5000], 2):
-        audio(teacher, key)
-        expect(teacher.locator("#transcript li")).to_have_count(index)
-    screens.gate.clear()
-    student.evaluate("qaHeldTimers.shift().fn()")
-    student.wait_for_function("qaNativeClosed.includes(1013)", timeout=5000)
-    student.wait_for_function("qaHeldTimers.length > 0", timeout=5000)
-    # The first replay is now executing (gated), with another waiting behind it.
-    teacher.wait_for_function("qaNativeFrames.some(x=>x.message.type==='stats' && x.message.mt_queue_depth===1)", timeout=5000)
     observer = screens.open(lang="zh")
-    audio(teacher, 6000)
-    expect(teacher.locator("#transcript li")).to_have_count(5)
-    screens.gate.set()
-    expect(observer.locator("#cards .card")).to_have_count(1)
-    assert observer.locator("#cards .card").get_attribute("data-seq") == "5"
-    # The already running replay cannot be preempted. The queued live job must
-    # run before the queued second replay, which targets the disconnected user.
-    assert [lang for _, lang in screens.mt.calls[:3]] == ["en", "en", "zh"], screens.mt.calls
-    for _ in range(5):
-        # Wait for a new empty-queue snapshot between retries. This excludes
-        # test-induced starvation from releasing held timers too quickly.
-        assert next_stats(teacher)["mt_queue_depth"] == 0
+    screens.gate.clear()
+    try:
+        for index, key in enumerate([1000, 3000, 5000], 2):
+            audio(teacher, key)
+            expect(teacher.locator("#transcript li")).to_have_count(index)
+        teacher.wait_for_function("qaNativeFrames.filter(x=>x.message.type==='stats').at(-1)?.message.mt_queue_depth===2")
         student.evaluate("qaHeldTimers.shift().fn()")
-        student.wait_for_function("state.captionRecovery.lastSeq===5 || qaHeldTimers.length>0", timeout=5000)
-        if student.evaluate("state.captionRecovery.lastSeq") == 5:
-            break
+        student.wait_for_function("qaNativeClosed.includes(1013) && qaHeldTimers.length>0", timeout=5000)
+    finally:
+        screens.gate.set()
+    expect(observer.locator("#cards .card")).to_have_count(3)
+    assert next_stats(teacher)["mt_queue_depth"] == 0
+    screens.gate.clear()
+    try:
+        student.evaluate("qaHeldTimers.shift().fn()")
+        teacher.wait_for_function("qaNativeFrames.filter(x=>x.message.type==='stats').at(-1)?.message.mt_calls===5")
+        audio(teacher, 6000)
+        teacher.wait_for_function("qaNativeFrames.filter(x=>x.message.type==='stats').at(-1)?.message.mt_queue_depth===2")
+    finally:
+        screens.gate.set()
+    expect(observer.locator("#cards .card")).to_have_count(4)
+    expect(student.locator("#cards .card")).to_have_count(5)
     expect(student.locator("#session-banner")).to_have_text("Live")
     assert student.locator("#cards .card").evaluate_all("xs=>xs.map(x=>+x.dataset.seq)") == [1,2,3,4,5]
     assert student.evaluate("state.captionRecovery.lastSeq") == 5
+    received = student.evaluate("qaNativeFrames.filter(x=>x.message.type==='caption').map(x=>x.message.seq)")
+    assert received == [1, 2, 5, 3, 4], received
     return {"close_codes": student.evaluate("qaNativeClosed"), "last_seq": 5,
-            "translation_order": screens.mt.calls}
+            "received": received, "translation_order": screens.mt.calls}
 
 
 def cached_large_gap(screens):

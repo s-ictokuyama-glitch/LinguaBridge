@@ -206,8 +206,8 @@ MUTATIONS = (
      "            await self._enqueue_asr(event)\n"
      "            if self.captions.queue_depth == self._limits.mt_queue_max:\n"
      "                await self.captions.drain(None)\n", "audio_ingress"),
-    ("lose_full_mt_job", "caption_delivery.py", "await self._mt_queue.put(entry)",
-     "if job.utterance.seq > 1:\n                    return False\n                await self._mt_queue.put(entry)",
+    ("lose_full_mt_job", "caption_delivery.py", "await self._mt_queue.put(job)",
+     "if job.utterance.seq > 1:\n                return\n            await self._mt_queue.put(job)",
      "charged_audio"),
     ("release_active_early", "asr_backlog.py", "self._waiting_samples + self._active_samples",
      "self._waiting_samples", "dropped_audio"),

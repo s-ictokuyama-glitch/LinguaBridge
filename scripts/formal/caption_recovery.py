@@ -104,13 +104,13 @@ async def scenario(operations, watermark, *, admission=False):
     try:
         await lesson.control("start")
         await publish()
-        if admission:
-            for _ in range(watermark):
-                await publish()
         for lang in ("en", "zh"):
             peer_socket = Socket()
             await roster.add(peer_socket, "student", lang)
             peers.append(peer_socket)
+            if admission and lang == "en":
+                for _ in range(watermark):
+                    await publish()
         trace.extend([f"retained_history({serial})", "rejoin(last_seq=0,en)"])
         await join()
         if not admission:

@@ -278,7 +278,7 @@ MUTATIONS = tuple((name, prop, "contract", "server/audio/vad.py", before, after)
     ("early_boundary", "silero_boundary_timing", "timing", "server/audio/vad.py",
      "max(1, -(-force_silence_ms // frame_ms))", "max(1, force_silence_ms // frame_ms)"),
     ("drop_translation", "bilingual_delivery", "timing", "server/caption_delivery.py",
-     "            await self._enqueue_mt(_LIVE_PRIORITY, MTJob(utterance, lang, closed_at, tuple(ids)))",
+     "            await self._enqueue_mt(MTJob(utterance, lang, closed_at, tuple(ids)))",
      "            pass"),
     ("lose_boundary", "morph_turns", "timing", "server/pipeline.py",
      "else self._assembler.on_boundary()", "else None"),

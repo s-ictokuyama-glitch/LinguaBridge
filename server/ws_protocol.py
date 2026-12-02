@@ -155,7 +155,7 @@ class Stats(BaseModel):
     type: Literal["stats"] = "stats"
     students: int
     langs: dict[str, int]
-    queue_depth: int
+    queue_depth: int  # ASR待ち件数と mt_queue_depth の合計
     median_delay_ms: int
     overloaded: bool = False  # キュー滞留による過負荷（E-05）。解消で False に戻る
     # ASR待ち＋処理中の音声の長さ（秒）。queue_depth（件数）と違い「どれだけ遅れているか」を
@@ -168,7 +168,7 @@ class Stats(BaseModel):
     asr_wait_seconds: float = 0.0  # まだ ASR に入っていない、キューで待っている音声
     asr_active_seconds: float = 0.0  # いま ASR が処理しているセグメントの長さ
     median_asr_ms: int = 0  # 確定 Segment 1件あたりの ASR 推論時間（partial は含めない）
-    mt_queue_depth: int = 0  # 翻訳待ちの件数（queue_depth は ASR と合算していて分からない）
+    mt_queue_depth: int = 0  # 共通MTキューで待つライブ翻訳の件数。接続ごとの履歴復元待ちは除く
     median_mt_ms: int = 0  # **実際に推論した**翻訳1件あたりの時間（キャッシュヒットは除く）
     # 発話をまたぐ翻訳キャッシュ（#26 B-4）。hit_rate は 0..1（参照0回なら 0.0）。
     # いずれも既定値つき＝既存クライアントは無視できる
