@@ -81,9 +81,9 @@ pause で再開する場合は、その直後に start してから次の確定�
 実時間での待機、推論の性能、drain の実装の正しさは検証しない。
 
 保存失敗は、再開2種類と障害2箇所の4ケースを実行する。
-`SessionRecorder.write` の入口と、JSONL 保存後の最初の `_write_markdown` の入口で OSError を注入する。
+`SessionRecorder.write` の入口と、作業用 JSONL を書き終えた後の最初の `_write_markdown` の入口で OSError を注入する。
 失敗が続く間は ended と未保存の記録器を保持し、障害解除後に両授業の記録を保存できることを確認する。
-JSONL の途中書込、後続の言語別 Markdown、プロセスクラッシュは調べない。
+JSONL・言語別 Markdown の部分書き込み、公開失敗時の復元、再試行中の個別アクセス権は [記録器の回帰試験](../../tests/unit/test_recorder.py) で検査する。プロセスクラッシュは対象外。
 
 ファイルごとの発話をソートして比較するため、欠落、重複、授業間の混在を検出する。
 ファイルの並び、発話順、seq、時刻、翻訳、Markdown の内容は保証しない。
