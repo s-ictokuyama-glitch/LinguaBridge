@@ -12,6 +12,7 @@ import socket
 import ssl
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -170,24 +171,26 @@ def inspect_tls(config: ServerConfig, ip: str | None, *, snapshot: dict | None =
     return result
 
 
+def _inspect_network(config: ServerConfig, requested_ip: str | None) -> tuple[dict, Publication | None]:
+    addresses = network_addresses.list_addresses()
+    try:
+        publication = Publication(config, requested_ip=requested_ip)
+        network = check("observed", "起動時と同じNIC状態・役割・明示指定による選択")
+    except ValueError as exc:
+        publication = None
+        network = check("unknown", str(exc))
+    network.update(
+        candidates=[item.ip for item in addresses], selected_ip=publication.ip if publication else None,
+        interfaces=[asdict(item) for item in addresses],
+        requested_ip=requested_ip if requested_ip is not None else config.advertise_ip,
+        usable_for_remote=publication is not None,
+    )
+    return network, publication
+
+
 def diagnose(config: AppConfig, config_file: str = "", config_layer_args: str = "",
              *, requested_ip: str | None = None) -> dict:
     """JSON化できる観測結果のみを返す。レスポンス本文や秘密情報は収集しない。"""
-    addresses = network_addresses.list_addresses()
-    ip = None
-    publication = None
-    try:
-        publication = Publication(config.server, requested_ip=requested_ip)
-        ip = publication.ip
-        network = check("observed", "起動時と同じNIC状態・役割・明示指定による選択")
-    except ValueError as exc:
-        network = check("unknown", str(exc))
-    network.update(
-        candidates=[item.ip for item in addresses], selected_ip=ip,
-        interfaces=[asdict(item) for item in addresses],
-        requested_ip=requested_ip if requested_ip is not None else config.server.advertise_ip,
-        usable_for_remote=ip is not None,
-    )
     os_version = sys.platform
     if sys.platform == "win32":
         windows_version = sys.getwindowsversion()
@@ -199,22 +202,29 @@ def diagnose(config: AppConfig, config_file: str = "", config_layer_args: str = 
         except PackageNotFoundError:
             runtime[package] = "未確認（未インストール）"
     port = config.server.http_port
-    windows = inspect_windows(config.server)
-    report = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "ports": {"http": port, "https": config.server.https_port},
-        "network": network,
-        "runtime": runtime,
-        **windows,
-        "tls": inspect_tls(config.server, ip, snapshot=publication.tls if publication else None),
-        "probes": {
+    timestamp = datetime.now(timezone.utc).isoformat()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        inventory = executor.submit(inspect_windows, config.server) if platform.system() == "Windows" else None
+        network, publication = _inspect_network(config.server, requested_ip)
+        ip = network["selected_ip"]
+        tls = inspect_tls(config.server, ip, snapshot=publication.tls if publication else None)
+        probes = {
             "loopback_http": probe_http("127.0.0.1", port, "/healthz"),
             "selected_ip_http": (probe_http(ip, port, "/healthz") if ip else
                                  check("unknown", "公開IP未選択のため未実施")),
             "models": probe_http("127.0.0.1", port, "/ready"),
             "page": (probe_http(ip, port, "/") if ip else
                      check("unknown", "公開IP未選択のため未実施")),
-        },
+        }
+        windows = inventory.result() if inventory is not None else inspect_windows(config.server)
+    report = {
+        "timestamp": timestamp,
+        "ports": {"http": port, "https": config.server.https_port},
+        "network": network,
+        "runtime": runtime,
+        **windows,
+        "tls": tls,
+        "probes": probes,
         "remote": {
             stage: check("unknown", "別端末で未実施。サーバーPCの成功では確認できません")
             for stage in ("http", "tls", "page", "ws_join")
