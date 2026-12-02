@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -146,24 +149,62 @@ def assert_recorded_utterance(directory: Path, utterance: Utterance) -> None:
         assert lines[2:] == [f"- **{utterance.created_at:%H:%M:%S}** {text}"]
 
 
+def open_with_partial_jsonl(path, *args, **kwargs):
+    stream = open(path, *args, **kwargs)
+    if path.name == "transcript.jsonl" and args[:1] == ("w",):
+        with stream:
+            stream.write("partial JSONL")
+        raise OSError("injected JSONL failure")
+    return stream
+
+
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason="暫定保存の JSONL が最終保存中の書き込み失敗で壊れる")
+def test_failed_rewrite_preserves_provisional_jsonl(tmp_path, monkeypatch):
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "保存済み。", {}))
+    path = rec.write(final=False) / "transcript.jsonl"
+    before = path.read_bytes()
+    rec.add(make_utterance(2, "遅れて確定。", {}))
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", open_with_partial_jsonl)
+        with pytest.raises(OSError, match="injected JSONL failure"):
+            rec.write()
+    assert path.read_bytes() == before
+
+
+def test_final_recording_preserves_individual_file_permissions(tmp_path):
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "保存済み。", {}))
+    path = rec.write(final=False) / "transcript.jsonl"
+    if os.name == "nt":
+        # OWNER RIGHTS だけにフル制御を許す保護 DACL。icacls の表示は同じパスで比較する。
+        subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", "*S-1-3-4:(F)"],
+                       check=True, capture_output=True)
+    else:
+        path.chmod(0o600)
+
+    def permissions():
+        if os.name == "nt":
+            return subprocess.check_output(["icacls", path])
+        return stat.S_IMODE(path.stat().st_mode)
+
+    before = permissions()
+    rec.add(make_utterance(2, "遅れて確定。", {}))
+    rec.write()
+    assert [json.loads(line)["seq"] for line in path.read_text(encoding="utf-8").splitlines()] == [1, 2]
+    assert permissions() == before
+
+
 @pytest.mark.parametrize("failure_stage", ["mkdir", "jsonl", "markdown"])
 def test_write_retries_after_io_failure_without_mixing_sessions(tmp_path, monkeypatch, failure_stage):
     output_root = tmp_path / "recordings"
     rec = SessionRecorder(output_root, ["en", "zh"])
     first = make_utterance(1, "最初の授業。", {"en": "First lesson.", "zh": "第一堂课。"})
     rec.add(first)
-    original_open = Path.open
     original_write_text = Path.write_text
 
     def fail_mkdir(path, *args, **kwargs):
         raise OSError("injected mkdir failure")
-
-    def fail_jsonl(path, *args, **kwargs):
-        if path.name == "transcript.jsonl":
-            with original_open(path, *args, **kwargs) as stream:
-                stream.write("partial JSONL")
-            raise OSError("injected JSONL failure")
-        return original_open(path, *args, **kwargs)
 
     def fail_markdown(path, *args, **kwargs):
         if path.name == "transcript.zh.md":
@@ -175,7 +216,7 @@ def test_write_retries_after_io_failure_without_mixing_sessions(tmp_path, monkey
         if failure_stage == "mkdir":
             patch.setattr(Path, "mkdir", fail_mkdir)
         elif failure_stage == "jsonl":
-            patch.setattr(Path, "open", fail_jsonl)
+            patch.setattr(Path, "open", open_with_partial_jsonl)
         else:
             patch.setattr(Path, "write_text", fail_markdown)
         with pytest.raises(OSError, match="injected"):
