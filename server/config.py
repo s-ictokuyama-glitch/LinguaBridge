@@ -320,7 +320,7 @@ class Language(BaseModel):
 class MonitoringConfig(BaseModel):
     stats_interval_s: float = 2.0  # 先生ページへの統計配信間隔
     silence_warning_s: float = 30.0  # 配信中の無音警告までの秒数（E-01）
-    overload_queue_depth: int = 3  # 翻訳キューの件数による過負荷判定（E-05, plan.md §6.3）
+    overload_queue_depth: int = 3  # ライブ翻訳の待ち件数による過負荷判定（E-05）
     # ASR側の過負荷は件数でなく秒数で判定する（#25 A-5）。1発話は 0.3〜30秒と幅があり、
     # 「3件詰まっている」が 1秒ぶんなのか 30秒ぶんなのか件数からは分からないため。
     # 値の根拠: #24 のベースライン E2E は健全な状態でも p95 5.44s / 最大 8.1s まで振れる
@@ -341,8 +341,7 @@ class LimitsConfig(BaseModel):
     # 超過分は捨てるが、先生へ通知する（黙って捨てない）
     asr_queue_seconds: float = 30.0
     mt_queue_max: int = 256  # 翻訳キューの件数上限（無制限にしない）
-    # ここを超えたら再接続復元ジョブの投入を止める。溢れそうなとき、
-    # 先に抑制されるのはライブ字幕ではなく復元側（生徒は再接続でやり直せる）
+    # ライブ翻訳待ち件数と復元待ちの接続数の合計が水位に達したら、新たな復元要求を1013で返す。
     mt_replay_watermark: int = 128
     send_queue_max: int = 64  # クライアント1人あたりの送信キュー件数
     send_timeout_s: float = 5.0  # 1メッセージの送信タイムアウト

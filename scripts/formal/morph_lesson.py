@@ -374,7 +374,7 @@ MUTATIONS = (
     ("lose_flush", "morph_turns", "flush", "server/pipeline.py",
      "        await self._enqueue_asr(FlushTurn(closed_at=time.monotonic()))", "        pass"),
     ("drop_full_mt", "bilingual_delivery", "backpressure", "server/caption_delivery.py",
-     "                await self._mt_queue.put(entry)", "                return False"),
+     "            await self._mt_queue.put(job)", "            return"),
     ("skip_mt_drain", "drain_completion", "boundary", "server/pipeline.py",
      "        await self.captions.drain(timeout)", "        pass"),
     ("stop_on_boundary", "worker_liveness", "boundary", "server/pipeline.py",

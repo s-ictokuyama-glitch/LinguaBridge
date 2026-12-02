@@ -236,7 +236,7 @@ async def check_limits():
     roster.add = add
     pipeline = SimpleNamespace(roster=roster, speaking=False, on_teacher_joined=lambda: None,
         captions=SimpleNamespace(history=SimpleNamespace(seq_head=0, history_from=1),
-                                 cancel_history_refresh=lambda c: None))
+                                 cancel_history=lambda c: None))
     lesson = Lesson(pipeline, AppConfig(), join_code=JOIN, teacher_code=TEACHER, limiter=limiter)
     lesson.send_now = send_now
     sockets = [object(), object()]

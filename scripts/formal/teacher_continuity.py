@@ -485,7 +485,7 @@ MUTATIONS = (
              "            elif self._is_teacher(self._current_client()):",
              "            elif self._is_teacher(self._client):"),
     Mutation("drop_full_mt", "bilingual_delivery", "mt_full", "server/caption_delivery.py",
-             "                await self._mt_queue.put(entry)", "                return False"),
+             "            await self._mt_queue.put(job)", "            return"),
     Mutation("late_boundary", "sustained_deadline", "sustained", "server/audio/vad.py",
              "if self._post_silence_run < self._force_silence_frames:",
              "if self._post_silence_run < self._force_silence_frames + 100:"),

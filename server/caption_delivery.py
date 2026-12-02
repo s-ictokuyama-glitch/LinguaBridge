@@ -2,10 +2,9 @@
 from __future__ import annotations
 
 import asyncio
-import itertools
 import logging
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from functools import partial
@@ -42,11 +41,6 @@ class HistoryRefresh:
     lang: str
     utterances: deque[Utterance]
 
-
-# MTキューの優先度: ライブ字幕（N-01の遅延基準の対象）が
-# 再接続復元ジョブ（最大K=50件）に停滞させられないようにする
-_LIVE_PRIORITY = 0
-_REPLAY_PRIORITY = 1
 
 @dataclass(frozen=True)
 class CaptionMetrics:
@@ -86,11 +80,8 @@ class CaptionDelivery:
         self._mt_cache = TranslationCache(config.mt.cache_size)
         # モデル版はキーの一部。設定を変えたあとに古い設定の訳が返るのを防ぐ
         self._mt_model_version = mt_engine.model_version
-        # (優先度, 連番, ジョブ)。連番は同一優先度内のFIFOを保証する
-        self._mt_queue: asyncio.PriorityQueue[tuple[int, int, MTJob]] = asyncio.PriorityQueue(
-            maxsize=config.limits.mt_queue_max
-        )
-        self._mt_counter = itertools.count()
+        self._mt_queue: asyncio.Queue[MTJob] = asyncio.Queue(maxsize=config.limits.mt_queue_max)
+        self._replays: OrderedDict[str, deque[Utterance]] = OrderedDict()
         self._mt_work = asyncio.Event()
         self._mt_idle = asyncio.Event()
         self._mt_idle.set()
@@ -110,6 +101,7 @@ class CaptionDelivery:
             self._worker_task.cancel()
             await asyncio.gather(self._worker_task, return_exceptions=True)
             self._worker_task = None
+        self._replays.clear()
         self._history_refreshes.clear()
         await self._mt_runner.aclose()
 
@@ -149,56 +141,48 @@ class CaptionDelivery:
             if client.lang is not None:
                 recipients.setdefault(client.lang, []).append(client.id)
         for lang, ids in sorted(recipients.items()):
-            await self._enqueue_mt(_LIVE_PRIORITY, MTJob(utterance, lang, closed_at, tuple(ids)))
+            await self._enqueue_mt(MTJob(utterance, lang, closed_at, tuple(ids)))
 
-    async def _enqueue_mt(self, priority: int, job: MTJob) -> bool:
-        """翻訳ジョブを積む（#25 A-1: 無制限キューの有界化）。積めたら True。
-
-        **確定発話は捨てない**（ミッションの明示要求）ので、溢れそうなときに
-        先に抑制するのは再接続復元ジョブの方にする。復元は生徒が再接続すれば
-        `last_seq` からやり直せるが、ライブ字幕は失われたら戻らない。
-
-        ライブジョブが満杯に当たったときだけ待つ。待つのはASRワーカーであって
-        先生WSの受信ループではなく、背圧は `_enqueue_asr` の秒数上限まで伝わって
-        そこで（通知付きで）捨てられる。
-        """
-        if priority == _REPLAY_PRIORITY:
-            if self._mt_queue.qsize() >= self._limits.mt_replay_watermark:
-                logger.info("翻訳キューが混雑しているため再接続復元ジョブを見送りました")
-                return False
-            self._mt_queue.put_nowait((priority, next(self._mt_counter), job))
-        else:
-            entry = (priority, next(self._mt_counter), job)
-            try:
-                self._mt_queue.put_nowait(entry)
-            except asyncio.QueueFull:
-                await self._notify_overload(
-                    "mt_backlog",
-                    "翻訳が追いつかず字幕が遅れています。少し間を置いて話してください",
-                )
-                await self._mt_queue.put(entry)
+    async def _enqueue_mt(self, job: MTJob) -> None:
+        try:
+            self._mt_queue.put_nowait(job)
+        except asyncio.QueueFull:
+            await self._notify_overload(
+                "mt_backlog",
+                "翻訳が追いつかず字幕が遅れています。少し間を置いて話してください",
+            )
+            await self._mt_queue.put(job)
         if self._mt_queue.qsize() >= self._limits.mt_replay_watermark:
             self._history_refreshes.clear()
         self._mt_idle.clear()
         self._mt_work.set()
-        return True
 
     async def _mt_worker(self) -> None:
         while True:
             await self._mt_work.wait()
-            if self._mt_queue.empty():
-                if self._history_refreshes:
-                    await self._refresh_one_caption()
-                    await asyncio.sleep(0)
-                else:
-                    self._mt_work.clear()
-                    self._mt_idle.set()
-                continue
-            _, _, job = self._mt_queue.get_nowait()
-            try:
-                await self._process_mt_job(job)
-            finally:
-                self._mt_queue.task_done()
+            if not self._mt_queue.empty():
+                job = self._mt_queue.get_nowait()
+                try:
+                    await self._process_mt_job(job)
+                finally:
+                    self._mt_queue.task_done()
+            elif self._replays:
+                client_id, remaining = self._replays.popitem(last=False)
+                client = self.roster.get(client_id)
+                if client is not None and client.lang is not None:
+                    utterance = remaining.popleft()
+                    if remaining:
+                        self._replays[client_id] = remaining
+                    await self._process_mt_job(MTJob(
+                        utterance, client.lang, 0, (client_id,), replay=True,
+                    ))
+                await asyncio.sleep(0)
+            elif self._history_refreshes:
+                await self._refresh_one_caption()
+                await asyncio.sleep(0)
+            else:
+                self._mt_work.clear()
+                self._mt_idle.set()
 
     def _cache_key(self, text_ja: str, lang: str) -> CacheKey:
         return CacheKey(
@@ -322,7 +306,7 @@ class CaptionDelivery:
             return
         client.lang = lang
         client.caption_languages.clear()
-        self.cancel_history_refresh(client)
+        self._history_refreshes.pop(client.id, None)
         if self._mt_queue.qsize() >= self._limits.mt_replay_watermark:
             return
         utterances = deque(self.history.since(0))
@@ -331,7 +315,8 @@ class CaptionDelivery:
             self._mt_idle.clear()
             self._mt_work.set()
 
-    def cancel_history_refresh(self, client: Client) -> None:
+    def cancel_history(self, client: Client) -> None:
+        self._replays.pop(client.id, None)
         self._history_refreshes.pop(client.id, None)
 
     async def _refresh_one_caption(self) -> None:
@@ -357,25 +342,15 @@ class CaptionDelivery:
             del self._history_refreshes[client_id]
 
     async def replay_history(self, client: Client, last_seq: int) -> None:
-        """再接続した生徒への差分復元（F-11）。
-
-        訳文の有無を問わず全件をターゲット配信ジョブとして seq 順に積む
-        （訳文済みはワーカーがエンジンを呼ばずキャッシュ配信）。低優先度なので
-        ライブ字幕を停滞させない。ライブ配信との交錯による表示順・重複は
-        クライアント側（seq順挿入・重複排除・連続確定watermark）が吸収する。
-        """
+        """再参加時の差分を接続ごとに履歴保持数まで確保し、ライブの合間に1件ずつ配信する。"""
         if client.lang is None:
             return
-        for utterance in self.history.since(last_seq):
-            queued = await self._enqueue_mt(
-                _REPLAY_PRIORITY,
-                MTJob(utterance, client.lang, time.monotonic(), (client.id,), replay=True),
-            )
-            if not queued:
-                # 混雑で復元を積めなかった。ここで黙って諦めると、この生徒は
-                # このセッション中ずっとその字幕を取り戻せない（クライアントの
-                # last_seq は進まないが、再接続の契機が無い）。接続を切って
-                # 自動再接続に載せ、空いてから同じ last_seq でやり直させる
-                logger.info("復元を積めなかったため生徒を切断し、再接続でのやり直しに委ねます")
-                await self.roster.retry(client)
-                return
+        missing = self.history.since(last_seq)
+        if not missing:
+            return
+        if self._mt_queue.qsize() + len(self._replays) >= self._limits.mt_replay_watermark:
+            await self.roster.retry(client)
+            return
+        self._replays[client.id] = deque(missing)
+        self._mt_idle.clear()
+        self._mt_work.set()

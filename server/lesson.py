@@ -168,7 +168,7 @@ class Lesson:
             await self.roster.aclose()
 
     async def leave(self, client: Client) -> None:
-        self.pipeline.captions.cancel_history_refresh(client)
+        self.pipeline.captions.cancel_history(client)
         await self.roster.remove(client)
         if (self._shutdown_task is None and client.role == "teacher"
                 and self.roster.teacher() is None and self.state == "live"):
@@ -214,7 +214,7 @@ class Lesson:
                 await self.send_now(socket, payload)
             return current
         if current is not None:
-            self.pipeline.captions.cancel_history_refresh(current)
+            self.pipeline.captions.cancel_history(current)
         client = await self.roster.add(
             socket, msg.role, msg.lang, current=current,
             initial=proto.Joined(

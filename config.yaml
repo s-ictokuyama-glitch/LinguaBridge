@@ -123,7 +123,7 @@ monitoring:
 limits:
   asr_queue_seconds: 30      # ASR待ち音声の上限（秒）。超過分は捨て、先生へ通知する
   mt_queue_max: 256          # 翻訳キューの件数上限（確定発話は捨てず、満杯なら待つ）
-  mt_replay_watermark: 128   # ここを超えたら再接続復元ジョブの投入を止める
+  mt_replay_watermark: 128   # ライブ翻訳待ち件数と復元待ちの接続数の合計がこの値以上なら、新たな復元要求は1013で再試行
   send_queue_max: 64         # クライアント1人あたりの送信キュー（遅い端末の隔離）
   send_timeout_s: 5.0        # 1メッセージの送信タイムアウト。超えたらその接続を切る
   max_students: 64           # 生徒の同時接続上限

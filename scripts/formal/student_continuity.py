@@ -112,6 +112,8 @@ class Classroom(LessonCase):
             return False
         self.trace.append("disconnect visitor")
         await self.lesson.leave(self.visitor)
+        self.require(self.visitor.id not in self.pipeline.captions._replays,
+                     "replay_release", "no remaining replay for departed student", self.visitor.id)
         self.visitor = None
         await callbacks()
         return True
@@ -165,6 +167,7 @@ class Classroom(LessonCase):
         await self.pipeline.stop()
         await callbacks()
         self.require(not self.pipeline._tasks and self.pipeline.captions._worker_task is None
+                     and not self.pipeline.captions._replays
                      and not self.roster.clients and self.asr.closed and self.mt.closed
                      and all(task.done() for task in tasks if task is not None),
                      "stop_completion", "workers, senders and executors stopped", "resources remain")
@@ -209,8 +212,9 @@ async def witness(name):
         await case.step("sentence")
         await case.step("asr")
         if name == "priority":
-            case.require(case.pipeline.captions.queue_depth == 4,
-                         "priority_reached", "two replay and two live jobs queued", case.pipeline.captions.queue_depth)
+            captions = case.pipeline.captions
+            pending = (captions.queue_depth, len(captions._replays[case.visitor.id]))
+            case.require(pending == (2, 2), "priority_reached", "two live and two replay", pending)
             await case.step("mt")
             wanted = (case.expected()[-1], "en")
             actual = None if case.mt.current is None else case.mt.current.key
@@ -244,7 +248,8 @@ async def sustained(seconds):
     case = Classroom(clock=clock)
     deadlines = deque()
     peaks = dict(audio_seconds=0, asr_events=0, mt_jobs=0, history=0, cache=0,
-                 receipts=0, refreshes=0, refresh_entries=0, students=0, send_queue=0, tasks=0)
+                 receipts=0, replays=0, replay_entries=0, refreshes=0,
+                 refresh_entries=0, students=0, send_queue=0, tasks=0)
     voice = bytes(3200)
     with clock_scope(clock):
         try:
@@ -282,13 +287,15 @@ async def sustained(seconds):
                              mt_jobs=p.captions.queue_depth, history=len(p.captions.history.since(0)),
                              cache=p.captions.metrics().cache.size,
                              receipts=max((len(c.caption_languages) for c in case.roster.students()), default=0),
+                             replays=len(p.captions._replays),
+                             replay_entries=sum(map(len, p.captions._replays.values())),
                              refreshes=len(p.captions._history_refreshes),
                              refresh_entries=sum(len(r.utterances) for r in p.captions._history_refreshes.values()),
                              students=len(case.roster.students()),
                              send_queue=max((s.pending for s in case.roster._senders.values()), default=0),
                              tasks=len(asyncio.all_tasks()))
                 bounds = dict(audio_seconds=30, asr_events=8, mt_jobs=4, history=50, cache=512,
-                              receipts=100, refreshes=1, refresh_entries=50, students=3,
+                              receipts=100, replays=1, replay_entries=50, refreshes=1, refresh_entries=50, students=3,
                               send_queue=case.config.limits.send_queue_max, tasks=task_bound)
                 case.require(all(sizes[k] <= bounds[k] for k in sizes), "retained_state_bound", bounds, sizes)
                 for key, value in sizes.items():
@@ -349,16 +356,16 @@ async def check(depth=4, only_witness=None, seconds=3000, bounded_only=False, on
 
 MUTATIONS = (
     ("replay_before_live", "live_priority", "priority", "server/caption_delivery.py",
-     "_LIVE_PRIORITY = 0", "_LIVE_PRIORITY = 2"),
+     "if not self._mt_queue.empty():", "if not self._mt_queue.empty() and not self._replays:"),
     ("drop_full_live", "bilingual_delivery", "backpressure", "server/caption_delivery.py",
-     "                await self._mt_queue.put(entry)", "                return False"),
+     "            await self._mt_queue.put(job)", "            return"),
     ("skip_mt_drain", "drain_completion", "priority", "server/pipeline.py",
      "        await self.captions.drain(timeout)", "        pass"),
     ("silent_replay_loss", "recovery_retry", "recovery", "server/caption_delivery.py",
-     "                await self.roster.retry(client)", "                return"),
+     "            await self.roster.retry(client)", "            return"),
     ("omit_recovery", "recovery_delivery", "recovery", "server/caption_delivery.py",
-     "        for utterance in self.history.since(last_seq):",
-     "        for utterance in ([] if last_seq else self.history.since(last_seq)):"),
+     "missing = self.history.since(last_seq)",
+     "missing = [] if last_seq else self.history.since(last_seq)"),
     ("stale_refresh", "selected_language", "refresh", "server/caption_delivery.py",
      "            if self._history_refreshes.get(client_id) is not refresh:\n                return",
      "            if False:\n                return"),

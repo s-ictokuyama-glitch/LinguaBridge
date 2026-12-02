@@ -392,7 +392,7 @@ MUTATIONS = (
     ("skip_mt_drain", "drain_completion", "error", "server/pipeline.py",
      "        await self.captions.drain(timeout)", "        pass"),
     ("lose_replay", "recovery_delivery", "recovery", "server/caption_delivery.py",
-     "        for utterance in self.history.since(last_seq):", "        for utterance in ():"),
+     "missing = self.history.since(last_seq)", "missing = []"),
     ("unbounded_history", "retained_state_bound", "sustained", "server/caption_history.py",
      "deque(maxlen=maxlen)", "deque()"),
     ("late_boundary", "sustained_deadline", "sustained", "server/audio/vad.py",

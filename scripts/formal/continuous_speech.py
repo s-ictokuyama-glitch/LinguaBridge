@@ -302,9 +302,9 @@ MUTATIONS = (
     ("duplicate_carry", "segment_bound", "witness", "server/audio/vad.py", "carried = self._frames[keep:]", "carried = self._frames[keep - 1:]"),
     ("late_split", "segment_bound", "witness", "server/audio/vad.py", "self._offset - self._utt_start_sample < self._max_samples", "self._offset - self._utt_start_sample < self._max_samples * 2"),
     ("lose_turn_limit", "turn_progress", "witness", "server/turn/assembler.py", "or self._pending.span_s() >= self._max_turn_s", "or False"),
-    ("drop_translation", "bilingual_delivery", "witness", "server/caption_delivery.py", "            await self._enqueue_mt(_LIVE_PRIORITY, MTJob(utterance, lang, closed_at, tuple(ids)))", "            pass"),
+    ("drop_translation", "bilingual_delivery", "witness", "server/caption_delivery.py", "            await self._enqueue_mt(MTJob(utterance, lang, closed_at, tuple(ids)))", "            pass"),
     ("skip_mt_drain", "drain_completion", "witness", "server/pipeline.py", "        await self.captions.drain(timeout)", "        pass"),
-    ("stop_streaming_translation", "sustained_progress", "sustained", "server/caption_delivery.py", "            await self._enqueue_mt(_LIVE_PRIORITY, MTJob(utterance, lang, closed_at, tuple(ids)))", "            pass"),
+    ("stop_streaming_translation", "sustained_progress", "sustained", "server/caption_delivery.py", "            await self._enqueue_mt(MTJob(utterance, lang, closed_at, tuple(ids)))", "            pass"),
     ("retain_turn_parts", "retained_state_bound", "sustained", "server/turn/assembler.py", "or self._pending.span_s() >= self._max_turn_s", "or False"),
     ("reject_long_audio", "audio_admission", "sustained", "server/asr_backlog.py", "        total_samples = self._waiting_samples + self._active_samples", "        if samples:\n            self.dropped_segments += 1\n            return Dropped\n        total_samples = self._waiting_samples + self._active_samples"),
 )

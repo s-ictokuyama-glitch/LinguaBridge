@@ -418,7 +418,7 @@ MUTATIONS = (
      "await self._process_segment(event)",
      "await self._process_segment(event)\n                        if self.asr_calls >= 300:\n                            return"),
     ("lose_mt_wakeup", "caption_deadline", "server/caption_delivery.py",
-     "        self._mt_work.set()\n        return True", "        return True"),
+     "        self._mt_work.set()\n\n    async def _mt_worker", "\n    async def _mt_worker"),
     ("unbounded_translation_cache", "retained_state_bound", "server/mt/cache.py",
      "            while len(self._entries) > self._maxsize:", "            while False:"),
     ("wrong_caption", "caption_delivery", "server/caption_delivery.py",
