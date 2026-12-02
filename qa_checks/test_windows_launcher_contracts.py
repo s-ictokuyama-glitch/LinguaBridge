@@ -257,7 +257,7 @@ def test_setup_marker_follows_every_required_native_step() -> None:
     """依存・モデル・証明書の成功確認より前に完了扱いしない。"""
 
     setup = (ROOT / "setup.ps1").read_text(encoding="utf-8-sig")
-    marker = setup.index('Set-Content -Encoding UTF8 "$root\\.venv\\.setup-complete"')
+    marker = setup.index("Set-Content -Encoding UTF8 -LiteralPath $setupMarker")
     required_in_order = [
         "-m pip install --upgrade pip",
         'Assert-ExitOk "pip の更新"',
@@ -275,45 +275,6 @@ def test_setup_marker_follows_every_required_native_step() -> None:
     assert positions == sorted(positions)
     assert all(position < marker for position in positions)
     assert '$ErrorActionPreference = "Stop"' in setup[:marker]
-
-
-def test_admin_and_non_admin_setup_policies_are_both_explicit() -> None:
-    """管理者時は共通の受信許可・AC電源設定を呼び、非管理者時は案内する。"""
-
-    setup = (ROOT / "setup.ps1").read_text(encoding="utf-8-sig")
-    lines = [line.strip() for line in setup.splitlines()]
-    admin_start = lines.index("if ($isAdmin) {")
-    admin_block = lines[admin_start + 1 : lines.index("}", admin_start)]
-
-    shared_import = '. "$root\\scripts\\os_setup.ps1"'
-    firewall_call = "Grant-LinguaBridgeFirewall -Ports @($httpPort, $httpsPort)"
-    sleep_call = "$null = Disable-AcSleep"
-    for statement in (shared_import, firewall_call, sleep_call):
-        assert statement in admin_block
-    assert admin_block.index(shared_import) < admin_block.index(firewall_call)
-    assert admin_block.index(shared_import) < admin_block.index(sleep_call)
-
-    os_setup = (ROOT / "scripts" / "os_setup.ps1").read_text(encoding="utf-8-sig")
-    os_lines = [line.strip() for line in os_setup.splitlines()]
-    active_os_setup = "\n".join(line for line in os_lines if not line.startswith("#"))
-    assert any(line.startswith("New-NetFirewallRule ") for line in os_lines)
-    for fragment in (
-        "-Direction Inbound",
-        "-Protocol TCP",
-        "-LocalPort $p",
-        "-Action Allow",
-        '"standby-timeout-ac"',
-        '"hibernate-timeout-ac"',
-    ):
-        assert fragment in active_os_setup
-    assert any(line.split()[:4] == ["powercfg", "/change", "$setting", "0"] for line in os_lines)
-
-    non_admin_start = lines.index("if (-not $isAdmin) {")
-    non_admin_block = lines[non_admin_start + 1 : lines.index("}", non_admin_start)]
-    assert (
-        'Write-Warning "管理者権限がありません。ファイアウォール許可とスリープ無効化はスキップされます。"'
-        in non_admin_block
-    )
 
 
 def test_powershell_launch_scripts_parse_without_errors() -> None:

@@ -70,7 +70,7 @@ def test_ops03_teacher_page_opens_once_when_pipeline_becomes_ready(
     assert opened == [url]
 
 
-WFD = r"{5d624f94-8850-40c3-a3fa-a4fd2080baf3}\\vwifimp_wfd\\fixture"
+WFD = r"{5d624f94-8850-40c3-a3fa-a4fd2080baf3}\vwifimp_wfd\fixture"
 HOTSPOT_GUID = "7a3fdb32-0ac1-4611-99cb-917200492b75"
 
 
@@ -131,8 +131,13 @@ def test_ops13_ambiguous_wifi_direct_requires_selection_and_vm_keeps_physical_wi
     with pytest.raises(ValueError, match="選択"):
         select_address(unconfirmed)
     assert select_address(unconfirmed, "192.168.1.34").ip == "192.168.1.34"
-    assert select_address(windows_inventory(), "192.168.1.34").ip == "192.168.1.34"
-    assert select_address(windows_inventory(pnp_id=r"ROOT\\VMWARE\\0001")).ip == "192.168.1.34"
+    verified = windows_inventory()
+    assert select_address(verified, "192.168.1.34").ip == "192.168.1.34"
+    for other in (InterfaceAddress("second hotspot", "10.42.0.1", True, "hotspot"),
+                  InterfaceAddress("VPN", "192.168.137.1", True, "virtual")):
+        with pytest.raises(ValueError, match="選択"):
+            select_address([*verified, other])
+    assert select_address(windows_inventory(pnp_id=r"ROOT\VMWARE\0001")).ip == "192.168.1.34"
 
 
 def run_os_setup(root, mode, mock_os, *, admin=True):
@@ -212,7 +217,8 @@ def test_ops14_powercfg_failures_prevent_setup_completion_marker(tmp_path, mode,
     marker, result = run_os_setup(tmp_path, mode, commands)
     assert result.returncode != 0, result.stdout
     assert not marker.exists()
-    assert f"POWER {setting}" in result.stdout
+    assert "POWER standby-timeout-ac" in result.stdout
+    assert "POWER hibernate-timeout-ac" in result.stdout
     assert setting in (result.stdout + result.stderr).split(f"POWER {setting}", 1)[1]
 
 
@@ -237,6 +243,10 @@ def test_ops14_existing_firewall_rule_is_revalidated_before_accepting_it(
 @WINDOWS
 @pytest.mark.parametrize("mode", ["development", "distribution"])
 def test_ops14_correct_existing_rules_allow_retry(tmp_path, mode):
+    if mode == "development":
+        # setup.ps1 を明示的にやり直す場合は、前回の成功マーカーも失効する。
+        previous, first = run_os_setup(tmp_path, mode, MOCK_OS)
+        assert first.returncode == 0 and previous.is_file()
     marker, failed = run_os_setup(tmp_path, mode, MOCK_OS.replace("Protocol='TCP'", "Protocol='UDP'"))
     assert failed.returncode != 0
     assert not marker.exists()
@@ -247,7 +257,8 @@ def test_ops14_correct_existing_rules_allow_retry(tmp_path, mode):
 
 @WINDOWS
 def test_ops14_non_admin_development_setup_skips_os_settings_and_completes(tmp_path):
-    marker, result = run_os_setup(tmp_path, "development", MOCK_OS, admin=False)
+    mock_os = MOCK_OS + "function Get-NetFirewallRule { throw 'unexpected firewall access' }"
+    marker, result = run_os_setup(tmp_path, "development", mock_os, admin=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert marker.is_file()
     assert "管理者権限がありません" in result.stdout

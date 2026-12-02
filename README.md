@@ -85,6 +85,30 @@ ITに詳しくなくても、**配布パッケージ（zip）を展開して `st
 > 「ファイルを開く - セキュリティの警告」が出た場合は **「実行」**を押します。
 > 最初の起動で `start.bat` が展開物に残った印を外すので、**2回目からは出なくなります**。
 
+### 管理者権限がないときの手動設定
+
+初回の管理者確認で「いいえ」を選んだ場合、または開発版の `setup.ps1` を一般ユーザーで実行した場合は、次の手順を学校の PC 管理者に渡してください。
+
+1. サーバー PC の設定ファイルで HTTP と HTTPS のポートを確認します。設定値は `server.http_port` と `server.https_port` です。配布版では `app\config.yaml` に `data\config.yaml` の変更を重ねます。開発版はリポジトリ直下の `config.yaml` を使います。
+2. 管理者がサーバー PC で「セキュリティが強化された Windows Defender ファイアウォール」（`wf.msc`）の「受信の規則」を開きます。各ポートの `LinguaBridge TCP <ポート>` 規則を確認し、既存の規則は「有効」「接続を許可する」、プロトコルは TCP、ローカルポートは該当する番号に設定してください。
+3. 規則がないポートごとに、管理者として開いた PowerShell で以下を実行します。例の `8000` を手順 1 のポートに置き換えてください。HTTPS の既定は `8443` です。
+
+   ```powershell
+   $port = 8000
+   New-NetFirewallRule -DisplayName "LinguaBridge TCP $port" -Enabled True -Direction Inbound -Action Allow -Protocol TCP -LocalPort $port -Profile Any
+   ```
+
+4. 同じ PowerShell で、AC 電源に接続中のスリープと休止を無効にします。各コマンドの直後に `$LASTEXITCODE` が `0` であることを確認してください。
+
+   ```powershell
+   powercfg /change standby-timeout-ac 0
+   $LASTEXITCODE
+   powercfg /change hibernate-timeout-ac 0
+   $LASTEXITCODE
+   ```
+
+配布版は管理者立ち会いで `start.bat` をもう一度起動して UAC の「はい」を選ぶと、Visual C++ ランタイムの導入を含む初回設定を完了できます。
+
 ## 新しい版への更新
 
 証明書・授業記録・現地で変えた設定は `data` に残るので、**`app` フォルダを差し替えるだけ**です。
@@ -167,7 +191,7 @@ NLLB は「こんにちは。」を英語で反復したり、中国語で授業
 **ホットスポット構成の切替**:
 1. Windows設定 →「ネットワークとインターネット」→「モバイル ホットスポット」をオン
 2. サーバーPC自身がホットスポットの主なので、生徒端末をそのホットスポットに接続
-3. `start.bat` を起動し直す（新しいIPでQRが再生成されます）
+3. `start.bat` を起動し直します。接続先の一覧が出たら、ホットスポット側の IPv4 を選びます。設定で公開 IP を固定している場合は、先にその値をホットスポット側に変更します。先生画面の新しい QR を生徒に案内してください。
 
 > ホットスポットは**同時接続8台**まで。10人学級では「2人で1台を見る」ペア閲覧や、
 > 先生機自身は配信に使わない運用でスロットを節約してください。どうしても足りない場合は

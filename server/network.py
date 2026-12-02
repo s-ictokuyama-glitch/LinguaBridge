@@ -18,7 +18,7 @@ class InterfaceAddress:
     name: str
     ip: str
     up: bool
-    role: str  # physical / virtual / unknown
+    role: str  # physical / virtual / unknown / hotspot / wifi-direct
 
     @property
     def usable(self) -> bool:
@@ -40,9 +40,12 @@ def select_address(
         if len(matches) == 1:
             return matches[0]
         raise ValueError(f"指定IP {requested_ip} が有効なNICに一意に存在しません。再選択してください。")
-    physical = [item for item in addresses if item.usable and item.role == "physical"]
-    if len(physical) == 1:
-        return physical[0]
+    usable = [item for item in addresses if item.usable]
+    candidates = [item for item in usable if item.role == "hotspot"]
+    if not candidates and not any(item.role == "wifi-direct" for item in usable):
+        candidates = [item for item in usable if item.role == "physical"]
+    if len(candidates) == 1 and sum(item.ip == candidates[0].ip for item in usable) == 1:
+        return candidates[0]
     raise ValueError("利用中のネットワークを選択してください（--select-network または server.advertise_ip）。")
 
 
@@ -91,7 +94,7 @@ def choose_address(requested_ip: str | None, *, interactive: bool) -> InterfaceA
         if not candidates:
             raise
         try:
-            number = int(input("利用中の社内Wi-Fiの番号（中止はEnter）: "))
+            number = int(input("生徒が接続するネットワークの番号（中止はEnter）: "))
             if not 1 <= number <= len(candidates):
                 raise ValueError()
         except (ValueError, EOFError) as error:
