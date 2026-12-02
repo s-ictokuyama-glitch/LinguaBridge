@@ -120,39 +120,32 @@ class EditCounts:
 
 
 def edit_counts(ref: Sequence[str], hyp: Sequence[str]) -> EditCounts:
-    """Levenshtein 距離を S/D/I の内訳つきで返す（DPは2行のみ保持）。
+    """Levenshtein 距離と S/D/I。逆追跡で必ず一致扱いになる共通の末尾を先に除く。"""
+    rows, cols = len(ref), len(hyp)
+    while rows and cols and ref[rows - 1] == hyp[cols - 1]:
+        rows -= 1
+        cols -= 1
 
-    バックトレースを持たずに済ませるため、各セルで距離と内訳を同時に運ぶ。
-    参照長 174.5秒ぶんのクリップ単位（最大数百トークン）を想定した実装で、
-    長大テキストの一括採点は想定しない。
-    """
-    prev: list[EditCounts] = [
-        EditCounts(insertions=j, ref_len=0) for j in range(len(hyp) + 1)
-    ]
-    for i in range(1, len(ref) + 1):
-        cur: list[EditCounts] = [EditCounts(deletions=i, ref_len=0)]
-        for j in range(1, len(hyp) + 1):
-            if ref[i - 1] == hyp[j - 1]:
+    # 各セルは (距離, 削除数, 挿入数)。置換数は最終セルの距離から復元できる。
+    prev = [(j, 0, j) for j in range(cols + 1)]
+    for i in range(1, rows + 1):
+        cur = [(i, i, 0)]
+        token = ref[i - 1]
+        for j in range(1, cols + 1):
+            if token == hyp[j - 1]:
                 cur.append(prev[j - 1])
                 continue
-            sub = prev[j - 1]
-            dele = prev[j]
-            ins = cur[j - 1]
-            best = min(
-                (sub.distance + 1, 0, sub),
-                (dele.distance + 1, 1, dele),
-                (ins.distance + 1, 2, ins),
-                key=lambda t: (t[0], t[1]),  # 同点は S > D > I の順で決定的に選ぶ
-            )
-            _, kind, base = best
-            if kind == 0:
-                cur.append(EditCounts(base.substitutions + 1, base.deletions, base.insertions))
-            elif kind == 1:
-                cur.append(EditCounts(base.substitutions, base.deletions + 1, base.insertions))
+            sub, delete, insert = prev[j - 1], prev[j], cur[-1]
+            # 同じ距離なら置換、削除、挿入の順で選ぶ。
+            if sub[0] <= delete[0] and sub[0] <= insert[0]:
+                cur.append((sub[0] + 1, sub[1], sub[2]))
+            elif delete[0] <= insert[0]:
+                cur.append((delete[0] + 1, delete[1] + 1, delete[2]))
             else:
-                cur.append(EditCounts(base.substitutions, base.deletions, base.insertions + 1))
+                cur.append((insert[0] + 1, insert[1], insert[2] + 1))
         prev = cur
-    return EditCounts(prev[-1].substitutions, prev[-1].deletions, prev[-1].insertions, len(ref))
+    distance, deletions, insertions = prev[-1]
+    return EditCounts(distance - deletions - insertions, deletions, insertions, len(ref))
 
 
 # ---- 指標 ----
