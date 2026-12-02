@@ -318,9 +318,9 @@ class VoiceSegmenter:
         else:
             self._silence_run += 1
             if self._silence_run >= self._silence_frames_to_close:
-                segment = self._close(forced=False)
+                closed_segment = self._close(forced=False)
                 # _close が今回の無音まで引き継ぐ。両方の期限が同じ枠に来る場合もある。
-                return [segment, *self._silence_boundary(additional_frames=0)]
+                return [closed_segment, *self._silence_boundary(additional_frames=0)]
             interim = self._maybe_interim()
             if interim is not None:
                 events.append(interim)
