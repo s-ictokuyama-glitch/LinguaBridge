@@ -27,7 +27,11 @@ class ProbeEngine:
             raise TranslationModelError("モデルを展開し直してください")
 
     def _wait(self, name):
-        (self.directory / f"entered-{name}").write_text(str(os.getpid()))
+        marker = self.directory / f"entered-{name}"
+        pid = os.getpid()
+        pending = marker.with_suffix(f".{pid}.tmp")
+        pending.write_text(str(pid))
+        pending.replace(marker)
         while not (self.directory / f"release-{name}").exists():
             time.sleep(0.01)
 
