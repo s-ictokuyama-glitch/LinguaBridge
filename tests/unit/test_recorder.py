@@ -266,6 +266,66 @@ def test_read_only_translation_keeps_provisional_recording_and_allows_retry(tmp_
     assert translation.read_text(encoding="utf-8").endswith("Second.\n")
 
 
+def test_late_publication_failure_rolls_back_published_files(tmp_path, monkeypatch):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["zh", "en"])
+    rec.add(make_utterance(1, "一。", {"en": "First."}))
+    directory = rec.write(final=False)
+    previous = recording_files(directory)
+    rec.add(make_utterance(2, "二。", {"en": "Second.", "zh": "第二。"}))
+    publish = recording_io.replace_existing
+
+    def fail_last(stage, destination):
+        if destination.name == "transcript.en.md":
+            raise OSError("injected late publication failure")
+        publish(stage, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(recording_io, "replace_existing", fail_last)
+        with pytest.raises(OSError, match="injected late publication failure"):
+            rec.write()
+    assert recording_files(directory) == previous
+    assert rec.write() == directory
+    assert (directory / "transcript.zh.md").read_text(encoding="utf-8").endswith("第二。\n")
+
+
+def test_retry_after_failed_restore_uses_last_complete_recording_access(tmp_path, monkeypatch):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "一。", {"en": "First."}))
+    directory = rec.write(final=False)
+    target = directory / "transcript.jsonl"
+    restrict_recording_file(target)
+    previous, permissions = target.read_bytes(), file_access(target)
+    rec.add(make_utterance(2, "二。", {"en": "Second."}))
+
+    def fail_publication(stage, destination):
+        # ReplaceFileW の ERROR_UNABLE_TO_MOVE_REPLACEMENT では旧公開名が消える場合がある。
+        destination.unlink()
+        raise OSError("injected publication failure")
+
+    original_replace = Path.replace
+
+    def fail_restore(path, destination):
+        if destination == target:
+            raise PermissionError("injected restore failure")
+        return original_replace(path, destination)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(recording_io, "replace_existing", fail_publication)
+        patch.setattr(Path, "replace", fail_restore)
+        with pytest.raises(OSError, match="injected publication failure"):
+            rec.write()
+    assert any(p.read_bytes() == previous and file_access(p) == permissions
+               for p in tmp_path.rglob("transcript.jsonl"))
+    assert rec.write() == directory
+    assert file_access(target) == permissions
+    assert [json.loads(line)["seq"] for line in target.read_text(encoding="utf-8").splitlines()] == [1, 2]
+    assert set(directory.iterdir()) == {target, directory / "transcript.ja.md", directory / "transcript.en.md"}
+
+
 @pytest.mark.parametrize("failure_stage", ["mkdir", "jsonl", "markdown"])
 def test_write_retries_after_io_failure_without_mixing_sessions(tmp_path, monkeypatch, failure_stage):
     output_root = tmp_path / "recordings"

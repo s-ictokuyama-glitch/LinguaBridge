@@ -279,7 +279,7 @@ MUTATIONS = [
     ("allow_disconnected_end", "web/teacher.js", "el.endBtn.disabled = !connected ||", "el.endBtn.disabled =", "disconnected_controls"),
     ("drop_end_command", "web/teacher.js", 'el.endBtn.addEventListener("click", () => sendControl("end"));', 'el.endBtn.addEventListener("click", () => {});', "retry_command"),
     ("skip_unsaved_guard", "server/lesson.py", 'if self.state == "ended" and action != "end":\n                await self._finalize_lesson()', 'if self.state == "ended" and action != "end":\n                pass', "unsaved_retained"),
-    ("seal_partial_save", "server/recorder.py", "\n        self._write_markdown(\n", "\n        self._written = final\n        self._write_markdown(\n", "unsaved_retained"),
+    ("seal_partial_save", "server/recorder.py", "        session_dir = self._session_dir\n", "        session_dir = self._session_dir\n        self._written = final\n", "unsaved_retained"),
     ("empty_markdown", "server/recorder.py", 'path.write_text("\\n".join(lines) + "\\n", encoding="utf-8")', 'path.write_text("", encoding="utf-8")', "saved_complete"),
     ("reuse_previous_recorder", "server/lesson.py", "                self._recorder = self._new_recorder()", "                pass", "recording_ownership"),
     ("retain_retry_next_lesson", "web/teacher.js", "    state.recordingSaveError = null;\n  }\n  setPageState(s);", "  }\n  setPageState(s);", "retry_reset"),

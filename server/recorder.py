@@ -15,6 +15,8 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from server.recording_files import RecordingFiles
+
 if TYPE_CHECKING:
     from server.caption_history import Utterance
 
@@ -37,6 +39,7 @@ class SessionRecorder:
         self._utterances: list[Utterance] = []
         self._written = False
         self._session_dir: Path | None = None
+        self._files = RecordingFiles()
 
     def add(self, utterance: Utterance) -> None:
         """記録ON中に確定した発話を蓄積する（訳文は後から同じオブジェクトに入る）。"""
@@ -86,24 +89,25 @@ class SessionRecorder:
                     break
         session_dir = self._session_dir
 
-        with (session_dir / "transcript.jsonl").open("w", encoding="utf-8") as f:
-            for utt in self._utterances:
-                f.write(json.dumps(self._entry(utt), ensure_ascii=False) + "\n")
-
-        self._write_markdown(
-            session_dir / "transcript.ja.md", "日本語（原文）", lambda u: u.text_ja
-        )
-        for lang in self._languages:
-            # その言語の訳文が1件も無ければファイルを作らない（選択者0名の言語）
-            if not any(lang in u.translations for u in self._utterances):
-                continue
+        languages = [
+            lang for lang in self._languages if any(lang in u.translations for u in self._utterances)
+        ]
+        names = ["transcript.jsonl", "transcript.ja.md", *(f"transcript.{lang}.md" for lang in languages)]
+        with self._files.stage(session_dir, names) as files:
+            with files["transcript.jsonl"].open("w", encoding="utf-8") as f:
+                for utt in self._utterances:
+                    f.write(json.dumps(self._entry(utt), ensure_ascii=False) + "\n")
             self._write_markdown(
-                session_dir / f"transcript.{lang}.md",
-                lang,
-                lambda u, lang=lang: (
-                    u.translations[lang].text if lang in u.translations else None
-                ),
+                files["transcript.ja.md"], "日本語（原文）", lambda u: u.text_ja
             )
+            for lang in languages:
+                self._write_markdown(
+                    files[f"transcript.{lang}.md"],
+                    lang,
+                    lambda u, lang=lang: (
+                        u.translations[lang].text if lang in u.translations else None
+                    ),
+                )
         self._written = final
         return session_dir
 
