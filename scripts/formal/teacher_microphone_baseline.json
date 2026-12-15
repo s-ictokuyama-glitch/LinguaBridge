@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "2f2dfabdab91bee84266ee60465fefd6102e2acf",
+  "sync_commit": "9a094d023d035a61709f5a139b360b1ef9741c52",
   "node": "v24.22.3",
   "source_sha256": "82bedc76b98e6e23c312cf2e16fa89f8ef74ffa383934202087b92b6e5603cf5",
   "bounds": {
@@ -232,5 +232,5 @@
     "restored": "PASS",
     "restored_matches": true
   },
-  "elapsed_seconds": 20.1001478
+  "elapsed_seconds": 20.5535368
 }

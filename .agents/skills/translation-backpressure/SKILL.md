@@ -60,7 +60,7 @@ Python の有限列挙で、100 ms ごとの 16 kHz PCM16 を実際の `Pipeline
 
 一時コピーの6破壊は、音声受信で翻訳を待つ、満杯時に翻訳ジョブを捨てる、処理中の音声を容量から外す、音声破棄の通知を消す、翻訳遅延の通知を消す、回復後の中国語字幕を落とす、の6点。失敗時は `mutations` または `first_counterexamples` の性質名を次の実装と照合する。
 
-同期コミットは `32f740a64d642bcac635a519b90edb7981f70a44`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する処理 |
 |---|---|
@@ -72,7 +72,7 @@ Python の有限列挙で、100 ms ごとの 16 kHz PCM16 を実際の `Pipeline
 | `scripts/formal/{translation_backpressure,translation_backpressure_real,lesson_liveness,lesson_audio_boundary_real}.py` | 入力生成、翻訳完了の制御、受信 Socket、実音源と対照 |
 
 ```powershell
-git diff 32f740a64d642bcac635a519b90edb7981f70a44 -- config.yaml server scripts/formal scripts/make_fixture_audio.ps1
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- config.yaml server scripts/formal scripts/make_fixture_audio.ps1
 ```
 
 容量解放点や語尾の確定条件が変わったら、まず反例1列の入力・期待値・実装の待機箇所を比較する。意図した契約変更なら根拠とともに期待値を更新し、製品の不具合なら反例を残す。全探索、指定した破壊検出、復元、実モデルの対照を確認してから同期コミットを進める。未確認の変更が重なった場合は `/maintain-formal-verification-skill` を使う。

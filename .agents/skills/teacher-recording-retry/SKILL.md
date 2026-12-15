@@ -11,7 +11,7 @@ description: 終了ボタンからの保存再試行、保存障害と再接続�
 
 ## 実行する
 
-リポジトリ直下で Node.js 24.22.1 と Python 3.12.10 を使用する。
+リポジトリ直下で Node.js 24.22.3 と Python 3.12.10 を使用する。
 
 ```powershell
 uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirements.txt python -X utf8 -B scripts/formal/teacher_recording_retry.py --mutation-check --json .audit/teacher-recording-retry.json
@@ -76,7 +76,7 @@ Windows の制限環境で asyncio の内部 socketpair が停止したら、通
 
 ## 変更との同期を確認する
 
-最終同期コミットは `69d06dfddfd1d36afd6f09e0cf45b4b95de08956`。検証器の `SYNC_COMMIT` と一致させる。
+最終同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。検証器の `SYNC_COMMIT` と一致させる。
 
 | ファイル | 照合する処理 |
 |---|---|
@@ -85,13 +85,14 @@ Windows の制限環境で asyncio の内部 socketpair が停止したら、通
 | `server/connection.py` | `receive` の参加・control配送、現在の先生の認可 |
 | `server/lesson.py` | `join`、`leave`、`control`、`_transition`、`_write_recording`、`_failed_recording_message`、`_finalize_lesson`、`_finish_recording` |
 | `server/recorder.py` | `add`、`write`、`_write_markdown`、`_written` と `_session_dir` の保持 |
+| `server/recording_files.py`、`server/recording_windows.py` | `stage` 中の失敗と再試行。置換後の復元は [lesson-recording](../lesson-recording/SKILL.md) で検査する |
 | `server/roster.py`、`server/delivery.py` | 先生への通知のキューと配送、接続の回収 |
 | `server/pipeline.py`、`server/caption_history.py` | 確定Turnの記録器への配送、flushとdrain、発話時刻 |
 
 `server/config.py`、`server/asr/fake_engine.py`、`server/mt/fake_engine.py`、`server/turn/assembler.py` はfixtureの補助依存。設定構築、通信の型、確定Turnの生成方法が変わった場合は検証器の入力が引き続き実装で成立するか確認する。ASR・翻訳エンジンの品質やTurnの認識は保証しない。
 
 ```powershell
-git diff 69d06dfddfd1d36afd6f09e0cf45b4b95de08956 -- web/teacher.js server/connection.py server/lesson.py server/recorder.py server/roster.py server/delivery.py server/pipeline.py server/caption_history.py server/ws_protocol.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- web/teacher.js server/connection.py server/lesson.py server/recorder.py server/recording_files.py server/recording_windows.py server/roster.py server/delivery.py server/pipeline.py server/caption_history.py server/ws_protocol.py
 ```
 
 変更時は操作集合、通知の構造、障害注入点、期待する所属を確認する。実コードとの一致と全探索・破壊検出を確認した後だけ同期コミットを進める。未確認の変更から追いつく場合は `/maintain-formal-verification-skill` を使う。

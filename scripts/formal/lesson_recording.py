@@ -19,10 +19,10 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "4efcb9f6edd2b1e39aea9c173d9b8b29870861f1"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--depth", type=int, default=4, choices=range(0, 7))
-parser.add_argument("--suite", choices=("all", "commands", "pending", "save"), default="all")
+parser.add_argument("--suite", choices=("all", "commands", "pending", "save", "publication"), default="all")
 parser.add_argument("--json", type=Path)
 parser.add_argument("--source-root", type=Path, default=ROOT)
 parser.add_argument("--mutation-check", action="store_true")
@@ -31,10 +31,11 @@ sys.path.insert(0, str(args.source_root.resolve()))
 
 import numpy as np
 
+from server import recording_files
 from server.asr.fake_engine import FakeASREngine
 from server.config import AppConfig, RecordingConfig, VadConfig
 from server.inference import InferenceRunner
-from server.lesson import Lesson
+from server.lesson import Lesson, RecordingSaveError
 from server.mt.fake_engine import FakeTranslationEngine
 from server.pipeline import Pipeline
 from server.recorder import SessionRecorder
@@ -167,7 +168,40 @@ async def settle(predicate, pipeline):
     raise RuntimeError("ASR barrier did not settle within 100 event-loop turns")
 
 
-async def pending_case(schedule, restart, parent):
+async def fail_publication(room, executor, fail_at):
+    directory = next(room.directory.glob("*/transcript.jsonl")).parent
+
+    def snapshot():
+        return {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
+
+    previous = snapshot()
+    if set(previous) != {"transcript.jsonl", "transcript.ja.md"}:
+        raise RuntimeError(f"unexpected provisional files: {list(previous)}")
+    replace = recording_files.replace_existing
+    attempted = []
+
+    def replace_then_fail(stage, target):
+        replace(stage, target)
+        attempted.append(target.name)
+        if target.name == fail_at:
+            room.trace.append(f"failed_after_replace:{target.name}")
+            raise OSError("replacement reported a late failure")
+
+    task = room.lesson._recording_task
+    with patch.object(recording_files, "replace_existing", replace_then_fail):
+        executor.complete()
+        await settle(task.done, room.pipeline)
+    if fail_at not in attempted or not isinstance(task.exception(), RecordingSaveError):
+        raise RuntimeError(f"publication fault was not reached: {attempted}")
+    restored = snapshot()
+    if restored != previous:
+        changed = sorted(k for k in previous.keys() | restored.keys() if previous.get(k) != restored.get(k))
+        return Violation("provisional_rollback", room.trace.copy(), [], [changed])
+    await room.control("end")
+    return room.result()
+
+
+async def pending_case(schedule, restart, parent, *, fail_at=None):
     with tempfile.TemporaryDirectory(dir=parent) as directory:
         executor = ControlledExecutor()
         room = Classroom(Path(directory), asr_executor=executor)
@@ -206,6 +240,8 @@ async def pending_case(schedule, restart, parent):
                 for event in schedule:
                     if event == "asr_done":
                         room.trace.append(event)
+                        if fail_at:
+                            return await fail_publication(room, executor, fail_at), timeouts
                         executor.complete()
                         await settle(
                             lambda: pipeline._asr_backlog.is_idle and (room.lesson._recording_task is None or room.lesson._recording_task.done()),
@@ -291,13 +327,19 @@ def mutation_check(parent):
             "pending",
             "recording_ownership",
         ),
+        "skip_publication_rollback": (
+            "                    self._restore(directory)",
+            "                    pass",
+            "publication",
+            "provisional_rollback",
+        ),
     }
     results = []
     for name, (before, after, suite, diagnostic) in mutations.items():
         with tempfile.TemporaryDirectory(dir=parent) as directory:
             scratch = Path(directory)
             shutil.copytree(args.source_root / "server", scratch / "server", ignore=shutil.ignore_patterns("__pycache__"))
-            product = scratch / "server/lesson.py"
+            product = scratch / "server" / ("recording_files.py" if suite == "publication" else "lesson.py")
             source = product.read_text(encoding="utf-8")
             if source.count(before) != 1:
                 raise RuntimeError(f"mutation anchor changed: {name}; review the real code")
@@ -338,6 +380,12 @@ async def explore(parent):
         for restart, failure in itertools.product(("start", "pause"), ("before_write", "after_jsonl")):
             result = await save_case(restart, failure, parent)
             counts["save"] += 1
+            if result:
+                failures.append(asdict(result))
+    if args.suite in ("all", "publication"):
+        for name in ("transcript.jsonl", "transcript.ja.md"):
+            result, _ = await pending_case(("end", "asr_done"), None, parent, fail_at=name)
+            counts["publication"] += 1
             if result:
                 failures.append(asdict(result))
     return {"counts": dict(counts), "violations": failures}

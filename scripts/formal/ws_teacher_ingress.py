@@ -29,7 +29,7 @@ TEACHER_CODE = "604831"
 CODES = {"teacher": TEACHER_CODE, "student": JOIN_CODE}
 JOIN_EVENTS = tuple(itertools.product(CODES, (*CODES, "unknown")))
 MAX_JOINS = 3
-SYNC_COMMIT = "4efcb9f6edd2b1e39aea9c173d9b8b29870861f1"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 
 
 class Wire:

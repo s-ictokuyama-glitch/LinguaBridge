@@ -25,7 +25,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 
 Windowsの制限環境でasyncioのsocketpair生成が停止した場合は、ローカル通信の実行権限を確認する。環境の停止を製品の反例に数えない。
 
-終了コード0と `status: PASS`、`failed: 0`、空の `violations` を確認する。`attempted` は2,801、`legal_passed` は1,083、`illegal` は1,718である。固定4ケースと50分入力が成功し、破壊14件の全件が `healthy: PASS` と `detected: true`、`restored: PASS` と `restored_matches: true` であることを確認する。
+終了コード0と `status: PASS`、`failed: 0`、空の `violations` を確認する。`attempted` は2,801、`legal_passed` は1,108、`illegal` は1,693である。固定4ケースと50分入力が成功し、破壊14件の全件が `healthy: PASS` と `detected: true`、`restored: PASS` と `restored_matches: true` であることを確認する。
 
 [基準結果](../../../scripts/formal/student_continuity_baseline.json) と [選定理由・検証範囲](../../../scripts/formal/student_continuity.md) を読む。`--bounded-only` は50分入力を省く。`--sustained-only --seconds 300` は短い連続入力、`--witness priority` は新着優先の固定ケースだけを実行する。短縮実行を最終確認の代用にしない。
 
@@ -48,12 +48,12 @@ Windowsの制限環境でasyncioのsocketpair生成が停止した場合は、�
 
 ## 実装との同期を確認する
 
-同期コミットは `b86592318a919b0d1b934a56002e3fd457b8b0f7`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する処理 |
 |---|---|
 | `server/lesson.py` | 生徒の `join`、`set_lang`、`leave` と授業開始 |
-| `server/caption_delivery.py` | `publish`、`_enqueue_mt`、`_mt_worker`、`_process_mt_job`、`replay_history`、`set_language`、`_refresh_one_caption`、取消しと排出 |
+| `server/caption_delivery.py` | `publish`、`_enqueue_mt`、`_mt_worker`、`_process_mt_job`、`replay_history`、`set_language`、`_refresh_one_caption`、`cancel_history` と排出。`_mt_queue` はライブ専用、`_replays` は接続単位で1件ずつ交代 |
 | `server/pipeline.py` | PCM受理、ASRワーカー、morph確定、MT投入待ち、統計配信、開始と停止 |
 | `server/audio/ingest.py`、`server/audio/vad.py`、`server/asr_backlog.py`、`server/turn/` | PCM変換、energy判定、音声と境界の順序、確定条件 |
 | `server/roster.py`、`server/delivery.py` | 生徒登録・除去、送信先と送信キュー、1013切断、停止 |
@@ -63,7 +63,7 @@ Windowsの制限環境でasyncioのsocketpair生成が停止した場合は、�
 | `scripts/formal/morph_lesson.py`、`scripts/formal/lesson_liveness.py`、`scripts/formal/lesson_endurance.py` | 入力台帳、比較、PCM認識、Executor、callback処理、仮想時計 |
 
 ```powershell
-git diff b86592318a919b0d1b934a56002e3fd457b8b0f7 -- server config.yaml scripts/formal/morph_lesson.py scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server config.yaml scripts/formal/morph_lesson.py scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
 ```
 
 待機境界・復元条件・容量・配信形式が変わったら、入力台帳と到達条件を照合する。製品コードとの一致、全探索、50分入力、破壊検出と復元を確認した後だけ、この同期コミット、検証器の `SYNC_COMMIT`、基準JSONを更新する。同期先には対象ファイルと同じ内容を持ち、新規cloneでも参照できるコミットを使う。未確認の変更が溜まった場合は `/maintain-formal-verification-skill` を使う。

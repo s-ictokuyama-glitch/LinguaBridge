@@ -65,7 +65,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 
 `--mutation-check` は製品コードの一時コピーに、2文目の先生の番号をずらす、中国語だけ2文目を送信しない、音声認識の代替プロセスを起動できなくする、の3変更を個別に加える。それぞれ対照では成立した `next.teacher`、`next.zh`、`following_bilingual` が破壊時に失敗し、復元で同じ受信列に戻ることを確認する。`mutations` の3件と、元の実装で再び全16条件の結果が一致したことを示す `restored_matches: true` を確認する。製品の反例が残っている場合、破壊検査が成功しても全体は終了コード1を返す。
 
-下のコマンドは検証済みの `server/inference_process.py` が入ったコミットを現在の履歴から探す。squash マージ後も同じファイル内容を基準に照合できる。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 変更時に照合する箇所 |
 |---|---|
@@ -77,8 +77,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 | `scripts/formal/` | `idle_inference_recovery.py`、`idle_inference_mutations.py` と、再利用する `classroom_language_demand.start_lesson`、`lesson_liveness` の計算・受信代役、`lesson_audio_boundary_real.read_fixture` |
 
 ```powershell
-$idleBaseline = git log --reverse --format=%H --find-object=6c34074545f1b6ef6654b970289570e851b6c1f0 -- server/inference_process.py | Select-Object -First 1
-git diff $idleBaseline -- server config.yaml scripts/formal
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server config.yaml scripts/formal
 ```
 
 変更後は障害なしの対照と1列の反例を再現し、終了が次のPCM受理より前であること、失われた入力または言語を製品コードと照合する。仕様を意図して変えた場合は、その根拠に照らして期待値と入力を更新する。全探索、3破壊と復元、教材での照合を終え、検証が新しい実装を表していると確認したコミットへ同期点を進める。未検証の変更が重なったら `/maintain-formal-verification-skill` を使う。

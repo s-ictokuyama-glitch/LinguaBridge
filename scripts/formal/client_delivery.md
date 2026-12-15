@@ -23,6 +23,8 @@ SMT による証明、TLA+ モデル、無限の入力に対する形式証明�
 | `retry_close` | 溢れ・送信例外・期限超過の結果で一度だけ1013切断する | 生徒が再接続による回収へ進めない |
 | `drain` | 正常終了時は受理した残りを順番に送り切る | 接続終了直前の字幕が欠ける |
 | `timeout` | 実際の `wait_for` 期限超過後は受付を停止する | 送信不能な接続を維持する |
+| `close_deadline` | 応答しない1013切断を送信と同じ長さの期限で取り消す | 退出時に切断完了を待ち続ける |
+| `close_reaped` | 排出中に発生した切断も、終了処理が待って回収する | 退出後も切断タスクが残る |
 | `isolation` | 遅い生徒が溢れても、正常な生徒は全件を順番に受け取る | 1台の不調で他の生徒も字幕を失う |
 
 ## 探索する操作と原子性
@@ -54,6 +56,8 @@ SMT による証明、TLA+ モデル、無限の入力に対する形式証明�
 別の `real_timeout` ケースで `send_timeout_s=0` の実際の `asyncio.wait_for` を通し、期限超過と1013切断、未配送、後続受付拒否を確認する。
 これは送信開始前に期限切れになる境界であり、正の期限での実時間の経過や遅延分布は保証しない。
 
+`stall_before_drain` と `stall_during_drain` は送信中に `ConnectionResetError` を注入する。前者は失敗後に `aclose` を開始し、後者は排出を開始してから失敗させる。切断応答を保留し、仮想時計で0.5秒後にどちらの待機も続き、1.1秒後に1秒の期限で切断が取り消され、終了処理が切断タスクへの参照を解放したことを確かめる。
+
 `isolation` は実際の `Roster` に同言語の生徒2人を登録する専用ケースである。
 容量1の一方を最初の送信中に止め、4回 `broadcast` する。
 各回で正常な生徒に全件届くことと切断されないことを確認し、遅い生徒だけが1013切断されることを確認する。
@@ -74,6 +78,8 @@ Traceback、30秒のタイムアウト、置換箇所の不一致は破壊の検
 | FIFOをLIFOに変える | `send,send,dispatch` | `fifo` |
 | 終了後も受理する | `close,send` | `admission` |
 | WebSocket切断を省く | `send,send` | `retry_close` |
+| 切断期限を無効にする | `stall_before_drain` | `close_deadline` |
+| 切断タスクを待たない | `stall_during_drain` | `close_reaped` |
 | 正常排出待ちを省く | `send,close` | `drain` |
 | 期限超過時の停止を省く | `real_timeout` | `timeout` |
 | 送信例外時の停止を省く | `send,dispatch,error` | `admission` |
@@ -89,4 +95,4 @@ Traceback、30秒のタイムアウト、置換箇所の不一致は破壊の検
 容量には待機中だけを数え、送信中1件は別枠とする既存仕様を使う。
 辞書の投入後変更、任意サイズのpayload、無制限の入力、全スケジューラー順序は対象外とする。
 
-この有界探索のソケットは `close()` を直ちに完了する。停止するソケットは `tests/unit/test_delivery.py` の `test_aclose_reaps_a_stalled_fault_close` で確認する。送信障害が排出前・排出中のどちらで起きても、切断処理は `send_timeout_s` でキャンセルされ、`aclose()` が戻るまでに回収される。ソケットはキャンセルに応答すると仮定する。
+全列挙では `close()` は直ちに完了する。切断を保留する専用2ケースではソケットがキャンセルに応答すると仮定する。実時間での対照は `tests/unit/test_delivery.py` の `test_aclose_reaps_a_stalled_fault_close` を使う。

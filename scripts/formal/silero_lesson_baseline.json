@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "c7d3851dfb2327db6e9574325b7d957a4c4f2216",
+  "sync_commit": "9a094d023d035a61709f5a139b360b1ef9741c52",
   "python": "3.12.10",
   "violations": [],
   "contract": {

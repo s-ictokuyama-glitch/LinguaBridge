@@ -18,7 +18,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "4efcb9f6edd2b1e39aea9c173d9b8b29870861f1"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 OPERATIONS = ("feed", "asr_ok", "mt_ok", "asr_fail", "mt_fail")
 WITNESSES = ("distinct", "repeated", "capacity", "asr_timeout", "mt_timeout", "held_drain")
 CALLBACK_ROUNDS = 16

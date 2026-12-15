@@ -90,7 +90,7 @@
   ],
   "reset_replay_equal": true,
   "scope": "14 fixed synthetic frames; adapter equivalence, not speech accuracy or runtime performance",
-  "sync_commit": "c7d3851dfb2327db6e9574325b7d957a4c4f2216",
+  "sync_commit": "9a094d023d035a61709f5a139b360b1ef9741c52",
   "mutations": [
     {
       "name": "native_normalization",

@@ -30,7 +30,7 @@ Windows の制限環境で asyncio の内部 socketpair 生成が停止する場
 
 ## 実装との同期を確認する
 
-最終同期コミットは `4efcb9f6edd2b1e39aea9c173d9b8b29870861f1`。
+最終同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | ファイル | 照合する処理 |
 |---|---|
@@ -39,7 +39,7 @@ Windows の制限環境で asyncio の内部 socketpair 生成が停止する場
 | `server/pipeline.py` | `start`、`_enqueue_asr`、`_asr_worker`、`drain` の ASR 側。呼出し順と単一コンシューマー契約のみ |
 
 ```powershell
-git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server/asr_backlog.py server/audio/vad.py server/pipeline.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server/asr_backlog.py server/audio/vad.py server/pipeline.py
 ```
 
 対象が変わったら、容量の規則、イベントの種類、`next` の待機境界、ワーカー数、`join` の意味を照合する。

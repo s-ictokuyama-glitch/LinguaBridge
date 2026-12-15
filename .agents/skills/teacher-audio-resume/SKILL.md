@@ -50,7 +50,7 @@ Issue #215 の修正前（`a9e1cde`）には608件中596件で旧音が混入し
 
 ## 実装との同期
 
-照合した製品コミットは `2f2dfabdab91bee84266ee60465fefd6102e2acf`。
+照合した製品コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 照合する箇所 | 対応する観測 |
 |---|---|
@@ -61,7 +61,7 @@ Issue #215 の修正前（`a9e1cde`）には608件中596件で旧音が混入し
 | `scripts/formal/teacher_audio.cjs` の `page`、`lesson_audio_boundary{,_real}.py` の `FrameScores` と `replay` | 先生ページの代役、既定VADへの入力、出荷モデルへの受け渡し |
 
 ```powershell
-git diff 2f2dfabdab91bee84266ee60465fefd6102e2acf -- web/teacher.js web/audio-worklet.js config.yaml server scripts/formal
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- web/teacher.js web/audio-worklet.js config.yaml server scripts/formal
 ```
 
 端数の破棄やWorklet制御メッセージの導入時は、代役のMessagePortと実ブラウザーの実装を照合する。反例が変わったら入力、送信PCM、ASR入力、字幕の順に調べる。契約を意図して変更するときは入力計画と期待値・破壊検出を合わせる。対応するコードと全探索・破壊検出・実音声の結果を確認してから同期コミットを進める。未照合の変更には `/maintain-formal-verification-skill` を使う。

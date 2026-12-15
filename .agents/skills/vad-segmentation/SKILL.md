@@ -38,15 +38,15 @@ Python で実際の `VoiceSegmenter` と `EnergyVAD` を実行し、確定 PCM �
 
 ## 実装との同期を確認する
 
-最終同期コミットは `4efcb9f6edd2b1e39aea9c173d9b8b29870861f1`。
+最終同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | ファイル | 照合する処理 |
 |---|---|
-| `server/audio/vad.py` | `VoiceSegmenter.__init__`、`feed`、`flush`、`_process_frame`、`_process_idle_frame`、`_maybe_force_close`、`_close`、`_reset_utterance`。判定器には `EnergyVAD.is_speech` を使用する |
+| `server/audio/vad.py` | `VoiceSegmenter.__init__`、`feed`、`flush`、`_process_frame`、`_process_idle_frame`、`_maybe_force_close`、`_current_segment`、`_close`、`_clear_audio_state`、`_reset_utterance`。判定器には `EnergyVAD.is_speech` を使用する |
 | `server/pipeline.py` | `feed_audio` と `flush_audio` が確定 Segment を ASR へ渡す契約。呼び出し側の照合のみ |
 
 ```powershell
-git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server/audio/vad.py server/pipeline.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server/audio/vad.py server/pipeline.py
 ```
 
 フレームの端数、無音確定の境界、持ち越す PCM と開始時刻、プリロール、`flush` の契約を照合する。破壊の置換箇所が変わった場合は、同じ性質を壊す変更へ更新する。

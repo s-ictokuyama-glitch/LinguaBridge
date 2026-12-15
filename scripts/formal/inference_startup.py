@@ -19,7 +19,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "4efcb9f6edd2b1e39aea9c173d9b8b29870861f1"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 OPERATIONS = ("deadline", "cancel")
 PHASES = ("factory", "warmup")
 KINDS = ("asr", "mt")

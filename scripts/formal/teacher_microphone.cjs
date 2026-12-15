@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 
-const SYNC_COMMIT = "2f2dfabdab91bee84266ee60465fefd6102e2acf";
+const SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52";
 const DEVICES = ["mic-a", "mic-b", ""];
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 

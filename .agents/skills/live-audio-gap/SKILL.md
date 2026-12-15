@@ -53,7 +53,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 - `FAIL`・終了1。`first_counterexamples` の `case` を `--case` に渡して再現する。例えば `--case 16 340 340` は、第1節を認識した後と次の文の途中で34秒ずつ途絶させる。一時コピーで警告時に morph の保留を消すと、最初の字幕が「体積が増えます。」だけになり、`teacher_finals` が失敗する。`voiced_pcm` はASR前の有音の欠落、`asr_pcm` は無音を含めた波形の相違、`captions_zh` は中国語の受信内容、`warnings` は先生への通知、`speaking_en` は英語の生徒の発話中表示を示す。対照の失敗は `control_failure`、長い列の失敗は `lesson_counterexample` を読む。
 - `ERROR`・終了2。依存、モデル、音源、起動、破壊用コードの置換箇所を調べる。全探索の子プロセスには実時間90秒の期限がある。受信処理や終了処理で停止した場合は `--case` で絞り込む。Windows で asyncio の開始時に停止する環境ではローカルソケットが使える状態で再実行する。入力の有音・無音が意図した位置にあり、製品に同じ順序で届いていることを確認したうえで再現した反例は保持する。
 
-同期コミットは `6a02562738895e6cb2665a25d5cda1b7cd8de949`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する処理 |
 |---|---|
@@ -66,7 +66,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 | `scripts/formal/live_audio_gap*.py` と同ディレクトリの `lesson_audio_boundary{,_real}.py`、`lesson_endurance.py`、`lesson_liveness.py`、`morph_silence.py`、`silero_contract.py` | 入力台帳、時計、VAD の代役、モデル入力の観測、破壊と復元 |
 
 ```powershell
-git diff 6a02562738895e6cb2665a25d5cda1b7cd8de949 -- config.yaml server scripts/formal scripts/make_fixture_audio.ps1
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- config.yaml server scripts/formal scripts/make_fixture_audio.ps1
 ```
 
 判定周期、警告の意味、発話分割が意図して変わった場合は、入力台帳、期待する字幕、対応する破壊例を根拠とともに更新する。対象実装と照合し、全探索、破壊と復元、実音源の対照を再確認してから同期コミットを進める。未確認の変更が重なった場合は `/maintain-formal-verification-skill` を使う。

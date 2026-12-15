@@ -10,28 +10,36 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-# All four changes break the passing control with 16 initial quiet frames and no burst.
 MUTATIONS = (
+    ("forget_pending_boundary", "audio/vad.py",
+     "                self._post_silence_run = 0", "                self._post_silence_run = None",
+     ("after_silence", "teacher"), (16, 1)),
+    ("reuse_prior_silence", "audio/vad.py",
+     "                self._post_silence_run = 0", "                pass",
+     ("before_restarted_deadline", "teacher"), (16, 1)),
+    ("skip_coincident_boundary", "audio/vad.py",
+     "return [closed_segment, *self._silence_boundary(additional_frames=0)]", "return [closed_segment]",
+     ("before_burst", "teacher"), (16, 3, 512)),
     ("late_asr_segment", "audio/vad.py",
      "self._silence_run >= self._silence_frames_to_close", "self._silence_run > self._silence_frames_to_close",
-     ("before_burst", "asr")),
+     ("before_burst", "asr"), (16, 0)),
     ("early_boundary", "audio/vad.py",
      "self._post_silence_run < self._force_silence_frames",
      "self._post_silence_run < self._force_silence_frames - 1",
-     ("before_deadline", "teacher")),
+     ("before_deadline", "teacher"), (16, 0)),
     ("ignore_boundary", "pipeline.py",
      "else self._assembler.on_boundary()", "else None",
-     ("after_silence", "teacher")),
+     ("after_silence", "teacher"), (16, 0)),
     ("drop_following_chinese", "caption_delivery.py",
      "if self.roster.send(client, captions[selected]):",
      'if (selected != "zh" or job.utterance.seq != 2) and self.roster.send(client, captions[selected]):',
-     ("following", "zh")),
+     ("following", "zh"), (16, 0)),
 )
 
 
-def probe(script):
+def probe(script, case):
     child = subprocess.run(
-        [sys.executable, "-I", "-B", "-X", "utf8", str(script), "--case", "16", "0"],
+        [sys.executable, "-I", "-B", "-X", "utf8", str(script), "--case", *map(str, case)],
         cwd=script.parents[2], capture_output=True, encoding="utf-8", timeout=30,
     )
     if child.returncode not in (0, 1):
@@ -53,9 +61,9 @@ def check_mutations():
             shutil.copy2(ROOT / "scripts/formal" / name, scripts)
 
         script = scripts / "morph_silence.py"
-        control = probe(script)
         results = {}
-        for name, file, before, after, (phase, field) in MUTATIONS:
+        for name, file, before, after, (phase, field), case in MUTATIONS:
+            control = probe(script, case)
             if control["status"] != "PASS":
                 results[name] = {"detected": False, "reason": "unmodified control failed", "case": control["case"]}
                 continue
@@ -66,7 +74,7 @@ def check_mutations():
                 raise ValueError(f"review {name} against {file}")
             try:
                 path.write_text(code.replace(before, after), encoding="utf-8")
-                broken = probe(script)
+                broken = probe(script, case)
             finally:
                 path.write_bytes(original)
             witness = next((d for d in broken["differences"] if (d["phase"], d["field"]) == (phase, field)), None)
@@ -74,6 +82,6 @@ def check_mutations():
                 raise RuntimeError(f"{name} missed {phase}/{field}: {broken}")
             results[name] = {"detected": True, "case": control["case"], "difference": witness}
 
-        if probe(script) != control:
-            raise RuntimeError("restored scratch control differs")
+            if probe(script, case) != control:
+                raise RuntimeError(f"{name}: restored scratch control differs")
         return results

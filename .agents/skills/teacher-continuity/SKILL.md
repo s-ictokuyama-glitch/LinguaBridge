@@ -44,7 +44,7 @@ Windowsの制限環境でasyncioの内部socketpair生成が停止した場合�
 
 ## 実装との同期を確認する
 
-最終同期コミットは `7c6d2ba2deb734f69e15661b4d61fd4e35867380`。
+最終同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する処理 |
 |---|---|
@@ -59,7 +59,7 @@ Windowsの制限環境でasyncioの内部socketpair生成が停止した場合�
 | `scripts/formal/morph_lesson.py`、`scripts/formal/lesson_liveness.py`、`scripts/formal/lesson_endurance.py` | 再利用するLessonCase、Recognition、Fragment、Executor、Socket、比較、callback処理、仮想時計 |
 
 ```powershell
-git diff 7c6d2ba2deb734f69e15661b4d61fd4e35867380 -- server scripts/formal/morph_lesson.py scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server scripts/formal/morph_lesson.py scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
 ```
 
 待機境界や音声・確定条件が変わったら台帳と入力計画を見直す。破壊の置換箇所が変わったら、新しい実装で同じ契約を壊す操作へ更新する。製品との一致、全探索、50分入力、破壊検出と復元を確認した後だけ、この同期コミット、検証器の `SYNC_COMMIT`、基準JSONを更新する。同期先には検証対象と同じ内容を持ち、新規cloneからも参照できるコミットを選ぶ。未確認の変更が溜まった場合は `/maintain-formal-verification-skill` を使う。

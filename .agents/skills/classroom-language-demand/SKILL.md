@@ -57,7 +57,7 @@ Silero・Haas・morph・Hy-MT2に日本語音源03、02、07、05をこの順に
 
 `ERROR`（2）は検査未完了を示す。モデルの準備、依存、停止したワーカー、破壊箇所の置換が現在の実装に合うかを確認する。実モデルの語が変わった場合は該当WAVの認識結果、送信先の違反なら宛先を確定した時点と接続の生存期間を先に照合する。意図した契約変更では入力と期待値を一緒に更新し、製品の反例は再現手順とともに残す。
 
-同期コミットは `734b4a867f0391ad9bd0a835606a72f7bb92f26f`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 変更箇所 | 照合する処理 |
 |---|---|
@@ -69,7 +69,7 @@ Silero・Haas・morph・Hy-MT2に日本語音源03、02、07、05をこの順に
 | `scripts/formal/lesson_liveness.py`、`scripts/formal/lesson_audio_boundary_real.py`、`scripts/make_fixture_audio.ps1` | モデル代役、Future完了、受信Socket、日本語音源 |
 
 ```powershell
-git diff 734b4a867f0391ad9bd0a835606a72f7bb92f26f -- config.yaml server scripts/formal/lesson_liveness.py scripts/formal/lesson_audio_boundary_real.py scripts/make_fixture_audio.ps1
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- config.yaml server scripts/formal/lesson_liveness.py scripts/formal/lesson_audio_boundary_real.py scripts/make_fixture_audio.ps1
 ```
 
 変更箇所の契約と観測点を読み直し、全探索・破壊・復元を再実行する。モデルや音声経路を変えたときは出荷モデルの2列も再確認する。照合後にだけ同期コミットと実測値を進める。再検証を伴わない変更が重なった場合は `/maintain-formal-verification-skill` を使う。

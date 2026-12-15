@@ -17,7 +17,7 @@ import tempfile
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "ea925f9ed3be791d96e24faa975a00ec4c81d99c"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 sys.path.insert(0, str(Path(__file__).parent))
 from lesson_endurance import Clock, TimedExecutor, clock_scope
 from lesson_liveness import ControlledExecutor, Scenario, Socket, Translation, Violation, callbacks
