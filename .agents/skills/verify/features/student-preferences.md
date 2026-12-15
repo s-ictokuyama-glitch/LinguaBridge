@@ -18,7 +18,7 @@
 
 Preconditions:
 
-- 未開始の専用runがready。先生・生徒contextに既存のlocalStorageがない。
+- 未開始の専用runがready。先生・生徒contextに既存のlocalStorageがない。再読み込み後の保持を確認する場合は、同じオリジンでlocalStorageを読み書きできること。
 
 - **大・原文非表示・保持・言語。** `.venv/Scripts/python.exe .agents/skills/verify/scripts/student_preferences.py --run-dir "$verifyRun"` を実行する。L選択と原文OFF、reloadと再参加、zh変更をtraceと結果で確認する。
 - **全サイズ。** 同じ実サーバーの別セッションで `student.locator('#settings-btn').click()` でシートを開いてから `student.locator('#size-buttons button[data-size="s"]').click()` を実行し、`#caption-screen` の `size-s` を確認する。`m`、`l` にも同じ操作を行う。原文ONは `student.locator('#ja-toggle').check()`。`hide-ja` の解除を確認し、`#settings-close` でシートを閉じる。
@@ -30,5 +30,6 @@ Preconditions:
 - 文字サイズのラベルは日本語・中国語では小/中/大、英語ではS/M/L。操作には表示文言でなく `data-size` を使う。
 - 初回の自動proofは字幕が無い状態で、コントロール・CSSクラスと設定保持を確認する。本文の可読性や実翻訳の切替は未検証。
 - 言語は原文・文字サイズと異なりlocalStorage保持の対象ではない。
+- 保存を拒否された場合も、そのページでは原文と文字サイズを変更できる。`.venv/Scripts/python.exe scripts/qa_browser.py --story STU-05` の `storage_denied_student` で操作を確認する。保存値を読み出せない状態で再読み込みすると、文字サイズは中、原文は表示に戻る。
 - 既存字幕の再翻訳は実効設定の `history_resend` 件まで。翻訳キューが混雑すると履歴の更新を打ち切る場合がある。次のライブ字幕への切り替えは別に確認する。
 - 不足する音声を内部字幕注入で補わない。字幕本文の操作は音声を用意してから実行する。
