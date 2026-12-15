@@ -28,7 +28,7 @@ Windowsの制限環境でasyncioの初期化が止まる場合は、実行権限
 
 ## 実装との同期を確認する
 
-最終同期コミットは `ea925f9ed3be791d96e24faa975a00ec4c81d99c`。
+最終同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する処理 |
 |---|---|
@@ -42,7 +42,7 @@ Windowsの制限環境でasyncioの初期化が止まる場合は、実行権限
 | `scripts/formal/silero_contract.py`、`scripts/formal/lesson_liveness.py`、`scripts/formal/lesson_endurance.py` | ONNX代役、制御Executor、Socket、仮想時計 |
 
 ```powershell
-git diff ea925f9ed3be791d96e24faa975a00ec4c81d99c -- server config.yaml scripts/formal/silero_contract.py scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server config.yaml scripts/formal/silero_contract.py scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
 ```
 
 分割位置、持越し、時刻、await境界、容量、Turnの確定条件が変わったら、独立したPCM台帳と期待字幕を見直す。

@@ -11,10 +11,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "4efcb9f6edd2b1e39aea9c173d9b8b29870861f1"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 OPERATIONS = ("send", "send_history", "dispatch", "success", "error", "timeout", "close", "abort")
+WITNESSES = ("real_timeout", "isolation", "stall_before_drain", "stall_during_drain")
 
 
 class Violation(Exception):
@@ -156,12 +158,65 @@ async def scenario(operations, capacity):
         await sender.aclose(drain_timeout_s=0)
 
 
+async def stalled_close(name):
+    from server.delivery import ClientSender
+
+    class StalledSocket(Socket):
+        waiting = None
+
+        async def close(self, code=1000):
+            self.closed.append(code)
+            self.waiting = asyncio.get_running_loop().create_future()
+            await self.waiting
+
+    socket = StalledSocket()
+    sender = ClientSender(socket, maxsize=1, send_timeout_s=1, close_code=1013)
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    trace = [name, "send"]
+    closing = None
+    try:
+        with patch.object(loop, "time", lambda: now):
+            sender.send({"seq": 1})
+            await pump()
+            if name == "stall_during_drain":
+                trace.append("aclose")
+                closing = asyncio.create_task(sender.aclose(drain_timeout_s=5))
+                await pump()
+            trace.append("error")
+            socket.release("error")
+            await pump()
+            require("retry_close", trace, [1013], socket.closed)
+            if closing is None:
+                trace.append("aclose")
+                closing = asyncio.create_task(sender.aclose())
+            now += 0.5
+            await pump()
+            require("close_reaped", trace, False, closing.done())
+            require("close_deadline", trace, False, socket.waiting.done())
+            now += 0.6
+            trace.append("past_close_deadline")
+            await pump()
+            require("close_deadline", trace, True, socket.waiting.cancelled())
+            require("close_reaped", trace, True, closing.done())
+            await closing
+            require("close_reaped", trace, True, sender._close_task is None)
+    finally:
+        if socket.waiting is not None and not socket.waiting.done():
+            socket.waiting.set_result(None)
+        if closing is not None:
+            await asyncio.gather(closing, return_exceptions=True)
+        await sender.aclose(drain_timeout_s=0)
+
+
 async def witness(name):
     from server.delivery import ClientSender
     from server.config import LimitsConfig
     from server.roster import Roster
 
     trace = [name]
+    if name in ("stall_before_drain", "stall_during_drain"):
+        return await stalled_close(name)
     if name == "real_timeout":
         socket = Socket()
         sender = ClientSender(socket, maxsize=1, send_timeout_s=0, close_code=1013)
@@ -220,7 +275,7 @@ async def check(depth, case=None, only_witness=None):
                 except Violation as error:
                     record(error)
     if case is None:
-        for name in (only_witness,) if only_witness else ("real_timeout", "isolation"):
+        for name in (only_witness,) if only_witness else WITNESSES:
             try:
                 await witness(name)
                 witnesses[name] = "PASS"
@@ -234,6 +289,10 @@ async def check(depth, case=None, only_witness=None):
 
 def mutation_check():
     mutations = (
+        ("unbounded_close", "close_deadline", ("--witness", "stall_before_drain"),
+         "delivery.py", "asyncio.timeout(self._send_timeout_s)", "asyncio.timeout(None)"),
+        ("skip_close_join", "close_reaped", ("--witness", "stall_during_drain"),
+         "delivery.py", "await self._close_task", "pass"),
         ("unbounded_queue", "capacity", ("--case", "send,send,send"),
          "delivery.py", "asyncio.Queue(maxsize=maxsize)", "asyncio.Queue(maxsize=0)"),
         ("fill_reserved_slot", "history_reservation", ("--case", "send_history,send"),
@@ -295,7 +354,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--depth", type=int, default=4, choices=range(0, 7))
     parser.add_argument("--case", help="one comma-separated schedule")
-    parser.add_argument("--witness", choices=("real_timeout", "isolation"))
+    parser.add_argument("--witness", choices=WITNESSES)
     parser.add_argument("--mutation-check", action="store_true")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()

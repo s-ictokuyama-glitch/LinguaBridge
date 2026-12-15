@@ -47,7 +47,7 @@ ASR完了と境界の実際の順序、100ms単位の音声計画、入力台帳
 
 ## 実装との同期を確認する
 
-同期コミットは `1840857a512024404c3504cbe4465afb5d952c45`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する契約 |
 |---|---|
@@ -62,7 +62,7 @@ ASR完了と境界の実際の順序、100ms単位の音声計画、入力台帳
 | `scripts/formal/lesson_liveness.py`、`scripts/formal/lesson_endurance.py` | 再利用するExecutor、Socket、Violation、callback処理、仮想時計 |
 
 ```powershell
-git diff 1840857a512024404c3504cbe4465afb5d952c45 -- server config.yaml scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server config.yaml scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
 ```
 
 待機境界、フレーム長、確定条件、配信形式が変わったら、入力台帳と故障注入を照合する。実コードとの一致、全探索、50分2構成、破壊検出と復元を確認した後だけ、この同期コミット、検証器の `SYNC_COMMIT`、基準結果を更新する。

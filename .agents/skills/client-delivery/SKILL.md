@@ -20,7 +20,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 
 同じ依存がある環境では `.venv/Scripts/python.exe -B scripts/formal/client_delivery.py --mutation-check` も使える。
 Windowsの制限環境でasyncio内部のsocketpair生成が停止する場合は、実行権限を確認する。
-`status: PASS`、終了コード0、`witnesses` の2件が `PASS`、10件の破壊すべてが `healthy: PASS` と `detected: true` であることを確認する。
+`status: PASS`、終了コード0、`witnesses` の4件が `PASS`、12件の破壊すべてが `healthy: PASS` と `detected: true` であることを確認する。
 終了コード1と `violations` は反例を表す。
 Traceback、タイムアウト、破壊箇所の不一致は検証器か環境の失敗として調査する。
 
@@ -38,7 +38,7 @@ Traceback、タイムアウト、破壊箇所の不一致は検証器か環境�
 
 ## 実装との同期を確認する
 
-最終同期コミットは `4efcb9f6edd2b1e39aea9c173d9b8b29870861f1`。
+最終同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 これは製品コードを照合したコミットであり、スキルの追加コミットとは異なる。
 
 | ファイル | 照合する処理 |
@@ -49,11 +49,11 @@ Traceback、タイムアウト、破壊箇所の不一致は検証器か環境�
 | `server/config.py` | `LimitsConfig.send_queue_max`、`send_timeout_s` の意味 |
 
 ```powershell
-git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server/delivery.py server/roster.py server/config.py server/caption_delivery.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server/delivery.py server/roster.py server/config.py server/caption_delivery.py
 ```
 
 容量に送信中の1件を含めるか、受付・停止・切断の原子性、送信ワーカー数、closeの待機、制御移譲の回数を照合する。
-`--mutation-check` は一時コピーの製品コードに10種類の破壊を加える。置換箇所が変わったら新実装の同じ性質を壊す操作へ更新する。
+`--mutation-check` は一時コピーの製品コードに12種類の破壊を加える。置換箇所が変わったら新実装の同じ性質を壊す操作へ更新する。
 健全なケースの成功と各破壊の予想した違反を確認する。元の作業ツリーの製品コードは変更しない。
 製品コードとの一致、全探索、全破壊の検出を確認した後だけ、この同期コミットと検証器の `SYNC_COMMIT` を同じ値へ進める。
 基準結果を更新する場合は反例が増減した理由を記録する。
@@ -66,6 +66,6 @@ Python実装への有限操作列の全列挙であり、無制限の形式証�
 操作の間は固定のスケジューラーを使い、全await順序は探索しない。末尾の正常排出は長さ上限の外で行う。
 TimeoutErrorの結果注入と、実際の期限0の `wait_for` を別々に確認する。正の期限での経過時間は検証しない。
 2接続の隔離は実際のRosterで4回broadcastする専用ケースであり、全列挙との直積ではない。
-この探索ではソケットのcloseは直ちに完了する。排出前・排出中の障害切断が停止する場合は、`tests/unit/test_delivery.py` の `test_aclose_reaps_a_stalled_fault_close` が切断期限とタスクの回収を検査する。
+通常列の close は即時に完了する。`stall_before_drain` と `stall_during_drain` は排出前・排出中に送信を失敗させ、1013切断の応答を保留する。仮想時計で1秒の切断期限による取消し（`close_deadline`）と、`aclose` が切断タスクを待ち、回収して戻ること（`close_reaped`）を確認する。ソケットは取消しに応答する。
 実ネットワーク、ブラウザー、字幕復元、再参加、先生置換、同時aclose、外部からのタスクキャンセルは対象外とする。
 詳しい原子性、障害注入、範囲外は [操作と検証範囲](../../../scripts/formal/client_delivery.md) を読む。

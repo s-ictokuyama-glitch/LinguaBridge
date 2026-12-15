@@ -6,7 +6,7 @@
 
 [caption-recovery](../../.agents/skills/caption-recovery/SKILL.md) は復元対象の回収と宛先を調べるが、新着発話は混雑を作る入力として扱う。音声入力を通さず、MT容量8でライブ投入の容量待ちも発生させない。[morph-lesson](../../.agents/skills/morph-lesson/SKILL.md) と [teacher-continuity](../../.agents/skills/teacher-continuity/SKILL.md) は音声から英中字幕までを調べるが、生徒の再接続と履歴復元を除外している。
 
-この検証は、両者の間にある共有MTキューとASR背圧を扱う。[Issue #131](https://github.com/s-ictokuyama-glitch/LinguaBridge/issues/131) の新着優先・古い言語への更新取消し・混雑時の更新打切りに沿う。途中字幕は既定OFFで、今回の次点とした。周期的な統計配信は授業入力に重ねる。
+この検証は、単一の翻訳ワーカーがライブ字幕と履歴を処理する順序と、ライブ待ちの満杯が音声認識へ及ぼす影響を扱う。[Issue #131](https://github.com/s-ictokuyama-glitch/LinguaBridge/issues/131) の新着優先・古い言語への更新取消し・混雑時の更新打切りに沿う。途中字幕は既定OFFとし、周期的な統計配信は授業入力に重ねる。
 
 ## 実装の接続
 
@@ -18,10 +18,11 @@ flowchart LR
     Turn --> Live[CaptionDelivery.publish]
     Join[Lesson.join] --> Replay[replay_history]
     Language[Lesson.set_lang] --> Refresh[history refresh]
-    Live --> Queue[有限MTキュー]
-    Replay --> Queue
-    Queue --> Worker[単一MTワーカー]
-    Refresh --> Worker
+    Live --> Queue[ライブ専用FIFO]
+    Replay --> Pending[接続ごとの復元待ち]
+    Queue -->|1| Worker[単一MTワーカー]
+    Pending -->|2| Worker
+    Refresh -->|3| Worker
     Worker --> Students[英中生徒の字幕]
 ```
 
@@ -29,11 +30,11 @@ flowchart LR
 
 ## 実コードを使う理由
 
-Pythonのasyncio、標準Future、優先キュー、送信タスクの接続を別言語のモデルへ写すと、その写し間違いを別途管理する必要がある。既存の実コード検証に合わせ、有限操作列を全列挙し、同じ製品コードへ入力する方法を選んだ。TLA+やSMTによる証明ではなく、明示した入力とスケジュールの有界検査である。
+Pythonのasyncio、標準Future、ライブ待ちと接続別の復元待ち、送信タスクの連携を実装上で調べる。有限操作列を全列挙し、指定したスケジュールで実行する。
 
 検証のデータはPCM識別子、認識断片、期待する確定発話、接続世代、選択言語、未完了Futureで表す。`morph_lesson.LessonCase` の入力台帳と決定的な計算を再利用する。別のClassroom実装を一から作る案と比較し、PCM生成と期待値の重複を避けるためにこの構成を選んだ。正解は入力台帳から作り、製品の字幕履歴から作らない。
 
-`Lesson.join`、`set_lang`、`leave` と実際の `Roster`・`ClientSender` を使う。ASRとMTの計算時間と結果だけを代役で制御する。実行中の復元MTは中断しない。新着優先の判定は、ライブと復元が両方ともキューへ入った時点から行う。満杯でライブ自身が投入待ちの状態とは分ける。
+`Lesson.join`、`set_lang`、`leave` と実際の `Roster`・`ClientSender` を使う。ASRとMTの計算時間と結果だけを代役で制御する。実行中の復元MTは中断しない。ライブ2件と復元2件がそれぞれ待つ場面で次の翻訳がライブかを確認する。復元の受付水位はライブの待ち件数と復元待ち接続数の合計で判定する。切断でその接続の残りを破棄する。
 
 言語変更による履歴更新は混雑時に打ち切る契約なので、全履歴の到達を要求しない。再接続復元は1013切断による再試行を認める。固定生徒の新着字幕には欠落・重複・順序違反を認めない。再接続した生徒の復元には、新着との重複や順序逆転を許す。
 
@@ -41,7 +42,7 @@ Pythonのasyncio、標準Future、優先キュー、送信タスクの接続を�
 
 Windows、Python 3.12.10、`scripts/formal/requirements.txt` の固定依存で、スキルの主コマンドを実行した。製品コードは変更していない。
 
-- 7操作・長さ0〜4の2,801候補中、合法1,083列が成功し、非合法1,718列を除外した。反例は0件。
+- 7操作・長さ0〜4の2,801候補中、合法1,108列が成功し、非合法1,693列を除外した。反例は0件。`5441140` で復元の受付・取消しが接続単位に変わった。従来の1,083列から候補と深さを変えずに合法列が25列増えた。
 - 新着優先、MT満杯、古い履歴更新の取消し、1013切断後の再回収の固定4ケースが成功した。
 - 50分の仮想入力30,000フレームから新着600発話を確定し、固定生徒へ英中各600字幕を配信した。再参加300回、言語切替600回、統計配信1,504件を含む。
 - 観測した保持量は上限内だった。ASR保持は最大1.7秒、履歴50件、キャッシュ512件、接続ごとの字幕受信控え100件、履歴更新残件18件、生存タスク8件だった。

@@ -54,7 +54,7 @@ Python で有限入力を全列挙し、実装へ直接渡す。A は「水は�
 
 ## 実装との同期を保つ
 
-差分照合の起点は `0fc3bc541587ba8cd729a929a56a4fa5f52c9df9`。ここから Issue #207 で変更した `server/caption_delivery.py` は Git blob `9dda72986eb4793a3bd0c5b3278ca88badc81992` で検証した。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 変更時に照合する処理 |
 |---|---|
@@ -66,8 +66,7 @@ Python で有限入力を全列挙し、実装へ直接渡す。A は「水は�
 | `config.yaml`、`server/config.py`、`scripts/formal/lesson_liveness.py` | 出荷設定、受信Socket代役 |
 
 ```powershell
-git diff 0fc3bc541587ba8cd729a929a56a4fa5f52c9df9 -- server config.yaml scripts/formal/lesson_liveness.py
-git hash-object server/caption_delivery.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server config.yaml scripts/formal/lesson_liveness.py
 ```
 
 変更後は、最初の反例を1列で再実行し、実際のモデル要求、失敗した言語と届いた字幕を上表の経路に照合する。プロンプトの形式変更で代役が原文や言語を識別できない場合は、モデルが実際に受け取る引数を確認して代役を更新する。製品の反例が残る場合は期待値を保つ。意図した契約変更はその根拠とともに入力・期待値に反映する。全探索と3破壊を再実行して復元結果を確認した後に、同期コミットと反例の記録を更新する。未検証の変更が重なったときは `/maintain-formal-verification-skill` を使う。

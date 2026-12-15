@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "2f2dfabdab91bee84266ee60465fefd6102e2acf",
+  "sync_commit": "9a094d023d035a61709f5a139b360b1ef9741c52",
   "tools": {
     "python": "3.12.10",
     "node": "v24.22.3"
@@ -239,8 +239,8 @@
     "web/teacher.js": "623baf9fb4b696d40afcc1ec926d1c20275770b20c6e22404fa177b2d81eea6e",
     "web/audio-worklet.js": "8ee0bed0e46b109a821da554d32bebf0a4d460f361d0562761d15e56ba63cd37",
     "server/connection.py": "f2428f8ff939d06f77aef62e371e3418c4f122cea792493973ff364803ed8f09",
-    "server/lesson.py": "f59439859696e98e767f3027dca8734f60fca5d74bc3844008b50e2ff89dfbd7",
-    "server/pipeline.py": "849358d2d7da78a0bdc6db2ad3bc062bfedf56fe6a0fff4f6b3c9d0a79e63267",
-    "server/caption_delivery.py": "32869476ba6102508aeb2ebd0e9e07dd0f3467506badc25080f58e232f1e46bb"
+    "server/lesson.py": "9aeacd88aa19d8562fd64e04cd191a94f94d61df5325a2ee542e93731c0cb954",
+    "server/pipeline.py": "51c20a1b6d36c5759efa57a608380dd5f7883e0b454ccd5a423db5539cc0e2bc",
+    "server/caption_delivery.py": "79755e291d361c2aeca69bf2943c8949ffd5e881b0bcb4af5e3b54ac875e33d3"
   }
 }

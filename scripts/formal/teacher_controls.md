@@ -15,7 +15,9 @@ Node.js 24.22.1で実 `web/teacher.js` を動かし、外部APIの完了と画�
 - [teacher-microphone](../../.agents/skills/teacher-microphone/SKILL.md)
 - [teacher-recording-retry](../../.agents/skills/teacher-recording-retry/SKILL.md)
 
-## 基準結果
+## 初回の基準結果
+
+保存再試行の FAIL は修正前の記録。#196（`1840857`）で保存失敗後の再試行を修正し、[今回の再検証](maintenance_20261216.md)では160候補が完走し、14破壊を検出した。現在の手順は [teacher-recording-retry](../../.agents/skills/teacher-recording-retry/SKILL.md) を参照する。
 
 | 検証 | 既定範囲の結果 | 実コードの破壊と復元 |
 |---|---|---|

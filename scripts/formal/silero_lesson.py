@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "c7d3851dfb2327db6e9574325b7d957a4c4f2216"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 sys.path.insert(0, str(Path(__file__).parent))
 from lesson_endurance import Clock, TimedExecutor, clock_scope
 from lesson_liveness import ControlledExecutor, Socket, Translation, Violation, callbacks

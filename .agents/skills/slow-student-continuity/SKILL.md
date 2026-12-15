@@ -40,7 +40,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 
 ## 実装との同期を確認する
 
-同期コミットは `f53aaf2e30b5fab249015e52a67b38b76dd330ec`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する契約 |
 |---|---|
@@ -54,7 +54,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 | `scripts/formal/morph_lesson.py`、`scripts/formal/lesson_liveness.py`、`scripts/formal/lesson_endurance.py` | 再利用する音声台帳、決定的計算、Executor、仮想時計、callback処理 |
 
 ```powershell
-git diff f53aaf2e30b5fab249015e52a67b38b76dd330ec -- server config.yaml scripts/formal/morph_lesson.py scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server config.yaml scripts/formal/morph_lesson.py scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
 ```
 
 容量、await、送信停止条件、字幕形式、時計の使い方が変わったら検証器との対応を見直す。実コードとの一致、全探索、50分入力、破壊検出と復元を確認した後だけ、この同期コミット、検証器の `SYNC_COMMIT`、基準結果を更新する。同期先には、対象ファイルと同じ内容を持つ基のブランチのコミットを使う。新規cloneでSHAが解決し、差分照合できることを確認する。

@@ -20,10 +20,10 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 同じ依存が入った開発機では `.venv/Scripts/python.exe -X utf8 -B scripts/formal/morph_silence.py --mutation-check` でも実行できる。終了コードと今回の実行で生成された JSON を合わせて読む。
 
 - **0 / PASS** は全入力で成立。破壊検査を指定したときは `mutations` の全件が `detected: true`、`restored_matches: true` であることも確認する。
-- **1 / FAIL** は実コードが期待値と異なる。`failed_cases` の2数は短音の直前の無音枠数と短音の枠数。`first_counterexample` に各観測時点の認識・受信内容と差分がある。
+- **1 / FAIL** は実コードが期待値と異なる。`failed_cases` の先頭2数は直前の無音枠数と有音枠数。3番目がある場合は無音確定期限（ms）。`first_counterexample` に各観測時点の認識・受信内容と差分がある。
 - **2 / ERROR**、JSON が出ない場合、または起動時の停止は検査環境・検証器を調べる。Windows の asyncio の初期化には内部ソケットを利用できる環境が要る。出荷設定や故障の置換箇所が変わった場合は該当コードと入力条件を照合する。
 
-最小反例と、短音だけを除いた正常対照は次の2列で再現できる。
+修正前の最小反例と短音なしの対照は次の2列で確認する。
 
 ```powershell
 .venv/Scripts/python.exe -X utf8 -B scripts/formal/morph_silence.py --case 16 1
@@ -43,13 +43,17 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 
 Python で入力を列挙し、製品の `Pipeline.feed_audio` に直接渡す。Silero の ONNX 出力と認識・翻訳の計算は識別音に応じた決定的な代役を使う。音声を区切り、認識結果を保留・確定し、翻訳を言語別に配信する処理には実コードを使う。短音の前、後続の無音の末尾、独立した次の発話の後で、キューと送信の排出を待つ。認識済みで、短音を含めても経過が31枠以下の列では、通算31枠の時点でも字幕が出ていないことを調べる。一時停止や強制的な発話確定は行わない。認識に渡った各区間から得た原文と、各接続が受け取った発話番号・原文・言語・訳文を、入力から組んだ期待値と比較する。
 
-## 同期時に見つかった反例
+短音1〜2枠の前に未確定だった列は、短音後の連続無音31枠でまだ確定していないことも `before_restarted_deadline` で確認する。
+
+追加の2列は `--case 16 3 500` と `--case 16 3 512`。認識開始の無音500 msと文の確定期限がどちらも16枠に切り上がる。16枠目で先の文が生徒まで届き、続く3枠の発話と混ざらないことを要求する。全74列が成功する。
+
+## 修正前の反例（db2a1bd）
 
 72通り中40通りが成立し、直前の無音16〜31枠と短音1〜2枠の全32通りが失敗した。`--case 16 1` では認識結果に「温度が高いので」がある。新たな無音1,024 ms が終わった時点で、先生・英語・中国語の受信はすべて0件。その後は「温度が高いので次は実験です。」が発話1として1件だけ届く。
 
-反例は `before_burst`、対象列での `before_deadline`、`after_silence`、`following` の順に読む。同期時の `VoiceSegmenter._process_idle_frame` は1枠の有音で無音カウンターを解除し、発話開始に足りない場合はそこで戻る。次の無音で `_tick_post_silence` が保留中の文に境界を通知できず、文は次の認識結果まで残った。
+反例は `before_burst`、対象列での `before_deadline`、`after_silence`、`following` の順に読む。修正前の `VoiceSegmenter._process_idle_frame` は1枠の有音で無音カウンターを解除し、発話開始に足りない場合はそこで戻る。次の無音で `_tick_post_silence` が保留中の文に境界を通知できず、文は次の認識結果まで残った。
 
-破壊検査は正常対照の一時コピーで、認識を1枠遅らせる、無音確定を1枠早める、境界通知を無視する、後続発話の中国語字幕だけを欠配させる、の4変更を個別に試す。指定した観測時点・受信者で差分を検出し、一時変更の復元後に全72ケースの結果が一致することを確認する。製品で反例を修正した後の期待値は72件すべて成功。
+破壊検査は正常対照の一時コピーで、認識を1枠遅らせる、無音確定を1枠早める、境界通知を無視する、後続発話の中国語字幕だけを欠配させる、の4変更を個別に試す。さらに、短音で保留を消す、先行無音を流用する、同じ枠での境界を落とす、の3変更も検出する。指定した観測時点・受信者で差分を検出し、一時変更の復元後に全74ケースの結果が一致することを確認する。
 
 ## 教材音声と出荷モデルで照合する
 
@@ -61,22 +65,22 @@ Python で入力を列挙し、製品の `Pipeline.feed_audio` に直接渡す�
 
 モデルの保存場所は `--models-dir` で変更できる。教材の「光合成について」で終わる箇所の後に704 ms の無音を置き、教材の32 ms を挿入した場合と、その箇所も無音とした対照を比較する。両条件とも、さらに2.016秒の無音を入れてから次の「教科書の42ページを開いてください」を入力する。シミュレーションの有音ラベルを使わず、実 Silero の判定を記録し、Haas と Hy-MT2 の出力を先生・英中生徒の受信口で観測する。翻訳キャッシュは無効。
 
-同期時は、対照では各受信者に順に1件、累計2件の字幕が届いた。短音ありでは Silero が1枠だけ有音を追加し、次の発話前は0件、その後は結合された1件だった。`control` と `interrupted` の `before_next`、`after_next` を比較する。モデル更新や音源差で前提の判定列を作れなくなったときは、入力ハッシュと実判定を照合する。これは固定音源での再現であり、教室での発生率、訳の品質、物理マイク、LAN、画面描画、実時間50分の性能は測っていない。
+現在は対照・短音ありともに各受信者へ次の発話前に1件、その後は累計2件届く。修正前の短音ありでは次の発話前は0件、その後は結合された1件だった。`control` と `interrupted` の `before_next`、`after_next` を比較する。モデル更新や音源差で前提の判定列を作れなくなったときは、入力ハッシュと実判定を照合する。これは固定音源での再現であり、教室での発生率、訳の品質、物理マイク、LAN、画面描画、実時間50分の性能は測っていない。
 
 ## 実装との同期
 
-照合した製品コミットは `db2a1bdf83cbe521ea376205b341f0269f2624e4`。
+照合した製品コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する処理 |
 |---|---|
-| `config.yaml`、`server/config.py`、`server/audio/vad.py` | 出荷時の閾値、`SileroVAD.is_speech`、`VoiceSegmenter.feed`、`_close`、`_process_idle_frame`、`_tick_post_silence` |
+| `config.yaml`、`server/config.py`、`server/audio/vad.py` | 出荷時の閾値、`SileroVAD.is_speech`、`VoiceSegmenter.feed`、`_close`、`_process_idle_frame`、`_process_frame`、`_silence_boundary` |
 | `server/pipeline.py`、`server/asr_backlog.py`、`server/turn/` | `feed_audio`、ASRワーカー、`_close_pending_turn`、`TurnAssembler.add_segment/on_boundary`、`drain`。保留した原文がどの入力で確定するか |
 | `server/caption_history.py`、`server/caption_delivery.py`、`server/roster.py`、`server/delivery.py` | 発話番号の採番、翻訳ジョブ、言語別の宛先、各接続の送信キュー |
 | `server/main.py`、`server/engines.py`、`server/inference_process.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py` | 教材音声の照合で使うモデル構築・推論・停止 |
 | `scripts/formal/lesson_audio_boundary{,_real}.py`、`silero_contract.py`、`lesson_liveness{,_real}.py` | 判定代役、教材の読み込み、受信口、翻訳代役 |
 
 ```powershell
-git diff db2a1bdf83cbe521ea376205b341f0269f2624e4 -- config.yaml server scripts/formal
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- config.yaml server scripts/formal
 ```
 
 対象の変更後は最小反例と対照を比較し、入力条件・観測時点・代役が製品の契約に合うかを確認する。意図した仕様変更なら根拠とともに期待値を更新する。全探索、各破壊の検出、復元、教材音声の照合を終えてから、同期コミットを基のブランチ上の検証済みの版へ進める。未照合の変更が重なったときは `/maintain-formal-verification-skill` を使う。

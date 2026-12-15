@@ -20,7 +20,7 @@ import time
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "4efcb9f6edd2b1e39aea9c173d9b8b29870861f1"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 sys.path.insert(0, str(Path(__file__).parent))
 from lesson_liveness import ControlledExecutor, Recognition, Scenario, Translation, Violation, callbacks, japanese
 
@@ -173,11 +173,10 @@ async def deadline_case(service_ticks, release_before_timer):
                 await asyncio.gather(first, return_exceptions=True)
                 raise Violation("positive_deadline", "caller finishes by 1.2 seconds", "pending", [])
             result = await first
-            valid = (isinstance(result, InferenceSucceeded) if service_ticks < 10 else
-                     isinstance(result, InferenceTimedOut) if service_ticks > 10 else
-                     isinstance(result, (InferenceSucceeded, InferenceTimedOut)))
-            if not valid:
-                raise Violation("positive_deadline", "success before deadline; timeout after deadline",
+            # At tick 10 even a released Future has not resumed its caller before the deadline.
+            expected = InferenceSucceeded if service_ticks < 10 else InferenceTimedOut
+            if not isinstance(result, expected):
+                raise Violation("positive_deadline", expected.__name__,
                                 type(result).__name__, [f"service_ticks={service_ticks}",
                                                         f"release_before_timer={release_before_timer}"])
             executor.service_ticks = 1
@@ -412,8 +411,11 @@ async def controlled_checks(quick=False):
 
 MUTATIONS = (
     ("double_deadline", "positive_deadline", "server/inference.py",
-     "asyncio.wait_for(asyncio.wrap_future(future), timeout)",
-     "asyncio.wait_for(asyncio.wrap_future(future), None if timeout is None else timeout * 2)"),
+     "deadline = asyncio.timeout(timeout)",
+     "deadline = asyncio.timeout(None if timeout is None else timeout * 2)"),
+    ("accept_at_deadline", "positive_deadline", "server/inference.py",
+     "deadline = asyncio.timeout(timeout)",
+     "deadline = asyncio.timeout(None if timeout is None else timeout + 0.05)"),
     ("stop_asr_after_300", "worker_liveness", "server/pipeline.py",
      "await self._process_segment(event)",
      "await self._process_segment(event)\n                        if self.asr_calls >= 300:\n                            return"),

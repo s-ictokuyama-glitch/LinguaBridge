@@ -28,7 +28,7 @@ Windowsの制限環境でasyncioの初期化が停止する場合は、実行権
 
 ## コードとの対応を確認する
 
-同期コミットは `d595f375722d2190746fdbdb3b34de0aacc4d6e8`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する処理 |
 |---|---|
@@ -42,7 +42,7 @@ Windowsの制限環境でasyncioの初期化が停止する場合は、実行権
 | `scripts/formal/lesson_liveness.py` | 制御Executor、Socket、決定的MT、診断、callback処理 |
 
 ```powershell
-git diff d595f375722d2190746fdbdb3b34de0aacc4d6e8 -- server config.yaml scripts/formal/lesson_liveness.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server config.yaml scripts/formal/lesson_liveness.py
 ```
 
 対象の分岐・配列・await境界が変わったら、入力台帳、代役の契約、観測点と破壊箇所を見直す。

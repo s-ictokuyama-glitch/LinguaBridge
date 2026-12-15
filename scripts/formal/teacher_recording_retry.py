@@ -18,7 +18,7 @@ import threading
 import time
 from unittest.mock import patch
 
-SYNC_COMMIT = "69d06dfddfd1d36afd6f09e0cf45b4b95de08956"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 ROOT = Path(__file__).resolve().parents[2]
 BRIDGE = Path(__file__).with_suffix(".cjs")
 

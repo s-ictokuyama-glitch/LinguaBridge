@@ -42,7 +42,7 @@ uv run --python 3.12.10 --no-project --with playwright==1.64.1 python -X utf8 -B
 
 ```powershell
 .venv/Scripts/python.exe -X utf8 -B scripts/formal/lesson_liveness_real.py --json .audit/lesson-liveness-real.json --screens .audit/lesson-liveness-real-screens.json
-.venv/Scripts/python.exe -X utf8 -B scripts/formal/lesson_liveness_view.py .audit/lesson-liveness-real-screens.json --json .audit/lesson-liveness-real-view.json
+.venv/Scripts/python.exe -X utf8 -B scripts/formal/lesson_liveness_view.py .audit/lesson-liveness-real-screens.json --mutation-check --json .audit/lesson-liveness-real-view.json
 ```
 
 `create_app` の未注入経路でASR・MTを別プロセスに構築し、同じPipelineとモデルで翻訳キャッシュを無効にして32回処理する。
@@ -51,7 +51,7 @@ uv run --python 3.12.10 --no-project --with playwright==1.64.1 python -X utf8 -B
 
 ## 実装との同期を確認する
 
-最終同期コミットは `4efcb9f6edd2b1e39aea9c173d9b8b29870861f1`。
+最終同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する処理 |
 |---|---|
@@ -66,7 +66,7 @@ uv run --python 3.12.10 --no-project --with playwright==1.64.1 python -X utf8 -B
 | `web/index.html`、`web/student.js`、`web/caption-recovery.js` | 別コマンドで実行する受信とDOM表示 |
 
 ```powershell
-git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server/pipeline.py server/caption_delivery.py server/audio server/asr_backlog.py server/inference.py server/turn/assembler.py server/caption_history.py server/mt/cache.py server/roster.py server/delivery.py server/config.py server/main.py server/engines.py server/inference_process.py server/asr/haas_onnx_engine.py server/mt/hymt_engine.py config.yaml web/index.html web/student.js web/caption-recovery.js
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server/pipeline.py server/caption_delivery.py server/audio server/asr_backlog.py server/inference.py server/turn/assembler.py server/caption_history.py server/mt/cache.py server/roster.py server/delivery.py server/config.py server/main.py server/engines.py server/inference_process.py server/asr/haas_onnx_engine.py server/mt/hymt_engine.py config.yaml web/index.html web/student.js web/caption-recovery.js
 ```
 
 実行順序、await境界、容量、失敗時の処理単位が変わったら、操作列と期待値を見直す。

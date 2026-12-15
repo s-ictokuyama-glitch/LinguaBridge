@@ -54,7 +54,7 @@ VAD やモデルの切替後、または実際の音声でだけ翻訳が再開�
 
 ## 実装との同期
 
-同期コミットは `11deec4a2877913d210351e83b57d6134ca20858`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 変更時に照合する処理 |
 |---|---|
@@ -67,7 +67,7 @@ VAD やモデルの切替後、または実際の音声でだけ翻訳が再開�
 | `server/main.py`、`server/engines.py`、`server/inference_process.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py`、`scripts/formal/{lesson_liveness_real,lesson_endurance}.py` | 実モデル照合の `create_app`、推論プロセス、受信Socketと子プロセス終了判定 |
 
 ```powershell
-git diff 11deec4a2877913d210351e83b57d6134ca20858 -- config.yaml server scripts/formal/lesson_liveness.py scripts/formal/lesson_liveness_real.py scripts/formal/lesson_endurance.py scripts/make_fixture_audio.ps1
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- config.yaml server scripts/formal/lesson_liveness.py scripts/formal/lesson_liveness_real.py scripts/formal/lesson_endurance.py scripts/make_fixture_audio.ps1
 ```
 
 入力粒度、ASR が容量を解放する時点、通知抑制、Turn 境界、字幕形式の変更を確認する。意図した契約変更なら根拠とともに入力台帳と破壊箇所を更新する。実装との対応、全探索、破壊の検出、復元後の一致を確認してから同期コミットを進める。未検証の変更が重なった場合は `/maintain-formal-verification-skill` を使う。

@@ -13,6 +13,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import traceback
 from unittest.mock import patch
 
 import numpy as np
@@ -218,7 +219,8 @@ async def run_case(browser, case, web_dir, real, models, inputs):
         stack.enter_context(patch("server.main.WEB_DIR", web_dir))
         app = create_app(config, Publication(config.server), **engines)
         listeners = await stack.enter_async_context(start_listeners(
-            app, [ListenerSpec("127.0.0.1", 0, lifespan=True)], install_signals=False))
+            app, [ListenerSpec("127.0.0.1", 0, lifespan=True)], install_signals=False,
+            before_shutdown=app.state.lesson.shutdown))
         await asyncio.wait_for(app.state.pipeline._warmup_task, 180)
         if not app.state.pipeline.ready:
             raise RuntimeError("model preparation failed")
@@ -310,6 +312,7 @@ async def run(args):
                     report["mutations"] = await mutations(browser, report)
                     report["restored_matches"] = True
                 except Exception as error:
+                    traceback.print_exc()
                     report.update(search_status=report["status"], status="ERROR", error=str(error))
             return report
         finally:
@@ -332,6 +335,7 @@ if __name__ == "__main__":
     try:
         report = event_loop.run(run(args))
     except Exception as error:
+        traceback.print_exc()
         report = dict(status="ERROR", error=f"{type(error).__name__}: {error}")
     output = json.dumps(report, ensure_ascii=False, indent=2)
     if args.json:

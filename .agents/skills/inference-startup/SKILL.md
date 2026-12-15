@@ -20,7 +20,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 同じ依存がある場合は `.venv/Scripts/python.exe` でも実行できる。
 Windows の制限環境で `socket.socketpair` の初期化が停止したら、実行権限を確認して同じコマンドを再実行する。これは製品の反例ではない。
 
-終了コードと JSON の `status` を両方確認する。
+終了コードと JSON の `status` を両方確認する。実プロセスの再生成は要求ごとに1秒の期限がある。他の推論試験と同時に動かして正常対照や復元後の発話が欠けた場合は、最初の出力を保存し、同じ期限で単独実行する。子の回収、次の要求の到着と実際の推論呼出しをそれぞれ確認する。
 [基準結果](../../../scripts/formal/inference_startup_baseline.json) と [検証範囲・反例](../../../scripts/formal/inference_startup.md) を照合する。
 `bounded` は60ケース、`native` は全8ケースの `PASS` を確認する。準備を解放する4対照は同じPIDを再利用し、解放しない4ケースは `reaped_without_new_requests: true` と後続ID 3・4の英中字幕を確認する。全8ケースで `pipeline_stop_returned` と `all_children_reaped` を確認する。
 `mutations` は破壊4種の `detected: true` と `restored: PASS` を確認する。準備期限の無効化は4条件すべてで `startup_recovery` 違反を検出する。破壊は一時コピーにだけ適用する。
@@ -41,7 +41,7 @@ Traceback、外側監視の期限超過、破壊箇所の置換不一致、結�
 
 ## 実装との同期を確認する
 
-最終同期コミットは `4efcb9f6edd2b1e39aea9c173d9b8b29870861f1`。
+最終同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 確認する契約 |
 |---|---|
@@ -55,7 +55,7 @@ Traceback、外側監視の期限超過、破壊箇所の置換不一致、結�
 | `scripts/formal/lesson_endurance.py` | 再利用する `pid_exists` のOS上の生存確認 |
 
 ```powershell
-git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server/inference_process.py server/inference.py server/pipeline.py server/caption_delivery.py server/main.py server/engines.py server/config.py config.yaml scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server/inference_process.py server/inference.py server/pipeline.py server/caption_delivery.py server/main.py server/engines.py server/config.py config.yaml scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
 ```
 
 世代の所有権、準備待ちの共有、await 境界、期限の起点、取消し、子プロセス回収との対応を確認する。

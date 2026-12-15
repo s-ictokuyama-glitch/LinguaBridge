@@ -11,7 +11,7 @@ description: 先生ページの再読み込み、別タブへの交代、同じ�
 
 ## 全探索を実行する
 
-Windows の Microsoft Edge と Python 3.12.10 を使う。リポジトリ直下で次を実行する。検証時は Edge 158.0.4370.33、Playwright 1.64.1。結果の `browser` に実行時の版を記録する。
+Windows の Microsoft Edge と Python 3.12.10 を使う。リポジトリ直下で次を実行する。検証時は Edge 159.0.4402.55、Playwright 1.64.1。結果の `browser` に実行時の版を記録する。
 
 ```powershell
 uv run --python 3.12.10 --no-project --with-requirements scripts/formal/teacher_page_rejoin_requirements.txt python -X utf8 -B scripts/formal/teacher_page_rejoin.py --mutation-check --json .audit/teacher-page-rejoin.json
@@ -64,19 +64,20 @@ Silero、Haas ONNX int8、Hy-MT2 と Playwright が入った開発環境を使�
 
 ## 実装との同期
 
-下のコマンドは、検証済みの `web/teacher.js` を追加したコミットを現在の履歴から探す。squash マージ後も同じファイル内容を使って差分を確認できる。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合点 |
 |---|---|
 | `web/teacher.js` の `connect`、`handleMessage`、`applySessionState`、`setButtons`、`microphone.ensureReady`、`replaceAudioWorklet` と `web/audio-worklet.js` の `process` | 再参加の通知順、マイクを取得する操作、送信される有音PCM |
-| `server/main.py` の `create_app`、`server/connection.py` の `handling`・`receive`、`server/lesson.py` の `join`・`leave`・`control`、`server/roster.py` の `add` | 実WSの切断と先生交代、手動停止・自動再開 |
+| `server/main.py` の `create_app`・`_serve`、`server/serving.py` の `start_listeners`、`server/connection.py` の `handling`・`receive`、`server/lesson.py` の `join`・`leave`・`control`・`shutdown`、`server/roster.py` の `add` | 実WSの切断と先生交代、手動停止・自動再開 |
 | `server/pipeline.py` の `feed_audio`・`drain`、`server/caption_delivery.py` の `publish`・`_mt_worker`、`web/student.js` の `handleMessage`・`showCaption` | 発話確定、英中への配信、各生徒のカード順・内容 |
 | `config.yaml`、`scripts/formal/teacher_page_rejoin.py`、`teacher_rejoin_media.js`、`scripts/qa_teacher_capture.js` | 出荷構成、操作集合、仮想マイクの再生完了と観測位置 |
 
 ```powershell
-$rejoinBaseline = git log --reverse --format=%H --find-object=f9452cd91704fdedc34d787f9c5fb03a47441732 -- web/teacher.js | Select-Object -First 1
-git diff $rejoinBaseline -- config.yaml web server
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- config.yaml web server
 ```
+
+終了時は本番の `_serve` と同じく `before_shutdown` で `Lesson.shutdown` を待つ。`ERROR` のときは標準エラーのトレースで、参加・発話中の失敗とリスナー停止中の例外を切り分ける。
 
 再参加の通知やボタン操作が変わったら、入力を送れる時点と有効な操作を製品コードで確かめる。意図した契約変更は操作・期待値・破壊検出に反映する。10通りと破壊検出・復元、実モデルの対照と反例を再照合してから同期コミットを進める。未照合の変更が溜まったら `/maintain-formal-verification-skill` を使う。
 

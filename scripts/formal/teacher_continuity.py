@@ -21,7 +21,7 @@ from lesson_liveness import Socket, Violation, callbacks
 from morph_lesson import Fragment, LessonCase
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "7c6d2ba2deb734f69e15661b4d61fd4e35867380"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 JOIN_CODE = "4831"
 TEACHER_CODE = "604831"
 OPERATIONS = ("clause", "disconnect", "rejoin", "pause", "start", "asr", "mt", "paused_pcm")

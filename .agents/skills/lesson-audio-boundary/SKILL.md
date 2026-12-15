@@ -62,7 +62,7 @@ Python で有限のPCM列を列挙して実際の `Connection.receive` に入力
 
 ## 実装との同期
 
-差分照合の起点は `009ce938301e8fc37fb908bce249d3cda1d50c70`。音声状態の初期化を共通化した `server/audio/vad.py` の検証済み Git blob は `fed452fd2034d739a8cb57f4d14ec66aa28e01e6`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する処理 |
 |---|---|
@@ -71,12 +71,11 @@ Python で有限のPCM列を列挙して実際の `Connection.receive` に入力
 | `server/audio/{ingest,vad}.py` | `pcm16_from_bytes`、`SileroVAD.is_speech` の判定単位、`VoiceSegmenter` の開始待ち・端数・プリロール、`flush` と `reset` の音声状態と時刻 |
 | `server/pipeline.py`、`server/asr_backlog.py`、`server/turn/` | `feed_audio`、`flush_audio`、`_asr_worker`、`drain`、Turn確定と音声の順序 |
 | `server/caption_{delivery,history}.py`、`server/{roster,delivery}.py`、`server/mt/cache.py` | 確定発話の採番、言語ごとのジョブ、字幕送信、キャッシュ |
-| `server/{main,inference,inference_process}.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py` | `create_app` が選ぶ出荷モデルと子プロセスへの入力 |
+| `server/{main,engines,inference,inference_process}.py`、`server/asr/haas_onnx_engine.py`、`server/mt/hymt_engine.py` | `create_app` が選ぶ出荷モデルと子プロセスへの入力 |
 | `scripts/formal/{lesson_liveness,silero_contract,lesson_liveness_real}.py` | Socket、識別用MT、ONNX代役の注入箇所と実モデルの観測 |
 
 ```powershell
-git diff 009ce938301e8fc37fb908bce249d3cda1d50c70 -- config.yaml web/audio-worklet.js server scripts/formal scripts/make_fixture_audio.ps1
-git hash-object server/audio/vad.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- config.yaml web/audio-worklet.js server scripts/formal scripts/make_fixture_audio.ps1
 ```
 
 対象が変わったら、パケット境界と開始条件を実装に照合する。反例が新しく出たら手順と入力を残し、製品の修正は別途扱う。意図した契約変更なら入力台帳・期待値・破壊箇所をそろえる。実装との対応、全探索、破壊検出と復元、実モデル照合を確認してから同期コミットを進める。変更が溜まった場合は `/maintain-formal-verification-skill` を使う。

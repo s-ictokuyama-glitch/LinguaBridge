@@ -12,7 +12,7 @@ description: 先生ページの開始・一時停止・音声処理休止・マ�
 
 ## 全探索と50分入力を実行する
 
-リポジトリ直下でNode.js 24.22.1、Python 3.12.10と固定依存を使う。
+リポジトリ直下でNode.js 24.22.3、Python 3.12.10と固定依存を使う。
 
 ```powershell
 uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirements.txt python -X utf8 -B scripts/formal/teacher_audio.py --mutation-check --json .audit/teacher-audio.json
@@ -53,7 +53,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/school_a
 
 ## 実装との同期を確認する
 
-同期コミットは `2f2dfabdab91bee84266ee60465fefd6102e2acf`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する契約 |
 |---|---|
@@ -64,10 +64,10 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/school_a
 | `server/audio`、`server/asr_backlog.py`、`server/inference.py`、`server/turn` | energy VAD、simple Turn、制御Executorによる完了と待ち行列 |
 | `server/roster.py`、`server/delivery.py`、`server/caption_history.py`、`server/mt/cache.py`、`server/config.py` | 受信者、送信、履歴、キャッシュ、設定 |
 | `scripts/formal/lesson_liveness.py`、`scripts/formal/lesson_endurance.py` | 再利用するScenario、決定的計算、Clock、TimedExecutor、callback処理 |
-| `scripts/qa_native_browser.py`、`scripts/qa_teacher_capture.js`、`scripts/qa_browser.py`、`tests/conftest.py`、`tests/helpers.py`、`server/main.py`、`web/student.js` | 別コマンドの実サーバー起動・合成機器・字幕観測 |
+| `scripts/qa_native_browser.py`、`scripts/qa_teacher_capture.js`、`scripts/qa_browser.py`、`tests/helpers.py`、`server/main.py`、`web/student.js` | 別コマンドの実サーバー起動・合成機器・字幕観測 |
 
 ```powershell
-git diff 2f2dfabdab91bee84266ee60465fefd6102e2acf -- web/teacher.js web/audio-worklet.js server scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py scripts/qa_native_browser.py scripts/qa_teacher_capture.js scripts/qa_browser.py tests/conftest.py tests/helpers.py web/student.js
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- web/teacher.js web/audio-worklet.js server scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py scripts/qa_native_browser.py scripts/qa_teacher_capture.js scripts/qa_browser.py tests/helpers.py web/student.js
 ```
 
 メディア状態・クリック処理・await境界が変わったら操作の合法性と代役を照合する。実ブラウザーとの一致、全探索、正常50分入力、破壊検出と復元を確認した後だけ、この同期コミット、Pythonの `SYNC_COMMIT`、基準結果を更新する。同期先は検証した対象ファイルと同じ内容を持つ基のブランチの履歴から選ぶ。未確認の変更が溜まった場合は `/maintain-formal-verification-skill` を使う。

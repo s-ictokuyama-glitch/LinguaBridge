@@ -26,7 +26,7 @@ ENDING = "体積が増えます。"
 FOLLOWING = "次は実験です。"
 WORDS = {1000: CLAUSE, 2000: ENDING, 3000: FOLLOWING}
 NOISE = 500
-CASES = list(product(range(15, 33), range(4)))
+CASES = [*product(range(15, 33), range(4)), (16, 3, 500), (16, 3, 512)]
 
 
 class Recognition:
@@ -46,7 +46,10 @@ class Recognition:
         return ASRResult(text)
 
 
-async def inspect_case(config, before, burst):
+async def inspect_case(config, before, burst, force_ms=1000):
+    config = config.model_copy(deep=True)
+    config.turn.morph.force_silence_ms = force_ms
+    deadline = (force_ms + 31) // 32
     roster = Roster(config.limits)
     asr = Recognition()
     with model_scope(FrameScores()):
@@ -93,7 +96,7 @@ async def inspect_case(config, before, burst):
         await pipeline.set_accepting_audio(True)
         await feed(1000, 3)
         await feed(0, before)
-        await checkpoint("before_burst", [CLAUSE] if before >= 16 else [], [CLAUSE] if before == 32 else [])
+        await checkpoint("before_burst", [CLAUSE] if before >= 16 else [], [CLAUSE] if before >= deadline else [])
 
         await feed(2000 if burst == 3 else NOISE, burst)
         quiet_fed = 0
@@ -101,13 +104,17 @@ async def inspect_case(config, before, burst):
             quiet_fed = 31 - before - burst
             await feed(0, quiet_fed)
             await checkpoint("before_deadline", [CLAUSE], [])
+        if before < deadline and burst in (1, 2):
+            await feed(0, 31 - quiet_fed)
+            quiet_fed = 31
+            await checkpoint("before_restarted_deadline", [CLAUSE], [])
         await feed(0, 32 - quiet_fed)
         calls = [CLAUSE]
         turns = [CLAUSE]
         if burst == 3:
             # At 15 frames both words share one segment; at 32 the first turn has already closed.
             calls = [CLAUSE + ENDING] if before == 15 else [CLAUSE, ENDING]
-            turns = [CLAUSE, ENDING] if before == 32 else [CLAUSE + ENDING]
+            turns = [CLAUSE, ENDING] if before >= deadline else [CLAUSE + ENDING]
         await checkpoint("after_silence", calls, turns)
 
         await feed(3000, 3)
@@ -115,7 +122,8 @@ async def inspect_case(config, before, burst):
         await checkpoint("following", [*calls, FOLLOWING], [*turns, FOLLOWING])
     finally:
         await pipeline.stop()
-    return dict(status="FAIL" if differences else "PASS", case=[before, burst],
+    case = [before, burst] if force_ms == 1000 else [before, burst, force_ms]
+    return dict(status="FAIL" if differences else "PASS", case=case,
                 differences=differences, observed=observed)
 
 
@@ -130,12 +138,12 @@ async def search(cases):
         raise ValueError("review the silence and speech bounds against config.yaml")
     failures = []
     first = None
-    for before, burst in cases:
-        result = await asyncio.wait_for(inspect_case(config, before, burst), timeout=15)
+    for case in cases:
+        result = await asyncio.wait_for(inspect_case(config, *case), timeout=15)
         if len(cases) == 1:
             return result
         if result["status"] == "FAIL":
-            failures.append([before, burst])
+            failures.append(list(case))
             if first is None:
                 first = result
     return dict(status="FAIL" if failures else "PASS", cases=len(cases),
@@ -146,14 +154,15 @@ async def search(cases):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--case", nargs=2, type=int, metavar=("BEFORE", "BURST"))
+    group.add_argument("--case", nargs="+", type=int, metavar="N",
+                       help="BEFORE BURST, or 16 3 FORCE_MS for coincident deadlines")
     group.add_argument("--mutation-check", action="store_true")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     cases = CASES
     if args.case:
         if tuple(args.case) not in CASES:
-            parser.error("choose 15..32 frames of initial silence and 0..3 burst frames")
+            parser.error("choose 15..32 and 0..3 frames, or 16 3 with 500 or 512 ms")
         cases = [tuple(args.case)]
     report = {}
     try:

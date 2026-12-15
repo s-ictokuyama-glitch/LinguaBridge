@@ -52,7 +52,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 
 ## 実装との同期を確認する
 
-同期コミットは `c7d3851dfb2327db6e9574325b7d957a4c4f2216`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 照合する契約 |
 |---|---|
@@ -66,7 +66,7 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 | `scripts/formal/morph_lesson.py`、`scripts/formal/lesson_liveness.py`、`scripts/formal/lesson_endurance.py` | 再利用する期待発話、比較、排出、Executor、Socket、仮想時計 |
 
 ```powershell
-git diff c7d3851dfb2327db6e9574325b7d957a4c4f2216 -- server config.yaml requirements.txt scripts/formal/morph_lesson.py scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server config.yaml requirements.txt scripts/formal/morph_lesson.py scripts/formal/lesson_liveness.py scripts/formal/lesson_endurance.py
 ```
 
 状態・入力仕様・容量・await・確定条件が変わったら、期待値と故障注入を見直す。実装との対応、全探索、50分2構成、破壊検出と復元、本物ONNX照合を確認した後だけ同期コミット、検証器の `SYNC_COMMIT`、基準結果を更新する。同期先には対象コードと同じ内容を持つ基のブランチのコミットを使い、新規cloneで解決できることを確認する。未確認の変更が溜まったら `/maintain-formal-verification-skill` を使う。

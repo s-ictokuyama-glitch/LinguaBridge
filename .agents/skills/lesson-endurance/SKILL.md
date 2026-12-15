@@ -18,7 +18,8 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 
 同じ依存がある場合は `.venv/Scripts/python.exe` でも実行できる。
 Windowsの制限環境でasyncioの初期化が停止した場合は、実行権限を確認して再実行する。
-正の期限6ケース、3000秒の8構成、実プロセス4ケース、5破壊の `detected: true` と `restored: PASS` を確認する。
+正の期限6ケース、3000秒の8構成、実プロセス4ケース、6破壊の `detected: true` と `restored: PASS` を確認する。
+仮想時計の1秒時点では、Future を完了させても呼出側はまだ復帰していない。両順序で `InferenceTimedOut` を要求する。`double_deadline` と `accept_at_deadline` はそれぞれ期限を2倍、50 ms延長して `positive_deadline` の違反を確かめる。
 `--quick` は3000秒の1構成だけ、`--controlled-only` は実プロセスを省く。変更後の最終判定には既定の全ケースを使う。
 
 [基準結果](../../../scripts/formal/lesson_endurance_baseline.json)は終了コード0、全体 `PASS` である。
@@ -60,11 +61,11 @@ $report = Join-Path $run $manifest.primary_report
 
 ## 実装と同期する
 
-最終同期コミットは `4efcb9f6edd2b1e39aea9c173d9b8b29870861f1`。
+最終同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 対応する処理 |
 |---|---|
-| `server/inference.py` | 注入するスレッド経路の期限、標準Future、Executor、stopと共通の停止待機 |
+| `server/inference.py` | 注入するスレッド経路の `asyncio.timeout` と `deadline.expired()` による期限判定、標準Future、Executor、stopと共通の停止待機 |
 | `server/engines.py`、`server/main.py`、`server/inference_process.py` | 本番のモデル構築、プロセス世代、期限切れ後の再生成と停止時の回収 |
 | `server/pipeline.py` | start、warmup、feed_audio、ASR worker、確定発話、stop、統計 |
 | `server/audio/ingest.py`、`server/audio/vad.py`、`server/asr_backlog.py`、`server/turn/assembler.py` | PCM変換、分割、音声容量、Turn確定 |
@@ -75,7 +76,7 @@ $report = Join-Path $run $manifest.primary_report
 | `scripts/replay_client.py`、`scripts/acceptance.py`、`scripts/performance_evidence.py` | 実時間の入力・計測・受け入れ・証拠照合。別コマンド |
 
 ```powershell
-git diff 4efcb9f6edd2b1e39aea9c173d9b8b29870861f1 -- server config.yaml scripts/formal/lesson_liveness.py scripts/replay_client.py scripts/acceptance.py scripts/performance_evidence.py
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- server config.yaml scripts/formal/lesson_liveness.py scripts/replay_client.py scripts/acceptance.py scripts/performance_evidence.py tests/unit/test_inference.py
 ```
 
 対応するawait、時計、完了・取消し、保持先、計測フィールドが変わったら検証側との一致を見直す。

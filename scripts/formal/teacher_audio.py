@@ -15,7 +15,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "2f2dfabdab91bee84266ee60465fefd6102e2acf"
+SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
 CAPTURE = Path(__file__).with_suffix(".cjs")
 
 

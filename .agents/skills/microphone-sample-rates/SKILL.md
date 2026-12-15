@@ -49,7 +49,7 @@ Node.jsで製品のJavaScriptを読み込み、先生の開始操作からソケ
 
 ## コードとの対応を更新する
 
-同期コミットは `c54869f005478e8dc4f2766d5da32baa2402efea`。
+同期コミットは `9a094d023d035a61709f5a139b360b1ef9741c52`。
 
 | 対象 | 検査と照合する処理 |
 |---|---|
@@ -60,7 +60,7 @@ Node.jsで製品のJavaScriptを読み込み、先生の開始操作からソケ
 | `scripts/formal/`、`scripts/make_fixture_audio.ps1` | `teacher_audio.cjs` のページとマイク代役、`teacher_audio.py` の授業再生、`lesson_liveness` と `lesson_endurance` の期待字幕・仮想時計、`classroom_language_demand.start_lesson` と `lesson_audio_boundary_real.read_fixture`。 |
 
 ```powershell
-git diff c54869f005478e8dc4f2766d5da32baa2402efea -- web/audio-worklet.js web/teacher.js server config.yaml scripts/formal scripts/make_fixture_audio.ps1
+git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- web/audio-worklet.js web/teacher.js server config.yaml scripts/formal scripts/make_fixture_audio.ps1
 ```
 
 機器レート、補間の定義やパケット長が意図して変わった場合は、実装と入力時刻の契約を読んでから、整数の期待式、境界、許容差、破壊例を合わせる。全探索・破壊・元実装の再実行と出荷モデルでの照合を確認した後にだけ同期コミットと基準値を進める。未照合の変更が重なった場合は `/maintain-formal-verification-skill` を使う。
