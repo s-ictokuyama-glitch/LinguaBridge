@@ -223,6 +223,38 @@ def test_abandoned_startup_expires_without_new_requests(tmp_path, cancel_waiter)
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("operation", ["recovered", "hang-recovered"])
+def test_first_request_after_startup_expiry_keeps_its_inference_budget(tmp_path, operation):
+    async def scenario():
+        factory = partial(ProbeEngine, tmp_path, slow_start=True)
+        engine = factory()
+        runner = ProcessInferenceRunner(engine, factory, startup_timeout_s=1.5)
+        try:
+            assert isinstance(await runner.run(engine.warmup, timeout=0.1), InferenceTimedOut)
+            marker = tmp_path / "entered-startup"
+            await wait_for(marker.exists)
+            old_pid = int(marker.read_text())
+            await wait_for(lambda: not psutil.pid_exists(old_pid))
+            marker.unlink()
+            task = asyncio.create_task(runner.run(partial(engine.translate, operation, "zh"), timeout=0.2))
+            await wait_for(marker.exists)
+            await asyncio.sleep(0.3)
+            (tmp_path / "release-startup").touch()
+            result = await asyncio.wait_for(task, 2)
+            if operation == "hang-recovered":
+                assert isinstance(result, InferenceTimedOut)
+                assert (tmp_path / "entered-hang-recovered").exists()
+                assert_reaped(tmp_path)
+            else:
+                assert isinstance(result, InferenceSucceeded)
+                assert result.value == (int(marker.read_text()), operation, "zh")
+        finally:
+            await runner.aclose()
+        assert_reaped(tmp_path)
+
+    asyncio.run(scenario())
+
+
 def test_later_waiter_cannot_reset_startup_budget(tmp_path):
     async def scenario():
         factory = partial(ProbeEngine, tmp_path, slow_start=True)
