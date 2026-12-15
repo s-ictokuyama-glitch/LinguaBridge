@@ -302,6 +302,73 @@ def check_dom_and_i18n(web_dir: Path) -> list[str]:
     return errors
 
 
+def check_form_control_labels(web_dir: Path) -> list[str]:
+    """HTML の入力・選択要素すべてにアクセシブルなラベルがあることを検査する。"""
+    errors: list[str] = []
+    for name in ("index.html", "teacher.html"):
+        path = web_dir / name
+        if not path.is_file():
+            continue
+        html = _strip_comments(path.read_text(encoding="utf-8"), ".html")
+        for_ids = set(re.findall(r'<label\b[^>]*\bfor="([^"]+)"', html, re.I))
+        # Strip controls nested inside <label>...</label> before checking standalone controls
+        without_wrapped = re.sub(r"<label\b[^>]*>.*?</label>", "", html, flags=re.S | re.I)
+        for m in re.finditer(r"<(input|select|textarea)\b([^>]*)>", without_wrapped, re.I):
+            tag, attrs = m.group(1).lower(), m.group(2)
+            if re.search(r'\btype\s*=\s*"hidden"', attrs, re.I):
+                continue
+            has_aria = bool(re.search(r'\b(?:aria-label|aria-labelledby)\s*=\s*"[^"]+"', attrs, re.I))
+            id_m = re.search(r'\bid\s*=\s*"([^"]+)"', attrs, re.I)
+            elem_id = id_m.group(1) if id_m else ""
+            if not has_aria and elem_id not in for_ids:
+                ident = f"#{elem_id}" if elem_id else f"<{tag}>"
+                errors.append(
+                    f"web/{name}: form control {ident} lacks accessible label "
+                    f"(add <label for=\"{elem_id or '...'}\">, wrap in <label>, or add aria-label)"
+                )
+    return errors
+
+
+def check_web_xss_safety(web_dir: Path) -> list[str]:
+    """自前 JS (web/*.js) で innerHTML / outerHTML / insertAdjacentHTML を禁止する。"""
+    errors: list[str] = []
+    sink_re = re.compile(r"\.(?:innerHTML|outerHTML)\s*=|\.insertAdjacentHTML\s*\(")
+    for path in sorted(web_dir.glob("*.js")):
+        cleaned = _strip_comments(path.read_text(encoding="utf-8"), ".js")
+        if sink_re.search(cleaned):
+            errors.append(
+                f"web/{path.name}: HTML injection sink (.innerHTML/.outerHTML/.insertAdjacentHTML) is forbidden; "
+                f"use textContent or DOM APIs instead"
+            )
+    return errors
+
+
+def check_markdown_links(root: Path) -> list[str]:
+    """残存エージェント向けドキュメント内の相対 Markdown リンク切れを検査する。"""
+    errors: list[str] = []
+    docs = [p for p in (root / "AGENTS.md", root / "CONTEXT.md") if p.is_file()]
+    adr_dir = root / "docs" / "adr"
+    if adr_dir.is_dir():
+        docs.extend(sorted(adr_dir.glob("*.md")))
+    link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+    for doc in docs:
+        text = doc.read_text(encoding="utf-8")
+        for m in link_re.finditer(text):
+            target = m.group(1).strip()
+            if not target or target.startswith(("http://", "https://", "#", "mailto:")):
+                continue
+            rel_part = target.split("#", 1)[0]
+            if not rel_part:
+                continue
+            resolved = (doc.parent / rel_part).resolve()
+            if not resolved.exists():
+                errors.append(
+                    f"{doc.relative_to(root).as_posix()}: broken relative link '{target}' "
+                    f"(remove link or point to an existing file)"
+                )
+    return errors
+
+
 def all_violations(root: Path = ROOT) -> list[str]:
     web_dir = root / "web"
     return [
@@ -309,6 +376,9 @@ def all_violations(root: Path = ROOT) -> list[str]:
         *check_local_only_assets(web_dir),
         *check_signage_contract(web_dir),
         *check_dom_and_i18n(web_dir),
+        *check_form_control_labels(web_dir),
+        *check_web_xss_safety(web_dir),
+        *check_markdown_links(root),
         *registry_violations(root),
     ]
 

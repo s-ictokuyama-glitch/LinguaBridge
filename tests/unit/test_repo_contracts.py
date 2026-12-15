@@ -9,9 +9,12 @@ from pathlib import Path
 from scripts.check_repo_contracts import (
     ROOT,
     check_dom_and_i18n,
+    check_form_control_labels,
     check_local_only_assets,
+    check_markdown_links,
     check_signage_contract,
     check_web_terminology,
+    check_web_xss_safety,
 )
 from scripts.formal.run import CHECKS, FormalCheck, checks_for_paths, registry_violations
 
@@ -93,6 +96,34 @@ class RepositoryContracts(unittest.TestCase):
             errors = check_dom_and_i18n(web)
             self.assertTrue(any("#cards" in e for e in errors), errors)
             self.assertTrue(any("nonexistent_key" in e for e in errors), errors)
+
+    def test_form_control_labels_and_xss_safety(self):
+        self.assertEqual(check_form_control_labels(ROOT / "web"), [])
+        self.assertEqual(check_web_xss_safety(ROOT / "web"), [])
+        with tempfile.TemporaryDirectory() as folder:
+            web = _copy_web(Path(folder))
+            teacher = web / "teacher.html"
+            teacher.write_text(
+                teacher.read_text(encoding="utf-8") + '\n<input id="orphan-input" type="text">\n',
+                encoding="utf-8",
+            )
+            student_js = web / "student.js"
+            student_js.write_text(
+                student_js.read_text(encoding="utf-8") + "\ndocument.body.innerHTML = msg.text;\n",
+                encoding="utf-8",
+            )
+            label_errs = check_form_control_labels(web)
+            xss_errs = check_web_xss_safety(web)
+            self.assertTrue(any("#orphan-input" in e for e in label_errs), label_errs)
+            self.assertTrue(any("student.js" in e and "innerHTML" in e for e in xss_errs), xss_errs)
+
+    def test_agent_doc_markdown_links_resolve(self):
+        self.assertEqual(check_markdown_links(ROOT), [])
+        with tempfile.TemporaryDirectory() as folder:
+            tmp = Path(folder)
+            (tmp / "AGENTS.md").write_text("See [missing](docs/missing.md)\n", encoding="utf-8")
+            errs = check_markdown_links(tmp)
+            self.assertTrue(any("docs/missing.md" in e for e in errs), errs)
 
     def test_formal_registry_is_valid_and_routes_changed_files(self):
         self.assertEqual(registry_violations(ROOT), [])
