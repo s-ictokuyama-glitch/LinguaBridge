@@ -85,7 +85,9 @@ class _Server(uvicorn.Server):
 
     async def _shutdown_connections(self) -> None:
         for connection in list(self.server_state.connections):
-            connection.shutdown()
+            # WebSocket の Close 送信後も connection_lost までは登録が残る。
+            if not connection.transport.is_closing():
+                connection.shutdown()
         try:
             async with asyncio.timeout(GRACEFUL_SHUTDOWN_S):
                 await self._wait_tasks_to_complete()

@@ -78,6 +78,7 @@ git diff 9a094d023d035a61709f5a139b360b1ef9741c52 -- config.yaml web server
 ```
 
 終了時は本番の `_serve` と同じく `before_shutdown` で `Lesson.shutdown` を待つ。`ERROR` のときは標準エラーのトレースで、参加・発話中の失敗とリスナー停止中の例外を切り分ける。
+切断と停止の競合は `.venv/Scripts/python.exe -m pytest -q tests/integration/test_serving.py -k preserves_peer_close` で再現する。先に切断した接続の終了コード1000を保ち、開いていた別の接続は1012で閉じ、両方を回収する。
 
 再参加の通知やボタン操作が変わったら、入力を送れる時点と有効な操作を製品コードで確かめる。意図した契約変更は操作・期待値・破壊検出に反映する。10通りと破壊検出・復元、実モデルの対照と反例を再照合してから同期コミットを進める。未照合の変更が溜まったら `/maintain-formal-verification-skill` を使う。
 

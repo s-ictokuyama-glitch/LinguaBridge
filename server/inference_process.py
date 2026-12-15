@@ -119,6 +119,7 @@ class _Generation:
     startup: asyncio.Task[InferenceFailed | None] | None = None
     request: asyncio.Task[_Reply] | None = None
     cleanup: asyncio.Task[None] | None = None
+    startup_expired: bool = False
 
 
 class ProcessInferenceRunner:
@@ -152,10 +153,12 @@ class ProcessInferenceRunner:
         return method, args
 
     async def _prepare(self, generation: _Generation, deadline: float) -> InferenceFailed | None:
+        budget = asyncio.timeout_at(deadline)
         try:
             if asyncio.get_running_loop().time() >= deadline:
+                generation.startup_expired = True
                 raise TimeoutError("inference startup deadline expired")
-            async with asyncio.timeout_at(deadline):
+            async with budget:
                 reply = await _receive(generation.connection)
             if reply.request_id != 0:
                 raise RuntimeError("unexpected inference startup response")
@@ -163,17 +166,22 @@ class ProcessInferenceRunner:
                 raise reply.error.exception()
             return None
         except Exception as error:
+            if budget.expired():
+                generation.startup_expired = True
             self._retire(generation)
             return InferenceFailed(error)
 
-    async def _get_generation(self) -> _Generation:
+    async def _get_generation(self) -> tuple[_Generation, float | None]:
         generation = self._generation
+        recovery_started = None
         if generation is not None and (
             generation.cleanup is not None
             or (generation.startup is not None and generation.startup.done() and not generation.process.is_alive())
         ):
             await asyncio.shield(self._retire(generation))
             self._generation = None
+            if generation.startup_expired:
+                recovery_started = asyncio.get_running_loop().time()
         if self._closed:
             raise RuntimeError("inference runner stopped")
         if self._generation is None:
@@ -194,7 +202,7 @@ class ProcessInferenceRunner:
                 raise
             finally:
                 child.close()
-        return self._generation
+        return self._generation, recovery_started
 
     def _retire(self, generation: _Generation) -> asyncio.Task[None]:
         if generation.cleanup is None:
@@ -233,9 +241,16 @@ class ProcessInferenceRunner:
             method, args = self._operation(operation)
             async with deadline:
                 async with self._gate:
-                    generation = await self._get_generation()
+                    generation, recovery_started = await self._get_generation()
                     assert generation.startup is not None
+                    expires = deadline.when()
+                    remaining = None
+                    if recovery_started is not None and expires is not None and expires > recovery_started:
+                        remaining = expires - recovery_started
+                        deadline.reschedule(None)
                     failure = await asyncio.shield(generation.startup)
+                    if remaining is not None:
+                        deadline.reschedule(asyncio.get_running_loop().time() + remaining)
                     if self._closed:
                         raise RuntimeError("inference runner stopped")
                     if failure is not None:
