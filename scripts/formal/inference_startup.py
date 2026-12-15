@@ -66,6 +66,9 @@ class Engine:
         record(self.directory, "warmup")
         if self.block_startup and self.phase == "warmup":
             block(self.directory, "startup")
+        elif self.phase == "warmup" and (self.directory / "startup-consumed").exists():
+            record(self.directory, "slow_recovery")
+            time.sleep(REQUEST_TIMEOUT)
 
     def transcribe(self, pcm, sample_rate):
         from server.asr.base import ASRResult

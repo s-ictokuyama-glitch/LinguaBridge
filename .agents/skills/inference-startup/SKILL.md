@@ -20,8 +20,8 @@ uv run --python 3.12.10 --no-project --with-requirements scripts/formal/requirem
 同じ依存がある場合は `.venv/Scripts/python.exe` でも実行できる。
 Windows の制限環境で `socket.socketpair` の初期化が停止したら、実行権限を確認して同じコマンドを再実行する。これは製品の反例ではない。
 
-終了コードと JSON の `status` を両方確認する。実プロセスの再生成は要求ごとに1秒の期限がある。他の推論試験と同時に動かして正常対照や復元後の発話が欠けた場合は、最初の出力を保存し、同じ期限で単独実行する。子の回収、次の要求の到着と実際の推論呼出しをそれぞれ確認する。
-[基準結果](../../../scripts/formal/inference_startup_baseline.json) と [検証範囲・反例](../../../scripts/formal/inference_startup.md) を照合する。
+終了コードと JSON の `status` を両方確認する。準備期限切れの子を回収し、次の子を作る要求では、再準備中だけ要求期限の残り時間を保つ。未解放の warmup 2条件では `requests` に `slow_recovery` があり、その後に同じPIDで発話3の認識または翻訳が始まることを確認する。字幕が欠けた場合は並行実行時の出力を保存し、子の回収、次の要求の到着と実際の推論呼出しをそれぞれ確認する。
+[前回同期時の基準結果](../../../scripts/formal/inference_startup_baseline.json) は再準備の遅延を追加する前の記録。追加条件は [準備期限切れ直後の発話](../../../scripts/formal/inference_startup.md#準備期限切れ直後の発話) と照合する。
 `bounded` は60ケース、`native` は全8ケースの `PASS` を確認する。準備を解放する4対照は同じPIDを再利用し、解放しない4ケースは `reaped_without_new_requests: true` と後続ID 3・4の英中字幕を確認する。全8ケースで `pipeline_stop_returned` と `all_children_reaped` を確認する。
 `mutations` は破壊4種の `detected: true` と `restored: PASS` を確認する。準備期限の無効化は4条件すべてで `startup_recovery` 違反を検出する。破壊は一時コピーにだけ適用する。
 Traceback、外側監視の期限超過、破壊箇所の置換不一致、結果なしは検証器か環境の失敗として調査する。

@@ -4,9 +4,10 @@ import signal
 import socket
 import time
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket
 import httpx
 import pytest
+from websockets.asyncio.client import connect
 
 from server import event_loop, serving
 from server.serving import ListenerSpec, TLSFiles, start_listeners
@@ -133,6 +134,45 @@ def test_unresponsive_request_drains_with_limit_and_finalization_completes(monke
         assert_closed(running.ports)
     event_loop.run(scenario())
     assert events == ["finalized"]
+
+
+def test_shutdown_preserves_peer_close_and_closes_open_websocket(monkeypatch):
+    app = FastAPI()
+
+    @app.websocket("/")
+    async def accept(ws: WebSocket):
+        await ws.accept()
+        await ws.receive()
+
+    async def scenario():
+        closing = asyncio.Event()
+
+        async def main_loop(server):
+            async with asyncio.timeout(3):
+                await closing.wait()
+
+        monkeypatch.setattr(serving._Server, "main_loop", main_loop)
+        async with start_listeners(app, [ListenerSpec("127.0.0.1", 0)],
+                                   install_signals=False) as running:
+            url = f"ws://127.0.0.1:{running.ports[0]}/"
+            async with connect(url, proxy=None) as peer:
+                connection, = running._servers[0].server_state.connections
+                close = connection.transport.close
+
+                def stop_on_close():
+                    closing.set()
+                    close()
+
+                monkeypatch.setattr(connection.transport, "close", stop_on_close)
+                async with connect(url, proxy=None) as other:
+                    await peer.close()
+                    await running.wait()
+                    await other.wait_closed()
+                    assert peer.close_code == 1000
+                    assert other.close_code == 1012
+        assert_closed(running.ports)
+
+    event_loop.run(asyncio.wait_for(scenario(), 3))
 
 
 def test_no_signals_option_leaves_handlers_untouched():
