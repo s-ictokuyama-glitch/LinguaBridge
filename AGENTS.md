@@ -1,13 +1,7 @@
-## Agent skills
+# LinguaBridge
 
-### Issue tracker
-
-Issues are tracked in this repo's GitHub Issues via the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-Default canonical labels (needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix). See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: root `CONTEXT.md` + `docs/adr/`. See `docs/agents/domain.md`.
+- 契約・依存検査: `python -m unittest discover -s tests/unit -p test_architecture.py` と `test_repo_contracts.py`
+- 型検査: `python -m mypy`
+- 有界検証の選択・実行: `python scripts/formal/run.py --for <変更ファイル> --run`
+- Issue 管理: GitHub Issues を `gh` で操作する（PR はトリアージ面ではない）。
+- 用語と設計根拠: `CONTEXT.md` と `docs/adr/` を参照する。
