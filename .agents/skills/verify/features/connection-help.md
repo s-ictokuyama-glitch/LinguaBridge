@@ -20,6 +20,7 @@ Preconditions:
 
 - **入口。** 先生・生徒の各ページで `get_by_role('link', name='接続に困ったとき').click()`。URLが `/connection-help`、`get_by_role('heading', name='Live Translation - 接続に困ったとき', exact=True)` が表示されることを確認する。
 - **案内。** `page.locator('summary').click()`。loopbackの `/healthz` のリンク先を `instance.json.port` と照合する。別端末向けのHTTP・HTTPSリンクを起動引数の `--advertise-ip` と実効ポートに照合する。`start.bat --diagnose` の共通案内と記録欄があり、`{{...}}` が残っていないことを確認する。詳細コマンドの `-m server.diagnostics` は、開発版では `.venv`、配布版では同梱Pythonを使う。
+- **診断コマンド。** 詳細コマンドの `--config`、指定した `--config-override` と `--data-root`、`--advertise-ip` の値を `instance.json.command` と照合し、末尾が `--json > connection-report.json` であることを確認する。一時的に選んだIPや起動設定を引き継いで診断する場合は、この詳細コマンドを使う。
 
 ## Gotchas
 
