@@ -1308,7 +1308,7 @@ def lan_teacher_url_qr_and_caption(screens):
     student = screens.open(host=parsed_join.hostname)
     student_navigation = screens.navigations[-1]
     assert student_navigation["status"] == 200
-    assert student.url == join_url
+    assert student.url == join_url.split("?", 1)[0]
     expect(student.locator("#code-input")).to_have_value(JOIN_CODE)
 
     student_ws_urls = student.evaluate("qaNativeSocketUrls")

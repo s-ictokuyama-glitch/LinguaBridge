@@ -142,18 +142,22 @@ class Publication:
                 replacement = self._find_replacement_address(addresses)
                 if replacement is not None and replacement.ip != self.ip:
                     old_ip = self.ip
+                    regenerated = False
                     try:
-                        ensure_self_signed_certificate(
+                        cert_result = ensure_self_signed_certificate(
                             self._config, replacement.ip, warn_days=self._warn_days,
                         )
+                        regenerated = bool(cert_result.get("regenerated"))
                     except (OSError, ImportError, ValueError) as exc:
                         logger.warning("IP変更後の証明書再生成に失敗しました: %s", exc)
                     new_tls = inspect_certificate(
                         self._config, replacement.ip, warn_days=self._warn_days,
                     )
-                    warning = (
+                    warning: str | None = (
                         f"IPアドレスの変更（{old_ip} → {replacement.ip}）を検知し、"
                         "証明書を自動再生成しました。HTTPSへ反映するにはサーバーを再起動してください。"
+                        if regenerated
+                        else None
                     )
                     object.__setattr__(self, "selected", replacement)
                     object.__setattr__(self, "_tls", deepcopy(new_tls))

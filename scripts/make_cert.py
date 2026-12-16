@@ -210,7 +210,7 @@ def main() -> int:
     keep_existing = not args.force and args.restore is None and (cert_path.exists() or key_path.exists())
     try:
         publication = Publication(config.server, requested_ip=args.advertise_ip,
-                                  interactive=args.select_network)
+                                  interactive=args.select_network, auto_cert=False)
         ip: str | None = publication.ip
     except ValueError as exc:
         if not keep_existing or args.advertise_ip:  # 明示したIPの誤りは入力ミスとして失敗

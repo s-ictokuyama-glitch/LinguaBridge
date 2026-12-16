@@ -164,3 +164,66 @@ def test_rate_limiter_isolates_student_and_teacher_roles_and_prunes_expired_entr
     assert limiter.is_blocked("10.0.0.9", role="student") is False
     assert limiter._failures == {}
     assert limiter._blocked_until == {}
+
+
+def test_diagnostics_and_make_cert_do_not_auto_generate_when_config_has_auto_cert(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+    from scripts import make_cert
+    from server import diagnostics
+    from server.config import load_config
+
+    addr = [InterfaceAddress("Wi-Fi", "192.168.5.25", True, "physical")]
+    monkeypatch.setattr("server.network.list_addresses", lambda: list(addr))
+    monkeypatch.setattr("server.network.list_runtime_addresses", lambda: list(addr))
+    cfg = load_config(Path("config.yaml"), data_root=tmp_path)
+    assert cfg.server.auto_cert is True
+    assert not cfg.server.cert_path().exists()
+
+    # 1. Read-only diagnostics must NOT create certificate files
+    diagnostics._inspect_network(cfg.server, None)
+    assert not cfg.server.cert_path().exists()
+    assert not cfg.server.key_path().exists()
+
+    # 2. make_cert without --force must NOT overwrite broken existing cert/key
+    cfg.server.cert_path().parent.mkdir(parents=True, exist_ok=True)
+    cfg.server.cert_path().write_text("broken-cert", encoding="utf-8")
+    cfg.server.key_path().write_text("broken-key", encoding="utf-8")
+    monkeypatch.setattr(
+        "sys.argv", ["make_cert.py", "--config", "config.yaml", "--data-root", str(tmp_path)]
+    )
+    rc = make_cert.main()
+    assert rc == make_cert.EXIT_UNCHANGED_NOT_READY
+    assert cfg.server.cert_path().read_text(encoding="utf-8") == "broken-cert"
+    assert cfg.server.key_path().read_text(encoding="utf-8") == "broken-key"
+
+
+def test_publication_ip_change_regen_failure_does_not_claim_success(tmp_path, monkeypatch):
+    from server import publication as pub_mod
+
+    state = {"ip": "192.168.5.25"}
+    get_addrs = lambda: [InterfaceAddress("Wi-Fi", state["ip"], True, "physical")]
+    monkeypatch.setattr("server.network.list_addresses", get_addrs)
+    monkeypatch.setattr("server.network.list_runtime_addresses", get_addrs)
+    clock = FakeClock(10.0)
+    server_cfg = ServerConfig(
+        cert_dir=str(tmp_path),
+        auto_cert=True,
+    )
+    pub = pub_mod.Publication(server_cfg, cache_ttl_s=1.0, clock=clock)
+    assert pub.https_available is True
+
+    # Simulate LAN IP change where cert regeneration fails with OSError
+    state["ip"] = "192.168.5.99"
+    clock.now = 12.0
+    monkeypatch.setattr(
+        pub_mod,
+        "ensure_self_signed_certificate",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("read-only disk")),
+    )
+    pub.current()
+    assert pub.ip == "192.168.5.99"
+    assert pub.https_available is False
+    assert pub.cert_warning is not None
+    assert "自動再生成しました" not in pub.cert_warning

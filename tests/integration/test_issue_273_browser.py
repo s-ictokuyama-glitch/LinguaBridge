@@ -235,6 +235,21 @@ def test_issue_273_browser_student_and_teacher_e2e(tmp_path):
                 page.reload()
                 page.locator("#join-screen").wait_for(state="visible", timeout=5000)
                 assert page.evaluate("() => document.documentElement.dataset.theme") == "dark"
+
+                # Verify prefers-reduced-motion actually disables #tail-progress::before animation
+                page.emulate_media(reduced_motion="reduce")
+                page.locator("#code-input").fill(JOIN_CODE)
+                page.locator("#code-input").press("Enter")
+                page.locator("#caption-screen").wait_for(state="visible", timeout=5000)
+                page.evaluate("""() => {
+                    const p = document.createElement('div');
+                    p.id = 'tail-progress';
+                    document.getElementById('cards').appendChild(p);
+                }""")
+                anim_name = page.evaluate(
+                    "() => getComputedStyle(document.getElementById('tail-progress'), '::before').animationName"
+                )
+                assert anim_name == "none", f"Expected reduced-motion animationName=='none', got {anim_name!r}"
                 context.close()
 
                 # --- 5. Remote teacher page: cert warning plate (role=alert) + auth-gated join info ---

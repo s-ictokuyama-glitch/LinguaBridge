@@ -116,10 +116,10 @@
   50% { opacity: 0.3; }
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    transition: none;
-    animation: none;
-    scroll-behavior: auto;
+  *, *::before, *::after, #tail-progress::before {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
   }
 }
 
