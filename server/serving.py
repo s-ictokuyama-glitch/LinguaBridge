@@ -120,6 +120,8 @@ async def start_listeners(
     app: Any, specs: Sequence[ListenerSpec], *, install_signals: bool = True,
     on_ready: Callable[[], Awaitable[None]] | None = None,
     before_shutdown: Callable[[], Awaitable[None]] | None = None,
+    ws_ping_interval: float | None = 20.0,
+    ws_ping_timeout: float | None = 20.0,
 ) -> AsyncIterator[RunningListeners]:
     if not specs:
         raise ValueError("少なくとも1つのリスナーが必要です。")
@@ -157,6 +159,8 @@ async def start_listeners(
                 ssl_certfile=str(spec.tls.cert) if spec.tls else None,
                 ssl_keyfile=str(spec.tls.key) if spec.tls else None,
                 timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_S,
+                ws_ping_interval=ws_ping_interval,
+                ws_ping_timeout=ws_ping_timeout,
             )
             config.load()
             servers.append(_Server(config, run_before_shutdown))

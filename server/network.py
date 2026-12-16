@@ -48,6 +48,18 @@ def select_address(
     raise ValueError("利用中のネットワークを選択してください（--select-network または server.advertise_ip）。")
 
 
+def _list_addresses_psutil() -> list[InterfaceAddress] | None:
+    try:
+        stats = psutil.net_if_stats()
+        return [
+            InterfaceAddress(name, address.address, stats[name].isup, "unknown")
+            for name, addresses in psutil.net_if_addrs().items() if name in stats
+            for address in addresses if address.family == socket.AF_INET
+        ]
+    except OSError:
+        return None
+
+
 def list_addresses() -> list[InterfaceAddress]:
     """Windowsは物理NICフラグとアドレス状態を取得。取得不能を推測で補わない。"""
     if platform.system() == "Windows":
@@ -63,15 +75,19 @@ def list_addresses() -> list[InterfaceAddress]:
         except (OSError, subprocess.SubprocessError, ValueError, TypeError):
             # ポリシー等でCIMを読めなくても稼働状態を取得できれば明示選択は可能。
             pass
-    try:
-        stats = psutil.net_if_stats()
-        return [
-            InterfaceAddress(name, address.address, stats[name].isup, "unknown")
-            for name, addresses in psutil.net_if_addrs().items() if name in stats
-            for address in addresses if address.family == socket.AF_INET
-        ]
-    except OSError:
-        return []
+    addresses = _list_addresses_psutil()
+    return addresses if addresses is not None else []
+
+
+_DEFAULT_LIST_ADDRESSES = list_addresses
+
+
+def list_runtime_addresses() -> list[InterfaceAddress]:
+    """稼働中のIP確認用。PowerShell を起動せず psutil で直接確認する。"""
+    if list_addresses is not _DEFAULT_LIST_ADDRESSES:
+        return list_addresses()
+    addresses = _list_addresses_psutil()
+    return addresses if addresses is not None else list_addresses()
 
 
 def resolve_ip(requested_ip: str | None = None) -> str:

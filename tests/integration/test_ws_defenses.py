@@ -149,3 +149,24 @@ def test_unexpected_connection_error_closes_and_reconnect_restores_caption(monke
         and record.exc_info and str(record.exc_info[1]) == "unexpected language switch failure"
         for record in caplog.records
     )
+
+
+class TestJoinTimeout:
+    def test_unjoined_websocket_closes_after_join_timeout(self):
+        with TestClient(make_app(ws_join_timeout_s=0.15)) as client:
+            with client.websocket_connect("/ws") as ws:
+                with pytest.raises(WebSocketDisconnect) as closed:
+                    ws.receive_text()
+                assert closed.value.code == 1008
+
+    def test_joined_websocket_is_not_closed_by_join_timeout(self):
+        import time
+
+        with TestClient(make_app(ws_join_timeout_s=0.15)) as client:
+            with client.websocket_connect("/ws") as ws:
+                assert join_student(ws, "en").type == "joined"
+                time.sleep(0.25)
+                ws.send_json({"type": "set_lang", "lang": "zh"})
+                ws.send_json({"type": "set_lang", "lang": "invalid"})
+                err = wait_for(ws, proto.ErrorMsg)
+                assert err.code == "bad_lang"

@@ -249,3 +249,21 @@ def test_shutdown_closes_connection_before_tls_handshake(tmp_path, monkeypatch, 
 
     event_loop.run(scenario())
     assert {sig: signal.getsignal(sig) for sig in before} == before
+
+
+def test_start_listeners_passes_ws_ping_parameters_to_uvicorn_config():
+    async def scenario():
+        async with start_listeners(
+            FastAPI(),
+            [ListenerSpec("127.0.0.1", 0)],
+            install_signals=False,
+            ws_ping_interval=12.5,
+            ws_ping_timeout=13.5,
+        ) as running:
+            config = running._servers[0].config
+            assert config.ws_ping_interval == 12.5
+            assert config.ws_ping_timeout == 13.5
+            running.stop()
+            await running.wait()
+
+    event_loop.run(scenario())

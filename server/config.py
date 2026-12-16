@@ -356,6 +356,9 @@ class LimitsConfig(BaseModel):
     mt_replay_watermark: int = 128
     send_queue_max: int = 64  # クライアント1人あたりの送信キュー件数
     send_timeout_s: float = 5.0  # 1メッセージの送信タイムアウト
+    ws_ping_interval_s: float = Field(default=20.0, gt=0, allow_inf_nan=False)
+    ws_ping_timeout_s: float = Field(default=20.0, gt=0, allow_inf_nan=False)
+    ws_join_timeout_s: float = Field(default=15.0, gt=0, allow_inf_nan=False)
     max_students: int = 64  # 同時接続する生徒の上限（whisper-flow W-4）
     max_text_bytes: int = 8192  # テキストフレームの受信上限
     max_audio_bytes: int = 32000  # バイナリフレームの受信上限（1秒 @16kHz PCM16）

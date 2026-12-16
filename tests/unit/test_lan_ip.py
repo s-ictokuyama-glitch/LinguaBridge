@@ -66,11 +66,11 @@ def test_published_ip_survives_discovery_role_changes(monkeypatch, roles):
     ([InterfaceAddress("Wi-Fi", "10.53.64.131", True, "physical")], "ネットワークが変更"),
     ([InterfaceAddress("Wi-Fi", "10.53.64.130", False, "physical")], "ネットワークが変更"),
 ])
-def test_published_ip_rejects_network_changes_until_restart(monkeypatch, replacement, message):
+def test_published_ip_rejects_network_changes_and_recovers_on_return(monkeypatch, replacement, message):
     original = InterfaceAddress("Wi-Fi", "10.53.64.130", True, "physical")
     addresses = [original]
     monkeypatch.setattr("server.network.list_addresses", lambda: addresses)
-    published = Publication(ServerConfig(advertise_ip="10.53.64.130"))
+    published = Publication(ServerConfig(advertise_ip="10.53.64.130"), cache_ttl_s=0)
     assert published.current().ip == "10.53.64.130"
 
     addresses[:] = replacement
@@ -79,9 +79,27 @@ def test_published_ip_rejects_network_changes_until_restart(monkeypatch, replace
     assert "再起動" in str(changed.value)
 
     addresses[:] = [original]
-    with pytest.raises(ValueError) as restored:
-        published.current().ip
-    assert str(restored.value) == str(changed.value)
+    assert published.current().ip == "10.53.64.130"
+
+
+def test_runtime_address_check_uses_psutil_without_spawning_powershell_on_windows(monkeypatch):
+    import socket
+    from types import SimpleNamespace
+    from server import network
+
+    def forbid_powershell(*args, **kwargs):
+        raise AssertionError("runtime check must not spawn PowerShell")
+
+    monkeypatch.setattr("platform.system", lambda: "Windows")
+    monkeypatch.setattr("server.network.list_addresses", network._DEFAULT_LIST_ADDRESSES)
+    monkeypatch.setattr("subprocess.run", forbid_powershell)
+    monkeypatch.setattr("psutil.net_if_stats", lambda: {"Wi-Fi": SimpleNamespace(isup=True)})
+    monkeypatch.setattr("psutil.net_if_addrs", lambda: {
+        "Wi-Fi": [SimpleNamespace(family=socket.AF_INET, address="10.53.64.130")]
+    })
+    assert network.list_runtime_addresses() == [
+        InterfaceAddress("Wi-Fi", "10.53.64.130", True, "unknown")
+    ]
 
 
 def test_windows_inventory_reads_state_and_role_without_connections(monkeypatch):

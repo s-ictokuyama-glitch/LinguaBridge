@@ -36,6 +36,7 @@ const state = {
   sessionState: "idle",
   recordingSaveError: null,
   startPending: false,
+  hasJoinInfo: false,
 };
 
 const el = {
@@ -125,9 +126,11 @@ function setLocalTeacherCode(code = null) {
 
 async function refreshJoinInfo() {
   try {
-    const res = await fetch("/api/teacher-info", {
-      cache: "no-store", signal: AbortSignal.timeout(12000),
-    });
+    const fetchOptions = { cache: "no-store" };
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+      fetchOptions.signal = AbortSignal.timeout(12000);
+    }
+    const res = await fetch("/api/teacher-info", fetchOptions);
     const info = await res.json();
     if (!res.ok) {
       throw new Error(res.status === 503 ? info.detail :
@@ -141,14 +144,17 @@ async function refreshJoinInfo() {
     el.joinCodeLive.textContent = info.code; // 開始後に遅れて来る生徒のため
     el.joinUrl.textContent = info.join_url;
     setLocalTeacherCode(info.teacher_code);
+    state.hasJoinInfo = true;
     el.networkError.hidden = true;
     return info;
   } catch (err) {
-    setLocalTeacherCode();
-    el.qr.textContent = "";
-    el.joinUrl.textContent = "";
-    el.joinCode.textContent = "";
-    el.joinCodeLive.textContent = "----";
+    if (!state.hasJoinInfo) {
+      setLocalTeacherCode();
+      el.qr.textContent = "";
+      el.joinUrl.textContent = "";
+      el.joinCode.textContent = "";
+      el.joinCodeLive.textContent = "----";
+    }
     el.networkError.textContent = err.message || "接続先を確認できません。サーバーを確認してください。";
     el.networkError.hidden = false;
     return null;
@@ -160,6 +166,17 @@ async function monitorJoinInfo() {
   setTimeout(monitorJoinInfo, 5000);
 }
 
+async function bootstrapConnection() {
+  const info = await refreshJoinInfo();
+  if (!info) {
+    setTimeout(bootstrapConnection, 2000);
+    return;
+  }
+  setTimeout(monitorJoinInfo, 5000);
+  if (info.teacher_code) connect(info.teacher_code);
+  else showTeacherJoinForm();
+}
+
 function showTeacherJoinForm(message = "") {
   el.teacherJoinError.textContent = message;
   el.teacherJoinError.hidden = !message;
@@ -169,10 +186,6 @@ function showTeacherJoinForm(message = "") {
 }
 
 async function init() {
-  const info = await refreshJoinInfo();
-  if (!info) return;
-  setTimeout(monitorJoinInfo, 5000);
-
   el.toggleLocalTeacherCode.addEventListener("click", () => {
     if (state.localTeacherCode) {
       renderLocalTeacherCode(el.localTeacherCode.textContent === TEACHER_CODE_MASK);
@@ -191,8 +204,6 @@ async function init() {
     el.teacherJoinError.hidden = true;
     connect(code);
   });
-  if (info.teacher_code) connect(info.teacher_code);
-  else showTeacherJoinForm();
 
   el.startBtn.addEventListener("click", async () => {
     if (state.startPending) return;
@@ -221,6 +232,7 @@ async function init() {
   });
 
   microphone.watchDevices();
+  await bootstrapConnection();
 }
 
 function applyRecording(on) {
@@ -252,8 +264,12 @@ function connect(code) {
     if (ev.code === 4000) {
       // 後勝ち接続に置き換えられた（E-08）。再接続すると互いにキックし合うので止まる
       state.acceptedTeacherCode = null;
-      el.pageError.textContent =
+      microphone.release();
+      clearPartial();
+      const replacedMessage =
         "別のタブ・端末で先生ページが接続されたため、この接続は終了しました。";
+      setPageState("disconnected", replacedMessage);
+      el.pageError.textContent = replacedMessage;
       el.pageError.hidden = false;
       return;
     }
@@ -411,8 +427,8 @@ function sendControl(action) {
 }
 
 function resetMicMeter() {
-  el.micMeterBar.style.width = "0%";
-  el.micMeterBar.classList.toggle("silent", true);
+  if (el.micMeterBar?.style) el.micMeterBar.style.width = "0%";
+  el.micMeterBar?.classList?.toggle?.("silent", true);
 }
 
 function updateMicMeter(buffer) {

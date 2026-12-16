@@ -455,7 +455,10 @@ class Pipeline:
     async def send_to_teacher(
         self, message: proto.AsrFinal | proto.ErrorMsg | proto.Stats | proto.TurnPartial
     ) -> None:
-        self.roster.send_teacher(message.model_dump())
+        self.roster.send_teacher(
+            message.model_dump(),
+            drop_if_full=isinstance(message, (proto.Stats, proto.TurnPartial)),
+        )
 
     async def set_accepting_audio(self, accepting: bool) -> None:
         self._accepting_audio = accepting

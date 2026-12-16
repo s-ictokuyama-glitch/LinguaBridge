@@ -208,3 +208,41 @@ class TestOverloadSignal:
                 await pipeline.stop()
 
         asyncio.run(scenario())
+
+
+def test_teacher_downlink_congestion_drops_stats_and_partial_without_disconnecting():
+    """先生の送信キューが詰まっても stats / partial を間引き、先生接続を切らない（#266）。"""
+    from server import ws_protocol as proto
+
+    async def scenario() -> None:
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class GatedTeacherSocket(CollectingSocket):
+            async def send_json(self, data: object) -> None:
+                entered.set()
+                await release.wait()
+                await super().send_json(data)
+
+        pipeline, roster = await make_pipeline(send_queue_max=2, send_timeout_s=5.0)
+        ws = GatedTeacherSocket()
+        await roster.add(ws, "teacher")
+        try:
+            await pipeline.send_to_teacher(pipeline.stats_snapshot())
+            await asyncio.wait_for(entered.wait(), timeout=1.0)
+            for rev in range(1, 5):
+                await pipeline.send_to_teacher(
+                    proto.TurnPartial(turn_id=1, revision=rev, ja=f"途中{rev}")
+                )
+                await pipeline.send_to_teacher(pipeline.stats_snapshot())
+            assert ws.closed_with is None
+            assert roster.teacher() is not None
+            await pipeline.send_to_teacher(proto.AsrFinal(seq=1, ja="確定文", asr_ms=10))
+            release.set()
+            await settle()
+            assert ws.closed_with is None
+            assert any(m.get("type") == "asr_final" and m.get("seq") == 1 for m in ws.sent)
+        finally:
+            release.set()
+            await pipeline.stop()
+
+    asyncio.run(scenario())

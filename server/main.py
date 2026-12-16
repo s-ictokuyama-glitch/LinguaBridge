@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from contextlib import asynccontextmanager
+import time
+from contextlib import asynccontextmanager, suppress
 from functools import partial
 from html import escape
 from pathlib import Path
@@ -210,10 +211,28 @@ def create_app(
         connection = Connection(
             ws, ws.client.host if ws.client else "unknown", lesson, config.limits
         )
+        join_deadline: float | None = time.monotonic() + config.limits.ws_join_timeout_s
         async with connection.handling():
             try:
                 while True:
-                    message = await ws.receive()
+                    if connection.is_joined:
+                        join_deadline = None
+                        message = await ws.receive()
+                    else:
+                        if join_deadline is None:
+                            join_deadline = time.monotonic() + config.limits.ws_join_timeout_s
+                        remaining = join_deadline - time.monotonic()
+                        try:
+                            if remaining <= 0:
+                                raise TimeoutError
+                            message = await asyncio.wait_for(ws.receive(), timeout=remaining)
+                        except TimeoutError:
+                            logger.warning("未参加のWS接続が期限内に join しなかったため切断します")
+                            with suppress(Exception):
+                                await asyncio.wait_for(
+                                    ws.close(code=1008), timeout=config.limits.send_timeout_s
+                                )
+                            break
                     if message["type"] == "websocket.disconnect":
                         break
                     frame = message.get("bytes")
@@ -252,6 +271,8 @@ async def _serve(app: FastAPI, *, open_browser: bool) -> None:
         before_shutdown=app.state.lesson.shutdown,
         on_ready=(lambda: _open_teacher_page_when_ready(app.state.pipeline, publication.teacher_url))
         if open_browser else None,
+        ws_ping_interval=app.state.config.limits.ws_ping_interval_s,
+        ws_ping_timeout=app.state.config.limits.ws_ping_timeout_s,
     ) as running:
         await running.wait()
 

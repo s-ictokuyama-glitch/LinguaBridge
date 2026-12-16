@@ -16,7 +16,7 @@ from server.mt.fake_engine import FakeTranslationEngine
 
 
 def make_app(config):
-    return create_app(config, Publication(config.server), asr_engine=FakeASREngine(),
+    return create_app(config, Publication(config.server, cache_ttl_s=0), asr_engine=FakeASREngine(),
                       mt_engine=FakeTranslationEngine(["en", "zh"]), join_code=JOIN_CODE)
 
 
@@ -38,6 +38,10 @@ def test_configured_wifi_controls_urls_then_disappears(monkeypatch):
         assert "join_url" not in response.json()
         assert "再" in response.json()["detail"]
         assert client.get("/healthz").status_code == 200
+        addresses.append(InterfaceAddress("Wi-Fi", "10.53.64.130", True, "physical"))
+        recovered = client.get("/api/teacher-info")
+        assert recovered.status_code == 200
+        assert recovered.json()["join_url"] == "http://10.53.64.130:8000/?code=4831"
 
 
 def test_auto_selected_network_change_requires_restart(monkeypatch):
