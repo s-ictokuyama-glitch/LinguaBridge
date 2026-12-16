@@ -109,6 +109,7 @@ class Caption(BaseModel):
     lang: str
     delay_ms: int
     untranslated: bool = False
+    created_at: str | None = None
 
 
 class SessionStateMsg(BaseModel):

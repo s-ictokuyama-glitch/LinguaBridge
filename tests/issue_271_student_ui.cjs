@@ -1,0 +1,462 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { test } = require("node:test");
+
+const ROOT = path.join(__dirname, "..");
+const I18N_SRC = fs.readFileSync(path.join(ROOT, "web/i18n.js"), "utf8");
+const RECOVERY_SRC = fs.readFileSync(path.join(ROOT, "web/caption-recovery.js"), "utf8");
+const STUDENT_SRC = fs.readFileSync(path.join(ROOT, "web/student.js"), "utf8");
+
+function makeHarness({ withRaf = true } = {}) {
+  class FakeClassList {
+    constructor(el) {
+      this._el = el;
+      this._set = new Set();
+    }
+    _syncFromString(str) {
+      this._set = new Set(String(str || "").split(/\s+/).filter(Boolean));
+    }
+    _syncToString() {
+      this._el._className = [...this._set].join(" ");
+    }
+    toggle(cls, force) {
+      if (force === undefined) {
+        if (this._set.has(cls)) this._set.delete(cls);
+        else this._set.add(cls);
+      } else if (force) this._set.add(cls);
+      else this._set.delete(cls);
+      this._syncToString();
+    }
+    contains(cls) { return this._set.has(cls); }
+    add(cls) { this._set.add(cls); this._syncToString(); }
+    remove(cls) { this._set.delete(cls); this._syncToString(); }
+  }
+
+  class FakeFragment {
+    constructor() {
+      this.isFragment = true;
+      this.children = [];
+    }
+    appendChild(node) {
+      this.children.push(node);
+      return node;
+    }
+  }
+
+  let fragmentCount = 0;
+
+  class FakeEl {
+    constructor(tag = "div") {
+      this.tagName = tag.toUpperCase();
+      this._className = "";
+      this.classList = new FakeClassList(this);
+      this.textContent = "";
+      this.value = "";
+      this.hidden = false;
+      this.disabled = false;
+      this.checked = false;
+      this.dataset = {};
+      this.children = [];
+      this.children.item = (i) => this.children[i] || null;
+      this.parentNode = null;
+      this.scrollTop = 0;
+      this.clientHeight = 200;
+      this._listeners = new Map();
+      this._listenerOptions = new Map();
+    }
+    get className() { return this._className; }
+    set className(val) {
+      this._className = String(val || "");
+      this.classList._syncFromString(this._className);
+    }
+    get scrollHeight() {
+      return this.children.length * 40;
+    }
+    addEventListener(name, fn, opts) {
+      this._listeners.set(name, [...(this._listeners.get(name) || []), fn]);
+      this._listenerOptions.set(name, [...(this._listenerOptions.get(name) || []), opts]);
+    }
+    dispatch(name, ev = {}) {
+      for (const fn of this._listeners.get(name) || []) fn(ev);
+    }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n.parentNode) n.remove();
+        n.parentNode = this;
+        this.children.push(n);
+      }
+    }
+    insertBefore(node, ref) {
+      const list = node.isFragment ? [...node.children] : [node];
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      let insertAt = idx >= 0 ? idx : this.children.length;
+      for (const n of list) {
+        if (n.parentNode) n.remove();
+        n.parentNode = this;
+        this.children.splice(insertAt, 0, n);
+        insertAt += 1;
+      }
+    }
+    replaceChildren() {
+      for (const c of this.children) c.parentNode = null;
+      this.children.length = 0;
+    }
+    after(node) {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      node.parentNode = this.parentNode;
+      this.parentNode.children.splice(idx + 1, 0, node);
+    }
+    remove() {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx >= 0) this.parentNode.children.splice(idx, 1);
+      this.parentNode = null;
+    }
+    querySelector(sel) {
+      const cls = sel.startsWith(".") ? sel.slice(1) : sel;
+      return this.children.find((c) => c.className.split(" ").includes(cls)) || null;
+    }
+    querySelectorAll() { return []; }
+    getBoundingClientRect() { return { top: 0 }; }
+    setAttribute() {}
+    focus() {}
+  }
+
+  const elements = new Map();
+  const getEl = (id) => {
+    if (!elements.has(id)) elements.set(id, new FakeEl());
+    return elements.get(id);
+  };
+  getEl("inference-banner").hidden = true;
+  getEl("join-error").hidden = true;
+  getEl("reconnect-btn").hidden = true;
+  getEl("caption-screen").hidden = true;
+  for (const sz of ["s", "m", "l"]) {
+    const b = new FakeEl("button");
+    b.dataset.size = sz;
+    getEl("size-buttons").append(b);
+  }
+
+  const sockets = [];
+  class FakeWS {
+    static CONNECTING = 0;
+    static OPEN = 1;
+    static CLOSED = 3;
+    constructor(url) {
+      this.url = url;
+      this.readyState = FakeWS.CONNECTING;
+      this._listeners = new Map();
+      this.sent = [];
+      sockets.push(this);
+    }
+    addEventListener(name, fn) {
+      this._listeners.set(name, [...(this._listeners.get(name) || []), fn]);
+    }
+    send(payload) { this.sent.push(JSON.parse(payload)); }
+    close() { this.readyState = FakeWS.CLOSED; }
+    emit(name, ev = {}) {
+      if (name === "open") this.readyState = FakeWS.OPEN;
+      if (name === "close") this.readyState = FakeWS.CLOSED;
+      for (const fn of this._listeners.get(name) || []) fn(ev);
+    }
+  }
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  const clearedTimers = [];
+  let nextRafId = 1;
+  const rafQueue = new Map();
+  let rafFlushCount = 0;
+
+  const docListeners = new Map();
+  const winListeners = new Map();
+
+  const sandbox = {
+    URLSearchParams,
+    document: {
+      body: new FakeEl("body"),
+      documentElement: { lang: "ja" },
+      hidden: false,
+      getElementById: getEl,
+      createElement: (tag) => new FakeEl(tag),
+      createDocumentFragment: () => {
+        fragmentCount += 1;
+        return new FakeFragment();
+      },
+      querySelectorAll: () => [],
+      addEventListener(name, fn) {
+        docListeners.set(name, [...(docListeners.get(name) || []), fn]);
+      },
+    },
+    window: {
+      addEventListener(name, fn) {
+        winListeners.set(name, [...(winListeners.get(name) || []), fn]);
+      },
+    },
+    location: { protocol: "http:", host: "127.0.0.1:8000", search: "" },
+    localStorage: { getItem: () => null, setItem() {} },
+    WebSocket: FakeWS,
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({
+        languages: [
+          { code: "en", label: "English" },
+          { code: "zh", label: "中文" },
+        ],
+      }),
+    }),
+    setTimeout(fn, delay) {
+      const id = nextTimerId++;
+      timers.set(id, { fn, delay });
+      return id;
+    },
+    clearTimeout(id) {
+      if (timers.delete(id)) clearedTimers.push(id);
+    },
+    Date,
+  };
+  if (withRaf) {
+    sandbox.requestAnimationFrame = (fn) => {
+      const id = nextRafId++;
+      rafQueue.set(id, fn);
+      return id;
+    };
+    sandbox.cancelAnimationFrame = (id) => {
+      rafQueue.delete(id);
+    };
+  }
+
+  vm.createContext(sandbox);
+  vm.runInContext(I18N_SRC, sandbox);
+  vm.runInContext(RECOVERY_SRC, sandbox);
+  vm.runInContext(STUDENT_SRC.replace(/init\(\);\s*$/, ""), sandbox);
+
+  return {
+    sandbox,
+    getEl,
+    sockets,
+    timers,
+    clearedTimers,
+    get fragmentCount() { return fragmentCount; },
+    get rafFlushCount() { return rafFlushCount; },
+    flushRaf() {
+      const pending = [...rafQueue.entries()];
+      rafQueue.clear();
+      for (const [, fn] of pending) {
+        rafFlushCount += 1;
+        fn();
+      }
+    },
+    emitDoc(name) {
+      for (const fn of docListeners.get(name) || []) fn();
+    },
+    emitWin(name) {
+      for (const fn of winListeners.get(name) || []) fn();
+    },
+    run(code) { return vm.runInContext(code, sandbox); },
+  };
+}
+
+test("DOM_CAP trims live cards to 90, DocumentFragment batches bursts in 1 rAF, and load-older preserves scroll", async () => {
+  const h = makeHarness({ withRaf: true });
+  await h.run("init()");
+  h.run('state.lang = "en"; state.code = "1234";');
+  h.run('handleMessage({ type: "joined", seq_head: 0, history_from: 1, languages: [], session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1" })');
+
+  // Verify scroll listener is registered with { passive: true }
+  const scrollOpts = h.getEl("cards")._listenerOptions.get("scroll");
+  assert.ok(scrollOpts && scrollOpts[0] && scrollOpts[0].passive === true);
+
+  // Burst 150 captions before a single animation frame fires
+  for (let seq = 1; seq <= 150; seq++) {
+    h.run(`handleMessage(${JSON.stringify({
+      type: "caption",
+      seq,
+      ja: `発話${seq}`,
+      text: `Utterance ${seq}`,
+      lang: "en",
+      delay_ms: 50,
+      created_at: "2026-05-01T09:15:30+09:00",
+    })})`);
+  }
+  // Nothing rendered yet until rAF fires (single coalesced frame)
+  assert.equal(h.getEl("cards").children.length, 0);
+  h.flushRaf();
+  assert.equal(h.rafFlushCount, 1);
+  assert.ok(h.fragmentCount >= 1);
+
+  const cardsContainer = h.getEl("cards");
+  const cardNodes = () => cardsContainer.children.filter((c) => c.classList.contains("card"));
+  assert.equal(cardNodes().length, 90);
+  assert.equal(cardNodes()[0].dataset.seq, "61");
+  assert.equal(cardNodes().at(-1).dataset.seq, "150");
+  assert.ok(cardNodes().at(-1).classList.contains("latest"));
+
+  // Top child is #load-older-btn showing 60 hidden older captions
+  const loadOlder = cardsContainer.children[0];
+  assert.equal(loadOlder.id, "load-older-btn");
+  assert.match(loadOlder.textContent, /60/);
+
+  // Click #load-older-btn while scrolled to top: expands by 50 and adjusts scrollTop by scrollHeight delta
+  cardsContainer.scrollTop = 0;
+  const beforeHeight = cardsContainer.scrollHeight;
+  loadOlder.dispatch("click");
+  assert.equal(cardNodes().length, 140);
+  assert.equal(cardNodes()[0].dataset.seq, "11");
+  const delta = cardsContainer.scrollHeight - beforeHeight;
+  assert.equal(cardsContainer.scrollTop, delta);
+  assert.equal(h.run("state.following"), false);
+
+  // Returning via #latest-btn re-trims DOM back to 90 and resets unread count
+  h.getEl("latest-btn").dispatch("click");
+  assert.equal(cardNodes().length, 90);
+  assert.equal(cardNodes()[0].dataset.seq, "61");
+  assert.equal(h.run("state.following"), true);
+});
+
+test("tail progress transitions speaking -> translating -> idle on caption, and clears on non-live / timeout", async () => {
+  const h = makeHarness({ withRaf: false });
+  await h.run("init()");
+  h.run('state.lang = "en"; state.code = "1234";');
+  h.run('handleMessage({ type: "joined", seq_head: 0, history_from: 1, languages: [], session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1" })');
+
+  // Speaking starts -> #tail-progress attached at bottom of #cards with stage="speaking"
+  h.run('handleMessage({ type: "speaking", on: true })');
+  let tail = h.getEl("cards").children.at(-1);
+  assert.equal(tail.id, "tail-progress");
+  assert.equal(tail.dataset.stage, "speaking");
+  assert.equal(tail.textContent, "Speaking…");
+
+  // Speaking ends while live -> transitions to stage="translating"
+  h.run('handleMessage({ type: "speaking", on: false })');
+  tail = h.getEl("cards").children.at(-1);
+  assert.equal(tail.id, "tail-progress");
+  assert.equal(tail.dataset.stage, "translating");
+  assert.equal(tail.textContent, "Translating…");
+
+  // New live caption arrives -> clears translating indicator
+  h.run('handleMessage({ type: "caption", seq: 1, ja: "テスト", text: "Test", lang: "en", delay_ms: 40, created_at: "2026-05-01T00:05:09Z" })');
+  assert.equal(h.getEl("cards").children.filter((c) => c.id === "tail-progress").length, 0);
+  // Card timestamp uses server created_at
+  const card = h.getEl("cards").children[0];
+  assert.equal(card.dataset.createdAt, "2026-05-01T00:05:09Z");
+  const expectedTime = new Date("2026-05-01T00:05:09Z").toLocaleTimeString([], {
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  });
+  assert.equal(card.querySelector(".time").textContent, expectedTime);
+
+  // Fallback timeout clears stuck translating state
+  h.run('handleMessage({ type: "speaking", on: true })');
+  h.run('handleMessage({ type: "speaking", on: false })');
+  assert.equal(h.run("state.tailStage"), "translating");
+  const translatingTimer = [...h.timers.values()].at(-1);
+  translatingTimer.fn();
+  assert.equal(h.run("state.tailStage"), "idle");
+  assert.equal(h.getEl("cards").children.filter((c) => c.id === "tail-progress").length, 0);
+});
+
+test("unread badge counts new captions while scrolled up, and font/ja toggles keep bottom scroll when following", async () => {
+  const h = makeHarness({ withRaf: false });
+  await h.run("init()");
+  h.run('state.lang = "en"; state.code = "1234";');
+  h.run('handleMessage({ type: "joined", seq_head: 0, history_from: 1, languages: [], session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1" })');
+
+  h.run('handleMessage({ type: "caption", seq: 1, ja: "一", text: "One", lang: "en", delay_ms: 10 })');
+  h.run("setFollowing(false);");
+  h.run('handleMessage({ type: "caption", seq: 2, ja: "二", text: "Two", lang: "en", delay_ms: 10 })');
+  h.run('handleMessage({ type: "caption", seq: 3, ja: "三", text: "Three", lang: "en", delay_ms: 10 })');
+  assert.equal(h.getEl("latest-btn").hidden, false);
+  assert.equal(h.getEl("latest-btn").textContent, "▼ Latest (2)");
+
+  h.getEl("latest-btn").dispatch("click");
+  assert.equal(h.getEl("latest-btn").hidden, true);
+  assert.equal(h.getEl("latest-btn").textContent, "▼ Latest");
+
+  // While following, font size & ja toggle pin scrollTop to scrollHeight
+  h.getEl("cards").scrollTop = 0;
+  h.run('applyFontSize("l")');
+  assert.equal(h.getEl("cards").scrollTop, h.getEl("cards").scrollHeight);
+  h.getEl("cards").scrollTop = 0;
+  h.run("applyShowJa(false)");
+  assert.equal(h.getEl("cards").scrollTop, h.getEl("cards").scrollHeight);
+});
+
+test("initial connection error, manual/online/visibility reconnect, and disconnected language switch", async () => {
+  const h = makeHarness({ withRaf: false });
+  await h.run("init()");
+  h.run('state.lang = "en"; state.code = "1234";');
+
+  // 1. Initial connection fails before joined -> explicit #join-error shown
+  h.run("connect(null);");
+  h.sockets.at(-1).emit("close");
+  assert.equal(h.getEl("join-error").hidden, false);
+  assert.match(h.getEl("join-error").textContent, /Could not connect/i);
+
+  // 2. Connect & join succeeds, receives caption 1
+  h.run("connect(null);");
+  const ws1 = h.sockets.at(-1);
+  ws1.emit("open");
+  h.run('handleMessage({ type: "joined", seq_head: 0, history_from: 1, languages: [], session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1" })');
+  h.run('handleMessage({ type: "caption", seq: 1, ja: "一", text: "One", lang: "en", delay_ms: 10 })');
+  assert.equal(h.getEl("reconnect-btn").hidden, true);
+
+  // 3. Disconnect -> shows #reconnect-btn and schedules backoff timer
+  ws1.emit("close");
+  assert.equal(h.getEl("reconnect-btn").hidden, false);
+  const timerId = h.run("state.retryTimerId");
+  assert.ok(timerId !== null);
+
+  // 4. Switch language while disconnected -> records langChangedWhileDisconnected
+  h.getEl("lang-select").value = "zh";
+  h.getEl("lang-select").dispatch("change");
+  assert.equal(h.run("state.langChangedWhileDisconnected"), true);
+
+  // 5. Clicking #reconnect-btn cancels backoff timer, resets retryDelayMs, and requests last_seq=0 in zh
+  h.getEl("reconnect-btn").dispatch("click");
+  assert.ok(h.clearedTimers.includes(timerId));
+  assert.equal(h.run("state.retryDelayMs"), 1000);
+  const ws2 = h.sockets.at(-1);
+  ws2.emit("open");
+  assert.deepEqual(ws2.sent[0], {
+    type: "join",
+    role: "student",
+    code: "1234",
+    lang: "zh",
+    last_seq: 0,
+    lesson_id: "l1",
+  });
+
+  // 6. Online event triggers immediate reconnect after another disconnect
+  h.run('handleMessage({ type: "joined", seq_head: 1, history_from: 1, languages: [], session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1" })');
+  ws2.emit("close");
+  const beforeOnline = h.sockets.length;
+  h.emitWin("online");
+  assert.equal(h.sockets.length, beforeOnline + 1);
+  const ws3 = h.sockets.at(-1);
+  ws3.emit("open");
+  assert.equal(ws3.sent[0].last_seq, 1);
+
+  // 7. Blocker 3 regression: switching language while WebSocket is CONNECTING sends last_seq=0 on open
+  h.run('handleMessage({ type: "joined", seq_head: 1, history_from: 1, languages: [], session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1" })');
+  ws3.emit("close");
+  h.emitWin("online");
+  const ws4 = h.sockets.at(-1);
+  assert.equal(ws4.readyState, 0); // CONNECTING
+  h.getEl("lang-select").value = "en";
+  h.getEl("lang-select").dispatch("change");
+  assert.equal(h.run("state.langChangedWhileDisconnected"), true);
+  ws4.emit("open");
+  assert.deepEqual(ws4.sent[0], {
+    type: "join",
+    role: "student",
+    code: "1234",
+    lang: "en",
+    last_seq: 0,
+    lesson_id: "l1",
+  });
+});

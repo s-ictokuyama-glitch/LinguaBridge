@@ -13,6 +13,7 @@ from functools import partial
 from server import ws_protocol as proto
 from server.caption_history import CaptionHistory, Translation, Utterance
 from server.config import AppConfig
+from server.delivery import OutgoingPayload, encode_payload
 from server.inference import (
     InferenceFailed, InferenceRunner, InferenceSucceeded, InferenceTimedOut, Runner, finish_cleanup,
 )
@@ -50,6 +51,7 @@ class MTJob:
 class HistoryRefresh:
     lang: str
     utterances: deque[Utterance]
+    required_seqs: set[int] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,7 @@ def _caption_payload(utterance: Utterance, translation: Translation, delay_ms: i
     return proto.Caption(
         seq=utterance.seq, ja=utterance.text_ja, text=translation.text,
         lang=translation.lang, delay_ms=delay_ms,
+        created_at=utterance.created_at.isoformat(),
     ).model_dump()
 
 
@@ -96,6 +99,7 @@ def _fallback_caption_payload(utterance: Utterance, lang: str, delay_ms: int) ->
     return proto.Caption(
         seq=utterance.seq, ja=utterance.text_ja, text=utterance.text_ja,
         lang=lang, delay_ms=delay_ms, untranslated=True,
+        created_at=utterance.created_at.isoformat(),
     ).model_dump()
 
 
@@ -138,7 +142,10 @@ class CaptionDelivery:
         self._live_idle = asyncio.Event()
         self._live_idle.set()
         self._live_busy = False
-        self._history_refreshes: dict[str, HistoryRefresh] = {}
+        self._history_refreshes: OrderedDict[str, HistoryRefresh] = OrderedDict()
+        self._inflight_live_count: dict[int, int] = {}
+        self._inflight_live_meta: dict[int, tuple[Utterance, float, int, int]] = {}
+        self._inflight_live_langs: dict[int, set[str]] = {}
         self._caption_receipt_limit = 2 * config.history_resend
         self._lesson_epoch = 0
         self.on_translation: Callable[[Utterance, str], None] | None = None
@@ -158,6 +165,9 @@ class CaptionDelivery:
             self._worker_task = None
         self._replays.clear()
         self._history_refreshes.clear()
+        self._inflight_live_count.clear()
+        self._inflight_live_meta.clear()
+        self._inflight_live_langs.clear()
         await self._mt_runner.aclose()
 
     async def warmup(self) -> InferenceSucceeded[None] | InferenceTimedOut | InferenceFailed:
@@ -196,6 +206,9 @@ class CaptionDelivery:
         self._mt_cache.clear()
         self._replays.clear()
         self._history_refreshes.clear()
+        self._inflight_live_count.clear()
+        self._inflight_live_meta.clear()
+        self._inflight_live_langs.clear()
         self._sync_live_idle()
         self.reset_latency()
         for client in self.roster.clients:
@@ -254,7 +267,53 @@ class CaptionDelivery:
                 )
             )
 
+    async def catch_up_inflight(self, client: Client) -> None:
+        """新規参加時に進行中ライブ発話の言語ジョブが未投入なら追補する。"""
+        if client.lang is None:
+            return
+        if self._mt_queue.qsize() >= self._limits.mt_replay_watermark:
+            return
+        lang = client.lang
+        for seq, (utterance, closed_at, vad_wait_ms, epoch) in list(self._inflight_live_meta.items()):
+            if epoch != self._lesson_epoch:
+                continue
+            if lang in self._inflight_live_langs.get(seq, ()):
+                continue
+            if client.caption_languages.get(seq) == lang:
+                continue
+            await self._enqueue_mt(
+                MTJob(
+                    utterance,
+                    lang,
+                    closed_at,
+                    (client.id,),
+                    lesson_epoch=epoch,
+                    vad_wait_ms=vad_wait_ms,
+                )
+            )
+
+    def _migrate_owed_refresh(self, client_id: str, refresh: HistoryRefresh) -> None:
+        if not refresh.required_seqs:
+            return
+        owed = deque(u for u in refresh.utterances if u.seq in refresh.required_seqs)
+        if owed:
+            self._replays[client_id] = owed
+            self._mt_idle.clear()
+            self._mt_work.set()
+
+    def _drop_history_refreshes(self) -> None:
+        for client_id, refresh in self._history_refreshes.items():
+            self._migrate_owed_refresh(client_id, refresh)
+        self._history_refreshes.clear()
+
     async def _enqueue_mt(self, job: MTJob) -> None:
+        if not job.replay:
+            seq = job.utterance.seq
+            self._inflight_live_count[seq] = self._inflight_live_count.get(seq, 0) + 1
+            self._inflight_live_meta[seq] = (
+                job.utterance, job.closed_at, job.vad_wait_ms, job.lesson_epoch,
+            )
+            self._inflight_live_langs.setdefault(seq, set()).add(job.lang)
         try:
             self._mt_queue.put_nowait(job)
         except asyncio.QueueFull:
@@ -264,7 +323,7 @@ class CaptionDelivery:
             )
             await self._mt_queue.put(job)
         if self._mt_queue.qsize() >= self._limits.mt_replay_watermark:
-            self._history_refreshes.clear()
+            self._drop_history_refreshes()
         self._mt_idle.clear()
         self._sync_live_idle()
         self._mt_work.set()
@@ -279,6 +338,15 @@ class CaptionDelivery:
                 try:
                     await self._process_mt_job(job)
                 finally:
+                    if not job.replay and job.lesson_epoch == self._lesson_epoch:
+                        seq = job.utterance.seq
+                        remaining_count = self._inflight_live_count.get(seq, 0) - 1
+                        if remaining_count <= 0:
+                            self._inflight_live_count.pop(seq, None)
+                            self._inflight_live_meta.pop(seq, None)
+                            self._inflight_live_langs.pop(seq, None)
+                        else:
+                            self._inflight_live_count[seq] = remaining_count
                     self._mt_queue.task_done()
                     self._live_busy = False
                     self._sync_live_idle()
@@ -433,19 +501,31 @@ class CaptionDelivery:
                 self._e2e_delay_samples.append(delay_ms + job.vad_wait_ms)
                 self._delay_by_lang.setdefault(lang, LatencySamples()).append(delay_ms)
 
+            targets = list(pending)
+            if not job.replay:
+                seen = set(targets)
+                for student in self.roster.students():
+                    if student.lang == lang and student.id not in seen:
+                        targets.append(student.id)
+                        seen.add(student.id)
+
             remaining: list[str] = []
             next_lang = None
-            captions: dict[str, dict] = {}
-            fallbacks: dict[str, dict] = {}
-            for client_id in pending:
+            captions: dict[str, OutgoingPayload] = {}
+            fallbacks: dict[str, OutgoingPayload] = {}
+            for client_id in targets:
                 client = self.roster.get(client_id)
                 if client is None or client.lang is None:
                     continue
                 selected = client.lang
+                if client.caption_languages.get(job.utterance.seq) == selected:
+                    continue
                 translated = job.utterance.translations.get(selected)
                 if translated is not None:
                     if selected not in captions:
-                        captions[selected] = _caption_payload(job.utterance, translated, delay_ms)
+                        captions[selected] = encode_payload(
+                            _caption_payload(job.utterance, translated, delay_ms)
+                        )
                     if self.roster.send(client, captions[selected]):
                         self._remember_caption(client, job.utterance.seq, selected)
                 elif selected not in attempted:
@@ -454,7 +534,9 @@ class CaptionDelivery:
                         next_lang = selected
                 elif selected in attempted:
                     if selected not in fallbacks:
-                        fallbacks[selected] = _fallback_caption_payload(job.utterance, selected, delay_ms)
+                        fallbacks[selected] = encode_payload(
+                            _fallback_caption_payload(job.utterance, selected, delay_ms)
+                        )
                     self.roster.send(client, fallbacks[selected])
             if next_lang is None:
                 return
@@ -475,12 +557,24 @@ class CaptionDelivery:
             return
         client.lang = lang
         client.caption_languages.clear()
-        self._history_refreshes.pop(client.id, None)
+        pending_replay = self._replays.pop(client.id, None)
+        prev_refresh = self._history_refreshes.pop(client.id, None)
+        required_seqs: set[int] = set()
+        if pending_replay is not None:
+            required_seqs.update(u.seq for u in pending_replay)
+        if prev_refresh is not None and prev_refresh.required_seqs:
+            required_seqs.update(
+                u.seq for u in prev_refresh.utterances if u.seq in prev_refresh.required_seqs
+            )
         if self._mt_queue.qsize() >= self._limits.mt_replay_watermark:
+            if required_seqs:
+                owed = deque(u for u in self.history.since(0) if u.seq in required_seqs)
+                if owed:
+                    self._replays[client.id] = owed
             return
         utterances = deque(self.history.since(0))
         if utterances:
-            self._history_refreshes[client.id] = HistoryRefresh(lang, utterances)
+            self._history_refreshes[client.id] = HistoryRefresh(lang, utterances, required_seqs)
             self._mt_idle.clear()
             self._mt_work.set()
 
@@ -497,25 +591,38 @@ class CaptionDelivery:
             return
 
         epoch = self._lesson_epoch
-        utterance = refresh.utterances.popleft()
+        utterance = refresh.utterances[0]
+        required = utterance.seq in refresh.required_seqs
         if client.caption_languages.get(utterance.seq) != refresh.lang:
             translation = await self._translate(utterance, refresh.lang, expected_epoch=epoch)
             if epoch != self._lesson_epoch or self._history_refreshes.get(client_id) is not refresh:
                 return
-            if self.roster.contains(client):
-                if translation is not None:
-                    caption = _caption_payload(utterance, translation, delay_ms=0)
-                    if not self.roster.send(client, caption, drop_if_full=True):
-                        del self._history_refreshes[client_id]
-                        return
-                    self._remember_caption(client, utterance.seq, refresh.lang)
-                else:
-                    fallback = _fallback_caption_payload(utterance, refresh.lang, delay_ms=0)
-                    if not self.roster.send(client, fallback, drop_if_full=True):
-                        del self._history_refreshes[client_id]
-                        return
+            if not self.roster.contains(client):
+                del self._history_refreshes[client_id]
+                return
+            if translation is not None:
+                caption = encode_payload(_caption_payload(utterance, translation, delay_ms=0))
+                if not self.roster.send(client, caption, drop_if_full=not required):
+                    if not required:
+                        self._migrate_owed_refresh(client_id, refresh)
+                    del self._history_refreshes[client_id]
+                    return
+                self._remember_caption(client, utterance.seq, refresh.lang)
+            else:
+                fallback = encode_payload(
+                    _fallback_caption_payload(utterance, refresh.lang, delay_ms=0)
+                )
+                if not self.roster.send(client, fallback, drop_if_full=not required):
+                    if not required:
+                        self._migrate_owed_refresh(client_id, refresh)
+                    del self._history_refreshes[client_id]
+                    return
+        refresh.utterances.popleft()
+        refresh.required_seqs.discard(utterance.seq)
         if not refresh.utterances:
             del self._history_refreshes[client_id]
+        else:
+            self._history_refreshes.move_to_end(client_id)
 
     async def replay_history(self, client: Client, last_seq: int) -> None:
         """再参加時の差分を接続ごとに履歴保持数まで確保し、ライブの合間に1件ずつ配信する。"""

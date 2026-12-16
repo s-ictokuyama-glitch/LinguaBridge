@@ -6,6 +6,9 @@ const RETRY_BASE_MS = 1000;
 const RETRY_MAX_MS = 15000;
 const DELAY_NOTICE_MS = 5000; // これ以上遅れた字幕に「遅延中」を付す（E-05）
 const FOLLOW_THRESHOLD_PX = 40; // 最下部からこの範囲内なら「追従中」とみなす
+const DOM_CAP = 90; // #cards 内の常時DOM上限（古い字幕はメモリ保持し必要に応じて展開）
+const LOAD_OLDER_STEP = 50;
+const TRANSLATING_TIMEOUT_MS = 12000;
 const STORAGE_FONT_SIZE = "lb_font_size";
 const STORAGE_SHOW_JA = "lb_show_ja";
 
@@ -16,10 +19,23 @@ const state = {
   captionRecovery: new CaptionRecovery(),
   ws: null,
   joined: false,
+  joinRejected: false,
   ended: false,
+  sessionState: "idle",
   languages: [],
   retryDelayMs: RETRY_BASE_MS,
+  retryTimerId: null,
+  langChangedWhileDisconnected: false,
   following: true, // 自動スクロール追従中か（上スクロールで停止、「最新へ」で復帰）
+  unreadCount: 0,
+  visibleStart: 0,
+  renderedCards: new Map(), // seq -> card element
+  latestCard: null,
+  renderRafId: null,
+  scrollRafId: null,
+  preserveScrollOnNextRender: false,
+  tailStage: "idle", // "idle" | "speaking" | "translating"
+  translatingTimerId: null,
   bannerKey: "idle",
   lessonId: "",
 };
@@ -34,6 +50,7 @@ const el = {
   banner: document.getElementById("session-banner"),
   recordIndicator: document.getElementById("record-indicator"),
   speakingIndicator: document.getElementById("speaking-indicator"),
+  reconnectBtn: document.getElementById("reconnect-btn"),
   inferenceBanner: document.getElementById("inference-banner"),
   langSelect: document.getElementById("lang-select"),
   cards: document.getElementById("cards"),
@@ -47,8 +64,23 @@ const el = {
   codeCells: document.querySelectorAll(".code-cells span"),
 };
 
+let loadOlderBtn = null;
+let tailProgressEl = null;
+
 // 言語札の大きな記号。無ければコードの大文字にする
 const LANG_MARKS = { en: "EN", zh: "中文", ja: "日本語" };
+
+function safeClearTimeout(id) {
+  if (id !== null && id !== undefined && typeof clearTimeout === "function") {
+    clearTimeout(id);
+  }
+}
+
+function safeCancelRaf(id) {
+  if (id !== null && id !== undefined && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(id);
+  }
+}
 
 // ---- i18n ----
 
@@ -65,6 +97,9 @@ function applyI18n() {
     node.textContent = t(node.dataset.i18n);
   }
   setBanner(state.bannerKey);
+  updateLatestButton();
+  updateLoadOlderButtonLabel();
+  updateTailProgressText();
 }
 
 const BANNER_KEYS = new Set(["idle", "live", "paused", "ended", "disconnected"]);
@@ -73,20 +108,82 @@ function setBanner(key) {
   state.bannerKey = key;
   el.banner.className = `band banner ${BANNER_KEYS.has(key) ? key : "idle"}`;
   el.banner.textContent = t(`banner_${key}`);
+  if (el.reconnectBtn) {
+    el.reconnectBtn.hidden = key !== "disconnected";
+  }
 }
 
 function applyInferenceState(inferenceState) {
   if (el.inferenceBanner) el.inferenceBanner.hidden = inferenceState !== "repreparing";
 }
 
+function clearCards() {
+  safeCancelRaf(state.renderRafId);
+  state.renderRafId = null;
+  state.renderedCards.clear();
+  state.latestCard = null;
+  state.visibleStart = 0;
+  state.unreadCount = 0;
+  if (loadOlderBtn && loadOlderBtn.parentNode) loadOlderBtn.remove();
+  if (tailProgressEl && tailProgressEl.parentNode) tailProgressEl.remove();
+  el.cards.replaceChildren();
+  setFollowing(true);
+}
+
 function maybeResetLesson(lessonId) {
   if (!lessonId) return;
   if (state.lessonId && state.lessonId !== lessonId) {
     state.captionRecovery.reset();
-    el.cards.replaceChildren();
-    setFollowing(true);
+    setTailProgress("idle");
+    clearCards();
   }
   state.lessonId = lessonId;
+}
+
+// ---- 字幕末尾の進行表示（話しています… → 翻訳中…） ----
+
+function ensureTailProgressEl() {
+  if (!tailProgressEl) {
+    tailProgressEl = document.createElement("div");
+    tailProgressEl.id = "tail-progress";
+    tailProgressEl.className = "tail-progress";
+    tailProgressEl.setAttribute("role", "status");
+    tailProgressEl.setAttribute("aria-live", "polite");
+  }
+  return tailProgressEl;
+}
+
+function updateTailProgressText() {
+  if (!tailProgressEl || state.tailStage === "idle") return;
+  tailProgressEl.textContent = t(`progress_${state.tailStage}`);
+}
+
+function syncTailProgressDom() {
+  if (state.tailStage === "idle") {
+    if (tailProgressEl && tailProgressEl.parentNode) tailProgressEl.remove();
+    return;
+  }
+  const node = ensureTailProgressEl();
+  node.dataset.stage = state.tailStage;
+  updateTailProgressText();
+  const last = el.cards.children.item(el.cards.children.length - 1);
+  if (last !== node) {
+    el.cards.append(node);
+  }
+  if (state.following) scrollToLatest();
+}
+
+function setTailProgress(stage) {
+  safeClearTimeout(state.translatingTimerId);
+  state.translatingTimerId = null;
+  state.tailStage = stage;
+  if (stage === "translating") {
+    state.translatingTimerId = setTimeout(() => {
+      state.translatingTimerId = null;
+      if (state.tailStage === "translating") setTailProgress("idle");
+    }, TRANSLATING_TIMEOUT_MS);
+  }
+  syncTailProgressDom();
 }
 
 // ---- 表示設定（再読み込み後も保持: F-06） ----
@@ -116,12 +213,14 @@ function applyFontSize(size) {
     btn.classList.toggle("selected", btn.dataset.size === size);
   }
   storageSet(STORAGE_FONT_SIZE, size);
+  if (state.following && !el.captionScreen.hidden) scrollToLatest();
 }
 
 function applyShowJa(on) {
   el.captionScreen.classList.toggle("hide-ja", !on);
   el.jaToggle.checked = on;
   storageSet(STORAGE_SHOW_JA, on ? "1" : "0");
+  if (state.following && !el.captionScreen.hidden) scrollToLatest();
 }
 
 // ---- 表示設定シート ----
@@ -132,15 +231,59 @@ function setSettingsOpen(open) {
   (open ? el.settingsSheet : el.settingsBtn).focus();
 }
 
-// ---- 自動スクロール追従 ----
+// ---- 自動スクロール追従 & 未読件数 ----
+
+function updateLatestButton() {
+  const base = t("latest");
+  el.latestBtn.textContent = state.unreadCount > 0 ? `${base} (${state.unreadCount})` : base;
+  el.latestBtn.hidden = state.following;
+}
 
 function setFollowing(on) {
+  const wasFollowing = state.following;
   state.following = on;
-  el.latestBtn.hidden = on;
+  if (on) {
+    state.unreadCount = 0;
+    const total = state.captionRecovery.captions.length;
+    if (total - state.visibleStart > DOM_CAP) {
+      state.visibleStart = total - DOM_CAP;
+      flushCaptionRender();
+    } else if (!wasFollowing) {
+      scrollToLatest();
+    }
+  }
+  updateLatestButton();
 }
 
 function scrollToLatest() {
   el.cards.scrollTop = el.cards.scrollHeight;
+}
+
+// ---- 古い履歴を読み込むボタン ----
+
+function ensureLoadOlderBtn() {
+  if (!loadOlderBtn) {
+    loadOlderBtn = document.createElement("button");
+    loadOlderBtn.id = "load-older-btn";
+    loadOlderBtn.type = "button";
+    loadOlderBtn.addEventListener("click", loadOlderCaptions);
+  }
+  return loadOlderBtn;
+}
+
+function updateLoadOlderButtonLabel() {
+  if (!loadOlderBtn || state.visibleStart <= 0) return;
+  loadOlderBtn.textContent = `${t("load_older")} (${state.visibleStart})`;
+}
+
+function loadOlderCaptions() {
+  if (state.visibleStart <= 0) return;
+  if (state.following) {
+    state.following = false;
+    updateLatestButton();
+  }
+  state.visibleStart = Math.max(0, state.visibleStart - LOAD_OLDER_STEP);
+  flushCaptionRender({ preserveScrollHeight: true });
 }
 
 // 透明な入力欄の値を升目へ描き直す。次に入る升目には下線が出る
@@ -159,34 +302,59 @@ function updateJoinButton() {
   el.joinBtn.disabled = connecting || !(el.codeInput.value.trim().length === 4 && state.lang);
 }
 
+// ---- 再接続制御 ----
+
+function cancelReconnectTimer() {
+  safeClearTimeout(state.retryTimerId);
+  state.retryTimerId = null;
+}
+
+function getReconnectLastSeq() {
+  // 切断中に言語を切り替えた場合は保持履歴を新言語で取り直す
+  return state.langChangedWhileDisconnected ? 0 : state.captionRecovery.lastSeq;
+}
+
+function reconnectNow() {
+  if (!state.joined || state.ended || state.ws !== null) return;
+  cancelReconnectTimer();
+  state.retryDelayMs = RETRY_BASE_MS;
+  connect(getReconnectLastSeq());
+}
+
 async function init() {
   const params = new URLSearchParams(location.search);
   if (params.get("code")) el.codeInput.value = params.get("code");
   drawCodeCells();
 
-  const res = await fetch("/api/config");
-  const cfg = await res.json();
-  state.languages = cfg.languages;
-  for (const lang of cfg.languages) {
-    const btn = document.createElement("button");
-    const mark = document.createElement("b");
-    mark.textContent = LANG_MARKS[lang.code] || lang.code.toUpperCase();
-    const name = document.createElement("span");
-    name.textContent = lang.label;
-    btn.append(mark, name);
-    btn.dataset.code = lang.code;
-    btn.addEventListener("click", () => {
-      state.lang = lang.code;
-      for (const b of el.langOptions.children) b.classList.toggle("selected", b === btn);
-      updateJoinButton();
-      applyI18n(); // 参加画面の案内文・ボタンも選択言語に追従（F-07）
-    });
-    el.langOptions.appendChild(btn);
+  try {
+    const res = await fetch("/api/config");
+    if (!res.ok) throw new Error(`config HTTP ${res.status}`);
+    const cfg = await res.json();
+    state.languages = cfg.languages;
+    for (const lang of cfg.languages) {
+      const btn = document.createElement("button");
+      const mark = document.createElement("b");
+      mark.textContent = LANG_MARKS[lang.code] || lang.code.toUpperCase();
+      const name = document.createElement("span");
+      name.textContent = lang.label;
+      btn.append(mark, name);
+      btn.dataset.code = lang.code;
+      btn.addEventListener("click", () => {
+        state.lang = lang.code;
+        for (const b of el.langOptions.children) b.classList.toggle("selected", b === btn);
+        updateJoinButton();
+        applyI18n(); // 参加画面の案内文・ボタンも選択言語に追従（F-07）
+      });
+      el.langOptions.appendChild(btn);
 
-    const opt = document.createElement("option");
-    opt.value = lang.code;
-    opt.textContent = lang.label;
-    el.langSelect.appendChild(opt);
+      const opt = document.createElement("option");
+      opt.value = lang.code;
+      opt.textContent = lang.label;
+      el.langSelect.appendChild(opt);
+    }
+  } catch {
+    el.joinError.textContent = t("err_connection_failed");
+    el.joinError.hidden = false;
   }
 
   el.codeInput.addEventListener("input", () => {
@@ -202,10 +370,16 @@ async function init() {
     state.prevLang = state.lang;
     state.lang = el.langSelect.value;
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      state.langChangedWhileDisconnected = false;
       state.ws.send(JSON.stringify({ type: "set_lang", lang: state.lang }));
+    } else if (state.joined) {
+      state.langChangedWhileDisconnected = true;
     }
     applyI18n();
   });
+  if (el.reconnectBtn) {
+    el.reconnectBtn.addEventListener("click", reconnectNow);
+  }
 
   applyFontSize(storageGet(STORAGE_FONT_SIZE) || "m");
   applyShowJa(storageGet(STORAGE_SHOW_JA) !== "0");
@@ -221,14 +395,33 @@ async function init() {
     if (ev.key === "Escape" && !el.settingsSheet.hidden) setSettingsOpen(false);
   });
 
-  el.cards.addEventListener("scroll", () => {
+  const checkScrollFollow = () => {
+    state.scrollRafId = null;
     const atBottom =
       el.cards.scrollHeight - el.cards.scrollTop - el.cards.clientHeight < FOLLOW_THRESHOLD_PX;
     setFollowing(atBottom);
-  });
+  };
+  el.cards.addEventListener(
+    "scroll",
+    () => {
+      if (typeof requestAnimationFrame === "function") {
+        if (state.scrollRafId === null) {
+          state.scrollRafId = requestAnimationFrame(checkScrollFollow);
+        }
+      } else {
+        checkScrollFollow();
+      }
+    },
+    { passive: true },
+  );
   el.latestBtn.addEventListener("click", () => {
-    scrollToLatest();
     setFollowing(true);
+    scrollToLatest();
+  });
+
+  window.addEventListener("online", reconnectNow);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) reconnectNow();
   });
 
   applyI18n();
@@ -236,6 +429,8 @@ async function init() {
 
 function connect(lastSeq) {
   if (state.ws) return;
+  cancelReconnectTimer();
+  state.joinRejected = false;
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   state.ws = ws;
@@ -245,7 +440,7 @@ function connect(lastSeq) {
     if (state.ws !== ws) return;
     const msg = { type: "join", role: "student", code: state.code, lang: state.lang };
     if (lastSeq !== null && lastSeq !== undefined) {
-      msg.last_seq = lastSeq;
+      msg.last_seq = state.langChangedWhileDisconnected ? 0 : lastSeq;
       if (state.lessonId) msg.lesson_id = state.lessonId;
     }
     ws.send(JSON.stringify(msg));
@@ -260,13 +455,24 @@ function connect(lastSeq) {
     state.ws = null;
     updateJoinButton();
     el.speakingIndicator.hidden = true; // 切断中に「発話中」を残さない（#29）
+    setTailProgress("idle");
     applyInferenceState("ready");
-    if (!state.joined || state.ended) return;
+    if (!state.joined) {
+      if (!state.joinRejected) {
+        el.joinError.textContent = t("err_connection_failed");
+        el.joinError.hidden = false;
+      }
+      return;
+    }
+    if (state.ended) return;
     setBanner("disconnected");
     // 指数バックオフ＋ジッタで自動再接続し、last_seq で欠落分を差分復元する（E-06）。
     // ジッタはAP瞬断復帰時に全端末が同時再接続するのを避けるため
     const jitter = 0.7 + Math.random() * 0.6;
-    setTimeout(() => connect(state.captionRecovery.lastSeq), state.retryDelayMs * jitter);
+    state.retryTimerId = setTimeout(() => {
+      state.retryTimerId = null;
+      connect(getReconnectLastSeq());
+    }, state.retryDelayMs * jitter);
     state.retryDelayMs = Math.min(state.retryDelayMs * 2, RETRY_MAX_MS);
   });
 }
@@ -275,8 +481,12 @@ function handleMessage(msg) {
   switch (msg.type) {
     case "joined":
       state.joined = true;
+      state.joinRejected = false;
+      state.langChangedWhileDisconnected = false;
+      state.sessionState = msg.session_state;
       state.ended = msg.session_state === "ended";
       state.retryDelayMs = RETRY_BASE_MS; // 再接続成功でバックオフをリセット
+      cancelReconnectTimer();
       maybeResetLesson(msg.lesson_id);
       state.captionRecovery.applyHistoryFloor(msg.history_from);
       el.joinScreen.hidden = true;
@@ -286,6 +496,7 @@ function handleMessage(msg) {
       setBanner(msg.session_state);
       el.recordIndicator.hidden = !msg.recording;
       el.speakingIndicator.hidden = !msg.speaking; // 発話の途中で参加した場合（#29）
+      setTailProgress(msg.session_state === "live" && msg.speaking ? "speaking" : "idle");
       applyInferenceState(msg.inference_state);
       break;
     case "inference_status":
@@ -297,8 +508,16 @@ function handleMessage(msg) {
     case "speaking":
       // 先生の発話中インジケーター（#29）。日本語の原文は1文字も出さない
       el.speakingIndicator.hidden = !msg.on;
+      if (msg.on) {
+        if (state.sessionState === "live") setTailProgress("speaking");
+      } else if (state.sessionState === "live" && state.tailStage === "speaking") {
+        setTailProgress("translating");
+      } else {
+        setTailProgress("idle");
+      }
       break;
     case "join_rejected": {
+      state.joinRejected = true;
       if (state.joined && msg.reason === "rate_limited") {
         // 再接続中の一時ブロック: 接続を切ってバックオフ再試行に任せる
         state.ws.close();
@@ -307,12 +526,13 @@ function handleMessage(msg) {
       if (msg.reason === "bad_code") {
         state.lessonId = "";
         state.captionRecovery = new CaptionRecovery();
-        el.cards.replaceChildren();
-        setFollowing(true);
+        setTailProgress("idle");
+        clearCards();
       }
       if (state.joined) {
         // 再接続中にコードが無効化された（サーバー再起動等）: 参加画面へ戻す
         state.joined = false;
+        cancelReconnectTimer();
         el.settingsSheet.hidden = true;
         el.settingsBackdrop.hidden = true;
         el.captionScreen.hidden = true;
@@ -327,14 +547,46 @@ function handleMessage(msg) {
       break;
     }
     case "caption": {
+      const captions = state.captionRecovery.captions;
+      const prevMaxSeq = captions.length > 0 ? captions[captions.length - 1].seq : 0;
       const change = state.captionRecovery.accept(msg, state.lang);
-      if (change) showCaption(msg, change);
+      if (!change) break;
+      const isNewLatest = change.kind === "insert" && msg.seq > prevMaxSeq;
+      if (isNewLatest) {
+        if (state.tailStage === "translating") setTailProgress("idle");
+        if (!state.following) {
+          state.unreadCount += 1;
+          updateLatestButton();
+        }
+      }
+      if (change.kind === "insert") {
+        if (state.following) {
+          state.visibleStart = Math.max(0, state.captionRecovery.captions.length - DOM_CAP);
+        } else if (
+          change.index < state.visibleStart &&
+          state.captionRecovery.captions.length > DOM_CAP
+        ) {
+          // 既に表示中の位置を保つため先頭側の挿入ぶんだけ窓起点を進める
+          state.visibleStart += 1;
+        } else if (!isNewLatest && change.index >= state.visibleStart) {
+          state.preserveScrollOnNextRender = true;
+        }
+      }
+      scheduleCaptionRender();
       break;
     }
     case "session":
       maybeResetLesson(msg.lesson_id);
+      state.sessionState = msg.state;
       state.ended = msg.state === "ended";
-      if (msg.state !== "live") el.speakingIndicator.hidden = true; // 非liveで残さない（#29）
+      if (msg.state !== "live") {
+        el.speakingIndicator.hidden = true; // 非liveで残さない（#29）
+        setTailProgress("idle");
+      }
+      if (state.ended) {
+        cancelReconnectTimer();
+        flushCaptionRender();
+      }
       setBanner(msg.state);
       break;
     case "error":
@@ -348,6 +600,23 @@ function handleMessage(msg) {
   }
 }
 
+// ---- 字幕カード生成・フレーム単位バッチ描画 ----
+
+function formatCaptionTime(createdAt) {
+  let date = null;
+  if (typeof createdAt === "string" && createdAt) {
+    const parsed = new Date(createdAt);
+    if (!Number.isNaN(parsed.getTime())) date = parsed;
+  }
+  if (!date) date = new Date();
+  return date.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
 function makeUntranslatedTag() {
   const tag = document.createElement("span");
   tag.className = "untranslated-tag";
@@ -356,56 +625,186 @@ function makeUntranslatedTag() {
   return tag;
 }
 
-function showCaption(msg, { kind, index }) {
-  const ref = el.cards.children.item(index);
+function makeDelayTag() {
+  const tag = document.createElement("span");
+  tag.className = "delay-tag";
+  tag.dataset.i18n = "delayed"; // 言語変更時に applyI18n で追従させる
+  tag.textContent = t("delayed");
+  return tag;
+}
+
+function createCaptionCard(msg) {
   const untranslated = Boolean(msg.untranslated);
-  if (kind === "replace") {
-    const text = ref.querySelector(".text");
-    text.lang = untranslated ? "ja" : msg.lang;
-    text.textContent = msg.text;
-    ref.classList.toggle("untranslated", untranslated);
-    const existingTag = ref.querySelector(".untranslated-tag");
-    if (untranslated && !existingTag) {
-      text.after(makeUntranslatedTag());
-    } else if (!untranslated && existingTag) {
-      existingTag.remove();
-    }
-    return;
-  }
   const card = document.createElement("div");
   card.className = untranslated ? "card untranslated" : "card";
-  card.dataset.seq = msg.seq;
+  card.dataset.seq = String(msg.seq);
+  card.dataset.lang = msg.lang || "";
+  card.dataset.text = msg.text || "";
+  card.dataset.untranslated = String(untranslated);
+  if (msg.created_at) card.dataset.createdAt = msg.created_at;
+
   const text = document.createElement("p");
   text.className = "text";
   text.lang = untranslated ? "ja" : msg.lang;
   text.textContent = msg.text;
   card.append(text);
-  if (untranslated) {
-    card.append(makeUntranslatedTag());
-  }
-  if (msg.delay_ms >= DELAY_NOTICE_MS) {
-    const tag = document.createElement("span");
-    tag.className = "delay-tag";
-    tag.dataset.i18n = "delayed"; // 言語変更時に applyI18n で追従させる
-    tag.textContent = t("delayed");
-    card.append(tag);
-  }
+
+  if (untranslated) card.append(makeUntranslatedTag());
+  if (msg.delay_ms >= DELAY_NOTICE_MS) card.append(makeDelayTag());
+
   const ja = document.createElement("p");
   ja.className = "ja";
   ja.textContent = msg.ja;
   card.append(ja);
+
   const time = document.createElement("span");
   time.className = "time";
-  time.textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  time.textContent = formatCaptionTime(msg.created_at);
   card.append(time);
-  const previousTop = !state.following && ref ? ref.getBoundingClientRect().top : null;
-  el.cards.insertBefore(card, ref);
+  return card;
+}
+
+function updateCaptionCard(card, msg) {
+  const untranslated = Boolean(msg.untranslated);
+  const lang = msg.lang || "";
+  const textValue = msg.text || "";
+  const untranslatedStr = String(untranslated);
+  const createdChanged = Boolean(msg.created_at && card.dataset.createdAt !== msg.created_at);
+  if (
+    card.dataset.lang === lang &&
+    card.dataset.text === textValue &&
+    card.dataset.untranslated === untranslatedStr &&
+    !createdChanged
+  ) {
+    return;
+  }
+  card.dataset.lang = lang;
+  card.dataset.text = textValue;
+  card.dataset.untranslated = untranslatedStr;
+  const text = card.querySelector(".text");
+  text.lang = untranslated ? "ja" : lang;
+  text.textContent = textValue;
+  card.classList.toggle("untranslated", untranslated);
+
+  const existingTag = card.querySelector(".untranslated-tag");
+  if (untranslated && !existingTag) {
+    text.after(makeUntranslatedTag());
+  } else if (!untranslated && existingTag) {
+    existingTag.remove();
+  }
+
+  if (createdChanged) {
+    card.dataset.createdAt = msg.created_at;
+    const time = card.querySelector(".time");
+    if (time) time.textContent = formatCaptionTime(msg.created_at);
+  }
+}
+
+function insertNodesBefore(nodes, ref) {
+  if (nodes.length === 0) return;
+  if (nodes.length > 1 && typeof document.createDocumentFragment === "function") {
+    const fragment = document.createDocumentFragment();
+    for (const node of nodes) fragment.appendChild(node);
+    el.cards.insertBefore(fragment, ref);
+    return;
+  }
+  for (const node of nodes) {
+    el.cards.insertBefore(node, ref);
+  }
+}
+
+function scheduleCaptionRender() {
+  if (typeof requestAnimationFrame === "function") {
+    if (state.renderRafId === null) {
+      state.renderRafId = requestAnimationFrame(() => {
+        state.renderRafId = null;
+        flushCaptionRender();
+      });
+    }
+    return;
+  }
+  flushCaptionRender();
+}
+
+function flushCaptionRender(options = {}) {
+  safeCancelRaf(state.renderRafId);
+  state.renderRafId = null;
+
+  const captions = state.captionRecovery.captions;
+  const total = captions.length;
   if (state.following) {
-    // 追従中のみ自動スクロール（上スクロールで停止、「最新へ」で復帰）
+    state.visibleStart = Math.max(0, total - DOM_CAP);
+  } else {
+    state.visibleStart = Math.max(0, Math.min(state.visibleStart, total));
+  }
+
+  const preserveScrollHeight =
+    Boolean(options.preserveScrollHeight) || state.preserveScrollOnNextRender;
+  state.preserveScrollOnNextRender = false;
+  const prevScrollHeight = preserveScrollHeight ? el.cards.scrollHeight : 0;
+  const prevScrollTop = preserveScrollHeight ? el.cards.scrollTop : 0;
+
+  const visible = captions.slice(state.visibleStart);
+  const visibleSeqs = new Set(visible.map((c) => c.seq));
+
+  // 表示窓外の古いカードをDOMから除去（メモリ上の配列は保持）
+  for (const [seq, card] of state.renderedCards) {
+    if (!visibleSeqs.has(seq)) {
+      card.remove();
+      state.renderedCards.delete(seq);
+      if (state.latestCard === card) state.latestCard = null;
+    }
+  }
+
+  // 先頭の「古い履歴を読み込む」ボタン
+  if (state.visibleStart > 0) {
+    const btn = ensureLoadOlderBtn();
+    updateLoadOlderButtonLabel();
+    if (el.cards.children.item(0) !== btn) {
+      el.cards.insertBefore(btn, el.cards.children.item(0));
+    }
+  } else if (loadOlderBtn && loadOlderBtn.parentNode) {
+    loadOlderBtn.remove();
+  }
+
+  // 窓内の字幕カードを連続バッチごとに DocumentFragment で挿入・更新する
+  const tailRef = tailProgressEl && tailProgressEl.parentNode === el.cards ? tailProgressEl : null;
+  let pendingBatch = [];
+  for (const msg of visible) {
+    const existing = state.renderedCards.get(msg.seq);
+    if (existing) {
+      if (pendingBatch.length > 0) {
+        insertNodesBefore(pendingBatch, existing);
+        pendingBatch = [];
+      }
+      updateCaptionCard(existing, msg);
+    } else {
+      const card = createCaptionCard(msg);
+      state.renderedCards.set(msg.seq, card);
+      pendingBatch.push(card);
+    }
+  }
+  if (pendingBatch.length > 0) {
+    insertNodesBefore(pendingBatch, tailRef);
+  }
+
+  // 最新カードの強調を .latest クラスで管理（文字サイズ・高さは変えない）
+  const newestCard =
+    visible.length > 0 ? state.renderedCards.get(visible[visible.length - 1].seq) || null : null;
+  if (state.latestCard && state.latestCard !== newestCard) {
+    state.latestCard.classList.remove("latest");
+  }
+  if (newestCard) {
+    newestCard.classList.add("latest");
+  }
+  state.latestCard = newestCard;
+
+  syncTailProgressDom();
+
+  if (state.following) {
     scrollToLatest();
-  } else if (previousTop !== null && previousTop <= el.cards.getBoundingClientRect().top) {
-    // ブラウザーの自動補正後も残るずれだけを戻し、読んでいた行を同じ位置に保つ。
-    el.cards.scrollTop += ref.getBoundingClientRect().top - previousTop;
+  } else if (preserveScrollHeight) {
+    el.cards.scrollTop = prevScrollTop + (el.cards.scrollHeight - prevScrollHeight);
   }
 }
 

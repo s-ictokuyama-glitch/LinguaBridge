@@ -16,13 +16,33 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from server.roster import ClientSocket
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class EncodedPayload:
+    """複数クライアント配信向けに事前 JSON シリアライズしたペイロード。"""
+
+    payload: dict[str, Any]
+    text: str
+
+
+OutgoingPayload = dict[str, Any] | EncodedPayload
+
+
+def encode_payload(payload: dict[str, Any]) -> EncodedPayload:
+    return EncodedPayload(
+        payload=payload,
+        text=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+    )
 
 
 class ClientSender:
@@ -45,7 +65,7 @@ class ClientSender:
         self._close_code = close_code
         self._send_timeout_s = send_timeout_s
         self._label = label
-        self._queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=maxsize)
+        self._queue: asyncio.Queue[OutgoingPayload] = asyncio.Queue(maxsize=maxsize)
         self._alive = True
         self._task: asyncio.Task[None] | None = asyncio.create_task(
             self._run(), name=f"sender-{label}"
@@ -60,7 +80,7 @@ class ClientSender:
     def pending(self) -> int:
         return self._queue.qsize()
 
-    def send(self, payload: dict, *, drop_if_full: bool = False) -> bool:
+    def send(self, payload: OutgoingPayload, *, drop_if_full: bool = False) -> bool:
         """送信を予約する。ブロックしない。False は「この接続へは届かない」。"""
         if not self._alive:
             return False
@@ -86,9 +106,18 @@ class ClientSender:
             if not self._alive:
                 return
 
-    async def _send_one(self, payload: dict) -> None:
+    async def _send_one(self, payload: OutgoingPayload) -> None:
         try:
-            await asyncio.wait_for(self._ws.send_json(payload), timeout=self._send_timeout_s)
+            if isinstance(payload, EncodedPayload):
+                send_text = getattr(self._ws, "send_text", None)
+                if callable(send_text):
+                    await asyncio.wait_for(send_text(payload.text), timeout=self._send_timeout_s)
+                else:
+                    await asyncio.wait_for(
+                        self._ws.send_json(payload.payload), timeout=self._send_timeout_s
+                    )
+            else:
+                await asyncio.wait_for(self._ws.send_json(payload), timeout=self._send_timeout_s)
         except asyncio.TimeoutError:
             logger.warning(
                 "送信が %.1f 秒で完了しないため切断します（client=%s）",

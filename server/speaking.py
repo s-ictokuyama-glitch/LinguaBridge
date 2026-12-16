@@ -20,8 +20,12 @@ class SpeakingSignal:
     def on_vad_activity(self) -> bool | None:
         return self._change(self._accepting_audio)
 
-    def on_asr_settled(self, open: bool, has_pending: bool) -> bool | None:
-        return self._change(self.current and self._accepting_audio and (open or has_pending))
+    def on_asr_settled(
+        self, open: bool, has_pending: bool, has_backlog: bool = False,
+    ) -> bool | None:
+        return self._change(
+            self.current and self._accepting_audio and (open or has_pending or has_backlog)
+        )
 
     def set_accepting_audio(self, accepting: bool) -> bool | None:
         self._accepting_audio = accepting

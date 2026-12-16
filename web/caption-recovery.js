@@ -12,6 +12,10 @@ class CaptionRecovery {
     return this.#captions;
   }
 
+  get count() {
+    return this.#captions.length;
+  }
+
   reset() {
     this.#lastSeq = 0;
     this.#captions = [];
@@ -36,9 +40,12 @@ class CaptionRecovery {
       }
       this.#captions[index] = {
         ...existing,
+        ja: caption.ja ?? existing.ja,
         lang: caption.lang,
         text: caption.text,
+        delay_ms: caption.delay_ms ?? existing.delay_ms,
         untranslated: Boolean(caption.untranslated),
+        created_at: caption.created_at ?? existing.created_at,
       };
       return { kind: "replace", index };
     }
