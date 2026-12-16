@@ -146,7 +146,12 @@ class LessonCase:
         turns, pending = [], []
         for event in self.events:
             if isinstance(event, Fragment):
-                if event.identity in self.failed or not event.text:
+                if event.identity in self.failed:
+                    if pending:
+                        turns.append("".join(pending))
+                        pending = []
+                    continue
+                if not event.text:
                     continue
                 pending.append(event.text)
                 if not event.ends_turn:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from server.turn.assembler import TurnAssembler, TurnPart
+from server.turn.assembler import TurnAssembler, TurnPart, join_turn_texts
 from server.turn.boundary import SurfaceBoundaryClassifier
 
 
@@ -303,3 +303,76 @@ class TestForcedSplitConfirmsImmediately:
         assert turn is not None
         assert turn.reason == "strong_end"
         assert not asm.has_pending
+
+
+class TestAlphanumericJoinSpacing:
+    @pytest.mark.parametrize(
+        ("pieces", "expected"),
+        [
+            (["HTTP", "200"], "HTTP 200"),
+            (["good", "morning"], "good morning"),
+            (["pH", "7.0", "です。"], "pH 7.0です。"),
+            (["good ", "morning"], "good morning"),
+            (["good", " morning"], "good morning"),
+            (["この化学反応式の左側と右側で", "原子の数が同じです。"], "この化学反応式の左側と右側で原子の数が同じです。"),
+            (["", "ABC", "", "123"], "ABC 123"),
+        ],
+    )
+    def test_join_turn_texts_inserts_space_only_at_ascii_alnum_boundaries(self, pieces, expected):
+        assert join_turn_texts(pieces) == expected
+
+    def test_assembler_merge_and_preview_preserve_ascii_word_boundary(self):
+        asm = make("morph")
+        assert asm.add_segment(part("good", t_start=0.0, t_end=0.5)) is None
+        _, _, preview_text = asm.preview("morning")
+        assert preview_text == "good morning"
+        turn = asm.add_segment(part("morning!", t_start=0.7, t_end=1.2))
+        assert turn is not None
+        assert turn.text == "good morning!"
+
+
+class TestEarlyTurnFinalization:
+    def test_single_long_segment_splits_at_sentence_end_and_retains_remainder(self):
+        asm = make("morph", early_turn_s=12.0)
+        first = asm.add_segment(
+            part("光合成は葉緑体で行われます。次の図を見て", t_start=0.0, t_end=13.0, asr_ms=300)
+        )
+        assert first is not None
+        assert first.reason == "early_sentence"
+        assert first.text == "光合成は葉緑体で行われます。"
+        assert first.turn_id == 1
+        assert asm.has_pending
+        assert asm.current_turn_id == 2
+
+        second = asm.add_segment(part("確認しましょう。", t_start=13.4, t_end=15.0, asr_ms=100))
+        assert second is not None
+        assert second.turn_id == 2
+        assert second.text == "次の図を見て確認しましょう。"
+        assert second.asr_ms == 100
+        assert first.audio_s + second.audio_s == pytest.approx(14.6)
+        assert not asm.has_pending
+
+    def test_multi_segment_long_turn_splits_at_last_valid_sentence_boundary(self):
+        asm = make("morph", early_turn_s=12.0)
+        assert asm.add_segment(part("「光合成です。」そして", t_start=0.0, t_end=5.0)) is None
+        assert asm.add_segment(part("葉緑体の中で", t_start=5.5, t_end=9.0)) is None
+        first = asm.add_segment(part("デンプンができます。次の", t_start=9.5, t_end=12.5))
+        assert first is not None
+        assert first.reason == "early_sentence"
+        assert first.text == "「光合成です。」そして葉緑体の中でデンプンができます。"
+        assert asm.has_pending
+
+        rem = asm.flush()
+        assert rem is not None
+        assert rem.text == "次の"
+        assert rem.turn_id == first.turn_id + 1
+
+    def test_early_split_ignores_continuation_punctuation_and_decimals(self):
+        asm = make("morph", early_turn_s=12.0)
+        assert asm.add_segment(part("この部分がですね。水はpH 7.0なので", t_start=0.0, t_end=13.0)) is None
+        assert asm.has_pending
+
+    def test_early_split_does_not_fire_before_threshold(self):
+        asm = make("morph", early_turn_s=12.0)
+        assert asm.add_segment(part("光合成は大切です。次の図を見て", t_start=0.0, t_end=10.0)) is None
+        assert asm.has_pending

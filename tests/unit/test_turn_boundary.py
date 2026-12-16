@@ -256,3 +256,125 @@ class TestPoliteOnlyControlGroup:
     def test_untouched_cases_are_identical(self, before, classify, text):
         """#34 が触っていない語尾は両者で完全に一致する（差分が #34 のぶんだけであること）。"""
         assert before(text) is classify(text)
+
+
+class TestClosingBracketsAndQuestions:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "「光合成です。」",
+            "（重要！）",
+            "「分かった？」",
+            "『これで合ってる？』",
+            '"Is that clear?"',
+        ],
+    )
+    def test_sentence_final_before_closing_brackets_ends_turn(self, classify, text):
+        assert classify(text) is BoundaryClass.STRONG_END
+        assert classify(text).ends_turn
+
+    def test_continuation_inside_closing_brackets_still_continues(self, classify):
+        assert classify("「この部分がですね。」") is BoundaryClass.CLAUSE_WEAK
+        assert not classify("「この部分がですね。」").ends_turn
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "いいの？",
+            "これで平気なの？",
+            "どうするの？",
+            "それで？",
+            "本当？",
+            "「いいの？」",
+            "問題がないか？",
+        ],
+    )
+    def test_explicit_question_mark_wins_over_trailing_particle(self, classify, text):
+        assert classify(text) is BoundaryClass.STRONG_END
+        assert classify(text).ends_turn
+
+    @pytest.mark.parametrize("text", ["この部分がですね？", "温度が上がれば？", "実験の準備ができたので？"])
+    def test_clause_connectors_still_continue_with_question_mark(self, classify, text):
+        assert not classify(text).ends_turn
+
+
+class TestFalseMidSentenceSplitSuppression:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "光合成に関する",
+            "光合成に関する。",
+            "この実験に対する",
+            "炭素と水素からなる",
+            "これを前提とする",
+            "この条件に該当する",
+            "植物に属する",
+            "注意を要する",
+        ],
+    )
+    def test_adnominal_phrases_do_not_end_turn(self, classify, text):
+        assert classify(text) is BoundaryClass.CLAUSE_WEAK
+        assert not classify(text).ends_turn
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "問題がないか",
+            "間違いがないか",
+            "書き漏れていないか",
+            "変化があるか",
+            "合っているか",
+            "使えるかどうか",
+        ],
+    )
+    def test_indirect_question_clauses_do_not_end_turn(self, classify, text):
+        assert classify(text) is BoundaryClass.CLAUSE_WEAK
+        assert not classify(text).ends_turn
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "人間のからだ",
+            "からだ",
+            "今はまだ",
+            "まだまだ",
+            "これはただ",
+            "休みのあいだ",
+            "木のえだ",
+            "時間のむだ",
+            "小腸のひだ",
+        ],
+    )
+    def test_non_copula_da_words_do_not_end_turn(self, classify, text):
+        assert not classify(text).ends_turn
+
+    @pytest.mark.parametrize("text", ["温度が上がるからだ", "そのままだ", "人間のからだだ"])
+    def test_genuine_copula_da_still_ends_turn(self, classify, text):
+        assert classify(text) is BoundaryClass.PREDICATE_END
+        assert classify(text).ends_turn
+
+
+class TestClassroomFrequentEndings:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "ここが大事ですよ",
+            "次のページを確認しますよ",
+            "さっき説明しましたよ",
+            "静かにしなさい",
+            "前に出てきて下さいよ",
+            "やってみよう",
+            "確認しよう",
+            "次へ行こう",
+            "考えてみよう",
+            "ここでまとめよう",
+            "これでいいよ",
+            "問題ないよ",
+            "ここは難しいよ",
+            "図が見えるよ",
+            "分かったよ",
+        ],
+    )
+    def test_classroom_endings_confirm_turn(self, classify, text):
+        assert classify(text) is BoundaryClass.PREDICATE_END
+        assert classify(text).ends_turn
