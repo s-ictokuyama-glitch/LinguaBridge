@@ -15,10 +15,14 @@ from server.mt.fake_engine import FakeTranslationEngine
 
 if TYPE_CHECKING:
     from server.asr.haas_onnx_engine import VerifiedSnapshot
+    from server.asr.hotwords import HotwordEntry
 
 
 def build_asr_engine(
-    config: AppConfig, *, haas_verified_snapshot: VerifiedSnapshot | None = None,
+    config: AppConfig,
+    *,
+    haas_verified_snapshot: VerifiedSnapshot | None = None,
+    haas_hotwords: tuple[HotwordEntry, ...] | None = None,
 ) -> ASREngine:
     if config.asr.engine == "fake":
         return FakeASREngine()
@@ -64,6 +68,7 @@ def build_asr_engine(
         )
     if config.asr.engine == "haas-onnx":
         from server.asr.haas_onnx_engine import HaasOnnxEngine, verify_and_snapshot
+        from server.asr.hotwords import load_hotwords
 
         onnx = config.asr.haas_onnx
         model_dir = config.models.resolve(onnx.model)
@@ -72,20 +77,37 @@ def build_asr_engine(
             if haas_verified_snapshot is not None
             else verify_and_snapshot(model_dir, onnx.quantization)
         )
+        loaded_hotwords = (
+            haas_hotwords
+            if haas_hotwords is not None
+            else load_hotwords(onnx.resolved_hotwords_file())
+        )
         return HaasOnnxEngine(
             model_dir,
             quantization=onnx.quantization,
             num_threads=onnx.cpu_threads if onnx.cpu_threads is not None else config.asr.cpu_threads,
             device=onnx.device,
             verified_snapshot=snapshot,
+            hotwords=loaded_hotwords,
+            hotwords_score=onnx.hotwords_score,
         )
     raise NotImplementedError(f"未知のASRエンジン: '{config.asr.engine}'")
 
 
 def asr_engine_factory(config: AppConfig, engine: ASREngine) -> Callable[[], ASREngine]:
     snapshot = getattr(engine, "verified_snapshot", None)
+    hotwords = getattr(engine, "hotwords", None)
+    if snapshot is not None and hotwords is not None:
+        return partial(
+            build_asr_engine,
+            config,
+            haas_verified_snapshot=snapshot,
+            haas_hotwords=hotwords,
+        )
     if snapshot is not None:
         return partial(build_asr_engine, config, haas_verified_snapshot=snapshot)
+    if hotwords is not None:
+        return partial(build_asr_engine, config, haas_hotwords=hotwords)
     return partial(build_asr_engine, config)
 
 

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import logging
+import math
+import os
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,6 +14,7 @@ from typing import Literal
 import numpy as np
 
 from server.asr.base import ASREngine, ASRResult
+from server.asr.hotwords import ContextGraph, ContextState, HotwordEntry, load_hotwords
 from server.hardware import AsrDevice, CPU_PROVIDER, provider_to_device, select_onnx_providers
 
 logger = logging.getLogger(__name__)
@@ -21,8 +25,61 @@ FFT_SIZE = 512
 MANIFEST_SHA256 = "93a64b20a6270fc6a75a897a869aa8d24594580321fb7e0ec814e2a5fe09e83d"
 FORMATS = {"int4": "int4-onecomp", "int8": "int8"}
 _FINGERPRINT_SAMPLE_BYTES = 4096
+_BEAM_SIZE = 3
+_ROOT_BRANCH_MARGIN = 3.0
+_ACTIVE_BEAM_MARGIN = 4.0
+_SILENCE_BLANK_MARGIN = 2.0
+_ALT_DURATION_MARGIN = 3.0
+_ACTIVE_BLANK_MARGIN = 2.5
 
 FileFingerprint = tuple[int, int, bytes, bytes]
+
+
+def _available_cpu_count() -> int:
+    """プロセスに割り当てられた論理 CPU 数を返す（アフィニティ制限も反映）。"""
+    if os.name == "nt":
+        try:
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            get_current_process = kernel32.GetCurrentProcess
+            get_current_process.argtypes = []
+            get_current_process.restype = ctypes.c_void_p
+            get_affinity = kernel32.GetProcessAffinityMask
+            get_affinity.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_size_t),
+                ctypes.POINTER(ctypes.c_size_t),
+            ]
+            get_affinity.restype = ctypes.c_int
+            proc_mask = ctypes.c_size_t()
+            sys_mask = ctypes.c_size_t()
+            if get_affinity(
+                get_current_process(),
+                ctypes.byref(proc_mask),
+                ctypes.byref(sys_mask),
+            ):
+                count = int(proc_mask.value).bit_count()
+                if count > 0:
+                    return count
+        except Exception:
+            pass
+    elif hasattr(os, "sched_getaffinity"):
+        try:
+            count = len(os.sched_getaffinity(0))
+            if count > 0:
+                return count
+        except OSError:
+            pass
+    return max(1, os.cpu_count() or 1)
+
+
+@dataclass(slots=True)
+class _BeamHyp:
+    score: float
+    tokens: tuple[int, ...]
+    projection: np.ndarray
+    kda: np.ndarray
+    conv: np.ndarray
+    ctx: ContextState
 
 
 @dataclass(frozen=True)
@@ -155,10 +212,16 @@ class _HaasDecoder:
         threads: int,
         *,
         providers: Sequence[str] | None = None,
+        hotwords: Sequence[HotwordEntry] = (),
+        hotwords_score: float = 3.0,
     ) -> None:
         import onnxruntime as ort  # type: ignore[import-untyped]
 
         encoder_providers = list(providers) if providers else [CPU_PROVIDER]
+        available_cpus = _available_cpu_count()
+        enc_threads = max(1, min(threads, available_cpus))
+        pred_threads = max(1, min(enc_threads, 2))
+        joint_threads = max(1, min(enc_threads, 4))
 
         def session(
             key: str,
@@ -167,7 +230,10 @@ class _HaasDecoder:
         ) -> ort.InferenceSession:
             options = ort.SessionOptions()
             options.intra_op_num_threads = num_threads
+            options.inter_op_num_threads = 1
+            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
             options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            options.add_session_config_entry("session.set_denormal_as_zero", "1")
             return ort.InferenceSession(str(paths[key]), options, providers=session_providers)
 
         frontend = json.loads(paths["frontend"].read_text(encoding="utf-8"))
@@ -187,10 +253,19 @@ class _HaasDecoder:
         tokens = json.loads(paths["tokens"].read_text(encoding="utf-8"))
         self._pieces = tokens["pieces"]
         self._unknown = tokens["unk_id"]
+        self._token_buf = np.empty(1, dtype=np.int64)
 
-        self._encoder = session("encoder", threads, encoder_providers)
-        self._prediction = session("prediction", 1, [CPU_PROVIDER])
-        self._joint = session("joint", 1, [CPU_PROVIDER])
+        self._context_graph: ContextGraph | None = None
+        self._root_tokens_arr: np.ndarray | None = None
+        if hotwords:
+            graph = ContextGraph(self._pieces, hotwords, hotwords_score)
+            if not graph.empty:
+                self._context_graph = graph
+                self._root_tokens_arr = np.asarray(graph.root_tokens, dtype=np.int64)
+
+        self._encoder = session("encoder", enc_threads, encoder_providers)
+        self._prediction = session("prediction", pred_threads, [CPU_PROVIDER])
+        self._joint = session("joint", joint_threads, [CPU_PROVIDER])
         active_providers = (
             self._encoder.get_providers()
             if hasattr(self._encoder, "get_providers")
@@ -224,22 +299,31 @@ class _HaasDecoder:
     def _predict(
         self, token: int, kda: np.ndarray, conv: np.ndarray,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        token_buf = getattr(self, "_token_buf", None)
+        if token_buf is None:
+            token_arr = np.array([token], dtype=np.int64)
+        else:
+            token_buf[0] = token
+            token_arr = token_buf
         projection, kda, conv = self._prediction.run(
             ["pred_proj", "kda_state_out", "conv_state_out"],
-            {"token": np.array([token], dtype=np.int64), "kda_state": kda, "conv_state": conv},
+            {"token": token_arr, "kda_state": kda, "conv_state": conv},
         )
         return projection, kda, conv
 
     def _decode(self, encoded: np.ndarray) -> Iterator[int]:
         projection, kda, conv = self._start
         frame = symbols_at_frame = 0
+        blank = self._blank
+        durations = self._durations
+        joint_run = self._joint.run
         while frame < len(encoded):
-            (logits,) = self._joint.run(
+            (logits,) = joint_run(
                 ["logits"], {"enc_frame": encoded[frame : frame + 1], "pred_proj": projection},
             )
             scores = logits[0]
-            token = int(np.argmax(scores[: self._blank + 1]))
-            duration = self._durations[int(np.argmax(scores[self._blank + 1 :]))]
+            token = int(np.argmax(scores[: blank + 1]))
+            duration = durations[int(np.argmax(scores[blank + 1 :]))]
             if token != self._blank:
                 yield token
                 projection, kda, conv = self._predict(token, kda, conv)
@@ -247,6 +331,242 @@ class _HaasDecoder:
             if duration or token == self._blank or symbols_at_frame >= self._max_symbols:
                 frame += max(1, duration)
                 symbols_at_frame = 0
+
+    def _decode_with_hotwords(self, encoded: np.ndarray, graph: ContextGraph) -> Iterator[int]:
+        """Aho-Corasick 文脈グラフを用いた適応的コンパクトビーム探索。
+
+        hotword の先頭トークンが音響的マージン内に入ったフレームだけビームを分岐し、
+        それ以外のフレームは単一ビームの高速経路で処理する。
+        """
+        total_frames = len(encoded)
+        if total_frames == 0:
+            return
+        blank = self._blank
+        durations = self._durations
+        max_symbols = self._max_symbols
+        joint_run = self._joint.run
+        root = graph.root
+        root_tokens_arr = self._root_tokens_arr
+        if root_tokens_arr is None:
+            root_tokens_arr = np.asarray(graph.root_tokens, dtype=np.int64)
+        max_token_score = graph.max_token_score
+        root_gap = _ROOT_BRANCH_MARGIN + max_token_score
+        active_gap = _ACTIVE_BEAM_MARGIN + max_token_score
+
+        start_proj, start_kda, start_conv = self._start
+        buckets: list[list[_BeamHyp]] = [[] for _ in range(total_frames + 1)]
+        buckets[0].append(_BeamHyp(0.0, (), start_proj, start_kda, start_conv, root))
+        in_flight = 1
+
+        for frame in range(total_frames):
+            hyps = buckets[frame]
+            if not hyps:
+                continue
+            buckets[frame] = []
+            in_flight -= len(hyps)
+
+            if len(hyps) > 1:
+                hyps.sort(key=lambda item: item.score, reverse=True)
+                best_score = hyps[0].score
+                kept: list[_BeamHyp] = []
+                seen_root = False
+                seen_keys: set[tuple[tuple[int, ...], int]] = set()
+                for hyp in hyps:
+                    if hyp.score < best_score - _ACTIVE_BEAM_MARGIN:
+                        break
+                    if hyp.ctx is root:
+                        if seen_root:
+                            continue
+                        seen_root = True
+                    else:
+                        key = (hyp.tokens, hyp.ctx.id)
+                        if key in seen_keys:
+                            continue
+                        seen_keys.add(key)
+                    kept.append(hyp)
+                    if len(kept) >= _BEAM_SIZE:
+                        break
+                hyps = kept
+
+            enc_slice = encoded[frame : frame + 1]
+            active = hyps
+            for sym in range(max_symbols):
+                if not active:
+                    break
+                if len(active) == 1:
+                    (logits_2d,) = joint_run(
+                        ["logits"], {"enc_frame": enc_slice, "pred_proj": active[0].projection},
+                    )
+                else:
+                    logits_2d = np.vstack([
+                        joint_run(
+                            ["logits"], {"enc_frame": enc_slice, "pred_proj": hyp.projection},
+                        )[0]
+                        for hyp in active
+                    ])
+
+                # 単一ビームかつ他フレームの未合流候補が無いときは、hotword 候補が無ければ即座に貪欲進行する
+                if len(active) == 1 and in_flight == 0 and active[0].ctx is root:
+                    scores = logits_2d[0]
+                    tok_scores = scores[: blank + 1]
+                    top1 = int(np.argmax(tok_scores))
+                    top1_val = float(tok_scores[top1])
+                    is_confident_silence = (
+                        top1 == blank
+                        and (top1_val - float(np.max(tok_scores[:blank])) > _SILENCE_BLANK_MARGIN)
+                    )
+                    if is_confident_silence or not np.any(
+                        tok_scores[root_tokens_arr] >= top1_val - root_gap
+                    ):
+                        dur = durations[int(np.argmax(scores[blank + 1 :]))]
+                        sole = active[0]
+                        sole.score = 0.0
+                        if top1 == blank:
+                            dest = min(total_frames, frame + max(1, dur))
+                            buckets[dest].append(sole)
+                            in_flight += 1
+                            active = []
+                        else:
+                            nproj, nkda, nconv = self._predict(top1, sole.kda, sole.conv)
+                            next_hyp = _BeamHyp(0.0, sole.tokens + (top1,), nproj, nkda, nconv, root)
+                            if dur == 0 and sym + 1 < max_symbols:
+                                active = [next_hyp]
+                            else:
+                                dest = min(total_frames, frame + max(1, dur))
+                                buckets[dest].append(next_hyp)
+                                in_flight += 1
+                                active = []
+                        continue
+
+                tok_logits = logits_2d[:, : blank + 1]
+                dur_logits = logits_2d[:, blank + 1 :]
+                tok_max = tok_logits.max(axis=1)
+                tok_lse = tok_max + np.log(
+                    np.exp(tok_logits - tok_max[:, None]).sum(axis=1)
+                )
+                dur_max = dur_logits.max(axis=1, keepdims=True)
+                dur_logp = dur_logits - (
+                    dur_max + np.log(np.exp(dur_logits - dur_max).sum(axis=1, keepdims=True))
+                )
+
+                # (score, is_blank, hyp_idx, token, duration, next_ctx)
+                candidates: list[tuple[float, bool, int, int, int, ContextState]] = []
+                for hi, hyp in enumerate(active):
+                    raw_tok = tok_logits[hi]
+                    lse = float(tok_lse[hi])
+                    dlp = dur_logp[hi]
+                    best_d_idx = int(np.argmax(dlp))
+                    best_d = durations[best_d_idx]
+                    best_d_lp = float(dlp[best_d_idx])
+                    top1 = int(np.argmax(raw_tok))
+                    top1_val = float(raw_tok[top1])
+
+                    blank_val = float(raw_tok[blank])
+                    if top1 == blank or (
+                        hyp.ctx is not root and blank_val >= top1_val - _ACTIVE_BLANK_MARGIN
+                    ):
+                        candidates.append(
+                            (hyp.score + (blank_val - lse) + best_d_lp, True, hi, blank, max(1, best_d), hyp.ctx)
+                        )
+
+                    cand_tokens: set[int] = set()
+                    if top1 != blank:
+                        cand_tokens.add(top1)
+                    if hyp.ctx is not root:
+                        active_thresh = top1_val - active_gap
+                        cur = hyp.ctx
+                        while cur is not root:
+                            for next_tok in cur.next:
+                                if float(raw_tok[next_tok]) >= active_thresh:
+                                    cand_tokens.add(next_tok)
+                            cur = cur.fail
+                    if hyp.ctx is root or not hyp.ctx.next or hyp.ctx.is_end:
+                        is_confident_silence = (
+                            top1 == blank
+                            and (top1_val - float(np.max(raw_tok[:blank])) > _SILENCE_BLANK_MARGIN)
+                        )
+                        if not is_confident_silence:
+                            root_scores = raw_tok[root_tokens_arr]
+                            for idx in np.flatnonzero(root_scores >= top1_val - root_gap):
+                                cand_tokens.add(int(root_tokens_arr[idx]))
+
+                    for cand_tok in cand_tokens:
+                        next_ctx, delta = graph.step(hyp.ctx, cand_tok)
+                        base_score = hyp.score + (float(raw_tok[cand_tok]) - lse) + delta
+                        candidates.append((base_score + best_d_lp, False, hi, cand_tok, best_d, next_ctx))
+                        if next_ctx is not root and best_d >= 2:
+                            for di, dval in enumerate(durations):
+                                if (
+                                    di != best_d_idx
+                                    and dval < best_d
+                                    and float(dlp[di]) >= best_d_lp - _ALT_DURATION_MARGIN
+                                ):
+                                    candidates.append(
+                                        (base_score + float(dlp[di]), False, hi, cand_tok, dval, next_ctx)
+                                    )
+
+                if not candidates:
+                    break
+                candidates.sort(key=lambda item: item[0], reverse=True)
+                top_score = candidates[0][0]
+
+                next_same_frame: list[_BeamHyp] = []
+                pred_cache: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+                stay_count = adv_count = 0
+                adv_has_root = False
+                for sc, is_blank, hi, cand_tok, dur, next_ctx in candidates:
+                    if sc < top_score - _ACTIVE_BEAM_MARGIN:
+                        break
+                    hyp = active[hi]
+                    if is_blank:
+                        if adv_count >= _BEAM_SIZE:
+                            continue
+                        if hyp.ctx is root:
+                            if adv_has_root:
+                                continue
+                            adv_has_root = True
+                        adv_count += 1
+                        dest = min(total_frames, frame + max(1, dur))
+                        buckets[dest].append(
+                            _BeamHyp(sc, hyp.tokens, hyp.projection, hyp.kda, hyp.conv, hyp.ctx)
+                        )
+                        in_flight += 1
+                    else:
+                        stays = dur == 0 and sym + 1 < max_symbols
+                        if stays:
+                            if stay_count >= _BEAM_SIZE:
+                                continue
+                            stay_count += 1
+                        else:
+                            if adv_count >= _BEAM_SIZE:
+                                continue
+                            if next_ctx is root:
+                                if adv_has_root:
+                                    continue
+                                adv_has_root = True
+                            adv_count += 1
+                        pkey = (hi, cand_tok)
+                        predicted = pred_cache.get(pkey)
+                        if predicted is None:
+                            predicted = self._predict(cand_tok, hyp.kda, hyp.conv)
+                            pred_cache[pkey] = predicted
+                        nproj, nkda, nconv = predicted
+                        next_hyp = _BeamHyp(sc, hyp.tokens + (cand_tok,), nproj, nkda, nconv, next_ctx)
+                        if stays:
+                            next_same_frame.append(next_hyp)
+                        else:
+                            dest = min(total_frames, frame + max(1, dur))
+                            buckets[dest].append(next_hyp)
+                            in_flight += 1
+                    if stay_count >= _BEAM_SIZE and adv_count >= _BEAM_SIZE:
+                        break
+                active = next_same_frame
+
+        final_hyps = buckets[total_frames]
+        if not final_hyps:
+            return
+        best = max(final_hyps, key=lambda item: item.score + graph.finalize(item.ctx))
+        yield from best.tokens
 
     def _text(self, ids: Iterator[int]) -> str:
         text = []
@@ -268,7 +588,10 @@ class _HaasDecoder:
         encoded, frames = self._encoder.run(
             ["enc_proj", "enc_length"], {"mel": mel, "mel_length": length},
         )
-        return self._text(self._decode(np.ascontiguousarray(encoded[0, : int(frames[0])])))
+        enc = np.ascontiguousarray(encoded[0, : int(frames[0])])
+        graph = getattr(self, "_context_graph", None)
+        ids = self._decode_with_hotwords(enc, graph) if graph is not None else self._decode(enc)
+        return self._text(ids)
 
 
 class HaasOnnxEngine(ASREngine):
@@ -280,18 +603,32 @@ class HaasOnnxEngine(ASREngine):
         num_threads: int = 4,
         device: AsrDevice = "cpu",
         verified_snapshot: VerifiedSnapshot | None = None,
+        hotwords_file: Path | None = None,
+        hotwords: Sequence[HotwordEntry] | None = None,
+        hotwords_score: float = 3.0,
     ) -> None:
+        if not math.isfinite(hotwords_score) or hotwords_score < 0.0:
+            raise ValueError(f"hotwords_score は0以上の有限値にしてください: {hotwords_score}")
         self._model_dir = model_dir
         self._quantization = quantization
         self._num_threads = num_threads or 4
         self._device: AsrDevice = device
         self._active_provider = CPU_PROVIDER
         self._verified_snapshot = verified_snapshot
+        if hotwords is not None:
+            self._hotwords: tuple[HotwordEntry, ...] = tuple(hotwords)
+        else:
+            self._hotwords = load_hotwords(hotwords_file)
+        self._hotwords_score = hotwords_score
         self._decoder: _HaasDecoder | None = None
 
     @property
     def verified_snapshot(self) -> VerifiedSnapshot | None:
         return self._verified_snapshot
+
+    @property
+    def hotwords(self) -> tuple[HotwordEntry, ...]:
+        return self._hotwords
 
     @property
     def active_provider(self) -> str:
@@ -311,7 +648,13 @@ class HaasOnnxEngine(ASREngine):
             providers = select_onnx_providers(self._device)
             if providers != [CPU_PROVIDER]:
                 try:
-                    decoder = _HaasDecoder(paths, self._num_threads, providers=providers)
+                    decoder = _HaasDecoder(
+                        paths,
+                        self._num_threads,
+                        providers=providers,
+                        hotwords=self._hotwords,
+                        hotwords_score=self._hotwords_score,
+                    )
                     decoder.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))
                     self._decoder = decoder
                     self._active_provider = decoder.active_provider
@@ -322,7 +665,13 @@ class HaasOnnxEngine(ASREngine):
                         providers[0],
                         exc,
                     )
-            decoder = _HaasDecoder(paths, self._num_threads, providers=[CPU_PROVIDER])
+            decoder = _HaasDecoder(
+                paths,
+                self._num_threads,
+                providers=[CPU_PROVIDER],
+                hotwords=self._hotwords,
+                hotwords_score=self._hotwords_score,
+            )
             decoder.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))
             self._decoder = decoder
             self._active_provider = decoder.active_provider

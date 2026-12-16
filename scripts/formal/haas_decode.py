@@ -96,7 +96,11 @@ def decoder():
     result._joint = result._prediction = sessions
     result._start = tuple(np.array([[value]]) for value in (7., 11., 13.))
     result._pieces = [""] * BLANK
-    for token, text in {0: "<unk>", 257: "です", 590: "。", 1109: "光"}.items():
+    for token, text in {
+        0: "<unk>", 257: "です", 590: "。", 1109: "光",
+        301: "あ", 302: "い", 303: "う", 304: "え", 305: "お",
+        306: "か", 307: "き", 308: "く", 309: "け", 310: "こ",
+    }.items():
         result._pieces[token] = text
     result._unknown = 0
     result._window = np.hanning(512)
@@ -232,9 +236,9 @@ async def classroom():
         "limits": {"mt_queue_max": 1, "mt_replay_watermark": 1},
     })
     voice = (Decision(1109, 0), Decision(257, 0), Decision(590, 1))
-    stalled = (Decision(257, 0),) * 10 + (Decision(590, 1),)
+    stalled = tuple(Decision(tok, 0) for tok in range(301, 311)) + (Decision(590, 1),)
     plans = [(1, voice), (2, (Decision(BLANK, 0),) * 2), (2, stalled)] * 4 + [(1, voice)]
-    expected = [text for text in (["光です。", "", "です" * 10 + "。"] * 4 + ["光です。"]) if text]
+    expected = [text for text in (["光です。", "", "あいうえおかきくけこ。"] * 4 + ["光です。"]) if text]
     engine, sessions = decoder()
     encoder = Encoder(sessions, plans)
     engine._encoder = encoder

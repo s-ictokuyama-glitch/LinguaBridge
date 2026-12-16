@@ -21,6 +21,8 @@ asr:
     quantization: int8
     cpu_threads: 6
     device: cpu                # "cpu" | "auto" | "dml" | "openvino"（利用不可・失敗時は自動でCPUへ）
+    hotwords_file: null        # 任意の教科用語バイアスファイル（UTF-8、1行1用語。例: server/asr/hotwords/geography.txt。null で無効）
+    hotwords_score: 3.0        # hotwords 有効時のトークンあたりバイアス重み（0 以上）
   # 以下 model / compute_type は engine: faster-whisper のときだけ効く。
   # 判断ゲート①で確定（docs/bench/2026-07-07-bench.md）: kotoba はCPUではデコードに
   # 発話長によらず約6秒かかり予算超過のため、whisper 側の既定は small。
