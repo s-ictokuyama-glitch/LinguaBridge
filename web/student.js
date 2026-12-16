@@ -440,7 +440,7 @@ function connect(lastSeq) {
     if (state.ws !== ws) return;
     const msg = { type: "join", role: "student", code: state.code, lang: state.lang };
     if (lastSeq !== null && lastSeq !== undefined) {
-      msg.last_seq = lastSeq;
+      msg.last_seq = state.langChangedWhileDisconnected ? 0 : lastSeq;
       if (state.lessonId) msg.lesson_id = state.lessonId;
     }
     ws.send(JSON.stringify(msg));
@@ -638,6 +638,9 @@ function createCaptionCard(msg) {
   const card = document.createElement("div");
   card.className = untranslated ? "card untranslated" : "card";
   card.dataset.seq = String(msg.seq);
+  card.dataset.lang = msg.lang || "";
+  card.dataset.text = msg.text || "";
+  card.dataset.untranslated = String(untranslated);
   if (msg.created_at) card.dataset.createdAt = msg.created_at;
 
   const text = document.createElement("p");
@@ -663,9 +666,24 @@ function createCaptionCard(msg) {
 
 function updateCaptionCard(card, msg) {
   const untranslated = Boolean(msg.untranslated);
+  const lang = msg.lang || "";
+  const textValue = msg.text || "";
+  const untranslatedStr = String(untranslated);
+  const createdChanged = Boolean(msg.created_at && card.dataset.createdAt !== msg.created_at);
+  if (
+    card.dataset.lang === lang &&
+    card.dataset.text === textValue &&
+    card.dataset.untranslated === untranslatedStr &&
+    !createdChanged
+  ) {
+    return;
+  }
+  card.dataset.lang = lang;
+  card.dataset.text = textValue;
+  card.dataset.untranslated = untranslatedStr;
   const text = card.querySelector(".text");
-  text.lang = untranslated ? "ja" : msg.lang;
-  text.textContent = msg.text;
+  text.lang = untranslated ? "ja" : lang;
+  text.textContent = textValue;
   card.classList.toggle("untranslated", untranslated);
 
   const existingTag = card.querySelector(".untranslated-tag");
@@ -675,7 +693,7 @@ function updateCaptionCard(card, msg) {
     existingTag.remove();
   }
 
-  if (msg.created_at && card.dataset.createdAt !== msg.created_at) {
+  if (createdChanged) {
     card.dataset.createdAt = msg.created_at;
     const time = card.querySelector(".time");
     if (time) time.textContent = formatCaptionTime(msg.created_at);

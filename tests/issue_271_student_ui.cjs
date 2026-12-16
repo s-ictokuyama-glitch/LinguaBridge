@@ -144,11 +144,12 @@ function makeHarness({ withRaf = true } = {}) {
 
   const sockets = [];
   class FakeWS {
+    static CONNECTING = 0;
     static OPEN = 1;
     static CLOSED = 3;
     constructor(url) {
       this.url = url;
-      this.readyState = FakeWS.OPEN;
+      this.readyState = FakeWS.CONNECTING;
       this._listeners = new Map();
       this.sent = [];
       sockets.push(this);
@@ -159,6 +160,8 @@ function makeHarness({ withRaf = true } = {}) {
     send(payload) { this.sent.push(JSON.parse(payload)); }
     close() { this.readyState = FakeWS.CLOSED; }
     emit(name, ev = {}) {
+      if (name === "open") this.readyState = FakeWS.OPEN;
+      if (name === "close") this.readyState = FakeWS.CLOSED;
       for (const fn of this._listeners.get(name) || []) fn(ev);
     }
   }
@@ -437,4 +440,23 @@ test("initial connection error, manual/online/visibility reconnect, and disconne
   const ws3 = h.sockets.at(-1);
   ws3.emit("open");
   assert.equal(ws3.sent[0].last_seq, 1);
+
+  // 7. Blocker 3 regression: switching language while WebSocket is CONNECTING sends last_seq=0 on open
+  h.run('handleMessage({ type: "joined", seq_head: 1, history_from: 1, languages: [], session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1" })');
+  ws3.emit("close");
+  h.emitWin("online");
+  const ws4 = h.sockets.at(-1);
+  assert.equal(ws4.readyState, 0); // CONNECTING
+  h.getEl("lang-select").value = "en";
+  h.getEl("lang-select").dispatch("change");
+  assert.equal(h.run("state.langChangedWhileDisconnected"), true);
+  ws4.emit("open");
+  assert.deepEqual(ws4.sent[0], {
+    type: "join",
+    role: "student",
+    code: "1234",
+    lang: "en",
+    last_seq: 0,
+    lesson_id: "l1",
+  });
 });

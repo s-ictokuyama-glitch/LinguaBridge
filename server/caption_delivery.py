@@ -292,13 +292,18 @@ class CaptionDelivery:
                 )
             )
 
+    def _migrate_owed_refresh(self, client_id: str, refresh: HistoryRefresh) -> None:
+        if not refresh.required_seqs:
+            return
+        owed = deque(u for u in refresh.utterances if u.seq in refresh.required_seqs)
+        if owed:
+            self._replays[client_id] = owed
+            self._mt_idle.clear()
+            self._mt_work.set()
+
     def _drop_history_refreshes(self) -> None:
         for client_id, refresh in self._history_refreshes.items():
-            if not refresh.required_seqs:
-                continue
-            owed = deque(u for u in refresh.utterances if u.seq in refresh.required_seqs)
-            if owed:
-                self._replays[client_id] = owed
+            self._migrate_owed_refresh(client_id, refresh)
         self._history_refreshes.clear()
 
     async def _enqueue_mt(self, job: MTJob) -> None:
@@ -333,7 +338,7 @@ class CaptionDelivery:
                 try:
                     await self._process_mt_job(job)
                 finally:
-                    if not job.replay:
+                    if not job.replay and job.lesson_epoch == self._lesson_epoch:
                         seq = job.utterance.seq
                         remaining_count = self._inflight_live_count.get(seq, 0) - 1
                         if remaining_count <= 0:
@@ -586,27 +591,34 @@ class CaptionDelivery:
             return
 
         epoch = self._lesson_epoch
-        utterance = refresh.utterances.popleft()
+        utterance = refresh.utterances[0]
         required = utterance.seq in refresh.required_seqs
-        refresh.required_seqs.discard(utterance.seq)
         if client.caption_languages.get(utterance.seq) != refresh.lang:
             translation = await self._translate(utterance, refresh.lang, expected_epoch=epoch)
             if epoch != self._lesson_epoch or self._history_refreshes.get(client_id) is not refresh:
                 return
-            if self.roster.contains(client):
-                if translation is not None:
-                    caption = encode_payload(_caption_payload(utterance, translation, delay_ms=0))
-                    if not self.roster.send(client, caption, drop_if_full=not required):
-                        del self._history_refreshes[client_id]
-                        return
-                    self._remember_caption(client, utterance.seq, refresh.lang)
-                else:
-                    fallback = encode_payload(
-                        _fallback_caption_payload(utterance, refresh.lang, delay_ms=0)
-                    )
-                    if not self.roster.send(client, fallback, drop_if_full=not required):
-                        del self._history_refreshes[client_id]
-                        return
+            if not self.roster.contains(client):
+                del self._history_refreshes[client_id]
+                return
+            if translation is not None:
+                caption = encode_payload(_caption_payload(utterance, translation, delay_ms=0))
+                if not self.roster.send(client, caption, drop_if_full=not required):
+                    if not required:
+                        self._migrate_owed_refresh(client_id, refresh)
+                    del self._history_refreshes[client_id]
+                    return
+                self._remember_caption(client, utterance.seq, refresh.lang)
+            else:
+                fallback = encode_payload(
+                    _fallback_caption_payload(utterance, refresh.lang, delay_ms=0)
+                )
+                if not self.roster.send(client, fallback, drop_if_full=not required):
+                    if not required:
+                        self._migrate_owed_refresh(client_id, refresh)
+                    del self._history_refreshes[client_id]
+                    return
+        refresh.utterances.popleft()
+        refresh.required_seqs.discard(utterance.seq)
         if not refresh.utterances:
             del self._history_refreshes[client_id]
         else:

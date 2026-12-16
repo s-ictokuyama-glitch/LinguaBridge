@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import threading
 import time
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from server import ws_protocol as proto
 from server.asr.base import ASRResult
 from server.asr.fake_engine import FakeASREngine
 from server.caption_delivery import CaptionDelivery
-from server.config import Language
+from server.config import AppConfig, Language, LimitsConfig, MtConfig
 from server.delivery import ClientSender, encode_payload
 from server.lesson import Lesson
 from server.main import create_app
@@ -390,6 +391,137 @@ def test_caption_includes_server_created_at_for_live_fallback_and_replay():
             replayed_2 = wait_for(rejoined, proto.Caption, seq=2)
             assert replayed_1.created_at == fallback.created_at
             assert replayed_2.created_at == live.created_at
+
+
+async def _noop_overload(_code: proto.ErrorCode, _msg: str) -> None:
+    pass
+
+
+def test_owed_replay_seq_survives_watermark_drop_mid_refresh_translate():
+    """Blocker 1 regression: _drop_history_refreshes during await _translate keeps owed seq."""
+    async def scenario() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        class BlockingFirstRefreshMT(FakeTranslationEngine):
+            def __init__(self) -> None:
+                super().__init__(["en", "zh"])
+                self.held_once = False
+
+            def translate(self, text_ja: str, target_lang: str) -> str:
+                return super().translate(text_ja, target_lang)
+
+        class ControlledRunner:
+            def __init__(self) -> None:
+                self.held = False
+
+            async def run(self, op, *, timeout: float):
+                from server.inference import InferenceSucceeded
+                if not self.held and op.args[1] == "zh":
+                    self.held = True
+                    started.set()
+                    await release.wait()
+                return InferenceSucceeded(value=op(), elapsed_ms=1)
+
+            async def aclose(self) -> None:
+                pass
+
+        config = AppConfig(
+            mt=MtConfig(engine="fake", cache_size=0),
+            limits=LimitsConfig(mt_replay_watermark=1, mt_queue_max=8),
+        )
+        roster = Roster(config.limits)
+        ws = TextCapableSocket()
+        client = await roster.add(ws, "student", "en")
+        delivery = CaptionDelivery(
+            roster, config, BlockingFirstRefreshMT(), _noop_overload,
+            runner=ControlledRunner(),  # type: ignore[arg-type]
+        )
+        delivery.start()
+        try:
+            u1 = delivery.history.append(t_start=0.0, t_end=1.0, text_ja="一文目", asr_ms=10)
+            u2 = delivery.history.append(t_start=1.0, t_end=2.0, text_ja="二文目", asr_ms=10)
+            await delivery.replay_history(client, last_seq=0)
+            delivery.set_language(client, "zh")
+
+            await asyncio.wait_for(started.wait(), timeout=2)
+            u3 = delivery.history.append(t_start=2.0, t_end=3.0, text_ja="三文目", asr_ms=10)
+            await delivery.publish(u3, closed_at=0.0)
+            release.set()
+            await delivery.drain(timeout=5)
+            await asyncio.sleep(0.05)
+
+            received = {
+                json.loads(raw)["seq"]
+                for raw in ws.texts
+                if json.loads(raw).get("type") == "caption"
+            }
+            assert {u1.seq, u2.seq, u3.seq}.issubset(received)
+            assert ws.closed_with is None
+        finally:
+            await delivery.stop()
+            await roster.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_owed_replay_seq_survives_drop_if_full_on_earlier_non_required_caption():
+    """Blocker 2 regression: drop_if_full on non-required u1 migrates owed u2 back to _replays."""
+    async def scenario() -> None:
+        gate = asyncio.Event()
+
+        class GatedTextSocket(TextCapableSocket):
+            def __init__(self) -> None:
+                super().__init__()
+                self.first_sent = asyncio.Event()
+
+            async def send_text(self, text: str) -> None:
+                self.first_sent.set()
+                await gate.wait()
+                await super().send_text(text)
+
+            async def send_json(self, data: object) -> None:
+                self.first_sent.set()
+                await gate.wait()
+                await super().send_json(data)
+
+        config = AppConfig(
+            mt=MtConfig(engine="fake", cache_size=0),
+            limits=LimitsConfig(send_queue_max=2, send_timeout_s=5.0, mt_replay_watermark=4),
+        )
+        roster = Roster(config.limits)
+        ws = GatedTextSocket()
+        client = await roster.add(ws, "student", "en")
+        delivery = CaptionDelivery(roster, config, FakeTranslationEngine(["en", "zh"]), _noop_overload)
+        delivery.start()
+        try:
+            u1 = delivery.history.append(t_start=0.0, t_end=1.0, text_ja="一文目", asr_ms=10)
+            u2 = delivery.history.append(t_start=1.0, t_end=2.0, text_ja="二文目", asr_ms=10)
+            # 送信キューを maxsize - 1 で埋めて、drop_if_full=True の u1 だけ落ちる状態にする
+            roster.send(client, {"type": "speaking", "on": True})
+            await asyncio.wait_for(ws.first_sent.wait(), timeout=2)
+            roster.send(client, {"type": "speaking", "on": False})
+
+            await delivery.replay_history(client, last_seq=u1.seq)
+            delivery.set_language(client, "zh")
+            await asyncio.sleep(0.05)
+            gate.set()
+            await delivery.drain(timeout=5)
+            await asyncio.sleep(0.05)
+
+            received = [
+                json.loads(raw)["seq"]
+                for raw in ws.texts
+                if json.loads(raw).get("type") == "caption"
+            ]
+            assert u2.seq in received
+            assert ws.closed_with is None
+        finally:
+            gate.set()
+            await delivery.stop()
+            await roster.aclose()
+
+    asyncio.run(scenario())
 
 
 def test_issue_271_student_ui_node_suite():
