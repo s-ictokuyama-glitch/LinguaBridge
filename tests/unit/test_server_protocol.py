@@ -21,6 +21,7 @@ MESSAGES = [
     proto.JoinRejected(reason="bad_code"),
     proto.Caption(seq=1, ja="こんにちは", text="Hello", lang="en", delay_ms=42),
     proto.SessionStateMsg(state="live"),
+    proto.InferenceStatus(state="repreparing"),
     proto.AsrFinal(seq=1, ja="こんにちは", asr_ms=12),
     proto.TurnPartial(turn_id=1, revision=2, ja="こんにちは"),
     proto.Speaking(on=True),

@@ -49,3 +49,7 @@ class CaptionHistory:
 
     def since(self, last_seq: int) -> list[Utterance]:
         return [entry for entry in self._entries if entry.seq > last_seq]
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self._seq = 0

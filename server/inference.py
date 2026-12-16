@@ -57,6 +57,11 @@ class InferenceRunner:
         self._executor = (
             executor if executor is not None else ThreadPoolExecutor(1, thread_name_prefix=name)
         )
+        self.on_state_change: Callable[[bool], None] | None = None
+
+    @property
+    def repreparing(self) -> bool:
+        return False
 
     async def run(
         self, operation: Callable[[], T], *, timeout: float | None

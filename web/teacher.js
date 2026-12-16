@@ -37,6 +37,7 @@ const state = {
   recordingSaveError: null,
   startPending: false,
   hasJoinInfo: false,
+  lessonId: "",
 };
 
 const el = {
@@ -66,6 +67,7 @@ const el = {
   micMeterBar: document.getElementById("mic-meter-bar"),
   silenceWarning: document.getElementById("silence-warning"),
   overloadWarning: document.getElementById("overload-warning"),
+  inferenceWarning: document.getElementById("inference-warning"),
   statStudents: document.getElementById("stat-students"),
   statLangs: document.getElementById("stat-langs"),
   statDelay: document.getElementById("stat-delay"),
@@ -96,6 +98,28 @@ function clearPartial(turnId) {
   partialTurnId = null;
   el.partial.textContent = "";
   el.partial.hidden = true;
+}
+
+function clearTranscript() {
+  if (typeof el.transcript.replaceChildren === "function") {
+    el.transcript.replaceChildren();
+  } else {
+    el.transcript.textContent = "";
+    if (Array.isArray(el.transcript.children)) el.transcript.children.length = 0;
+  }
+}
+
+function applyInferenceState(inferenceState) {
+  if (el.inferenceWarning) el.inferenceWarning.hidden = inferenceState !== "repreparing";
+}
+
+function maybeResetLesson(lessonId) {
+  if (!lessonId) return;
+  if (state.lessonId && state.lessonId !== lessonId) {
+    clearTranscript();
+    clearPartial();
+  }
+  state.lessonId = lessonId;
 }
 
 const STATE_LABELS = {
@@ -260,6 +284,7 @@ function connect(code) {
     clearAudioQueue();
     state.ws = null;
     state.joined = false;
+    applyInferenceState("ready");
     setButtons();
     if (ev.code === 4000) {
       // 後勝ち接続に置き換えられた（E-08）。再接続すると互いにキックし合うので止まる
@@ -289,11 +314,16 @@ function handleMessage(msg, ws, code) {
       state.joined = true;
       el.teacherCode.value = "";
       el.teacherJoinForm.hidden = true;
+      maybeResetLesson(msg.lesson_id);
       if (msg.recording_save_error !== undefined) {
         applyRecordingSaveError(msg.recording_save_error);
       }
       applySessionState(msg.session_state);
       applyRecording(msg.recording);
+      applyInferenceState(msg.inference_state);
+      break;
+    case "inference_status":
+      applyInferenceState(msg.state);
       break;
     case "join_rejected":
       if (state.acceptedTeacherCode) setPageState("disconnected");
@@ -308,6 +338,7 @@ function handleMessage(msg, ws, code) {
       applyRecording(msg.on);
       break;
     case "session":
+      maybeResetLesson(msg.lesson_id);
       applySessionState(msg.state);
       break;
     case "asr_final": {

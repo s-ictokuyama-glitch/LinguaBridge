@@ -81,8 +81,9 @@ def create_app(
     roster = Roster(config.limits)
     asr_runner = mt_runner = None
     if asr_engine is None:
-        asr_factory = partial(engines.build_asr_engine, config.model_copy(deep=True))
-        asr_engine = asr_factory()
+        asr_config = config.model_copy(deep=True)
+        asr_engine = engines.build_asr_engine(asr_config)
+        asr_factory = engines.asr_engine_factory(asr_config, asr_engine)
         asr_runner = ProcessInferenceRunner(
             asr_engine, asr_factory, startup_timeout_s=config.limits.inference_startup_timeout_s, name="asr")
     if mt_engine is None:
@@ -161,12 +162,14 @@ def create_app(
         # liveness: プロセスが生きて応答できるか（#25 W-2）。モデルのロード状況とは
         # 独立で、常に 200 を返す。「生きているが未準備」を区別するために
         # readiness は /ready に分けてある
-        return JSONResponse({"status": "ok", "ready": pipeline.ready})
+        return JSONResponse({"status": "ok", "ready": pipeline.ready, "repreparing": pipeline.repreparing})
 
     @app.get("/ready")
     async def ready() -> JSONResponse:
         # readiness: モデルの事前ロード完了まで 503（E-13）。start.bat はこれが
         # 200 になってからブラウザを開く
+        if pipeline.repreparing:
+            return JSONResponse({"status": "repreparing"}, status_code=503)
         if not pipeline.ready:
             return JSONResponse({"status": "loading"}, status_code=503)
         return JSONResponse({"status": "ok"})
@@ -246,13 +249,14 @@ def create_app(
     return app
 
 
-async def _open_teacher_page_when_ready(pipeline: Pipeline, url: str) -> None:
+async def _open_teacher_page_when_ready(
+    pipeline: Pipeline, url: str, *, timeout_s: float = 60.0,
+) -> None:
     """モデルのロード完了（ready）を待ってから既定ブラウザで先生ページを開く。"""
     import webbrowser
 
-    for _ in range(600):  # 最大60秒待つ
-        if pipeline.ready:
-            break
+    deadline = time.monotonic() + timeout_s
+    while not pipeline.ready and time.monotonic() < deadline:
         await asyncio.sleep(0.1)
     if pipeline.ready:
         webbrowser.open(url)
@@ -269,7 +273,11 @@ async def _serve(app: FastAPI, *, open_browser: bool) -> None:
     async with start_listeners(
         app, specs,
         before_shutdown=app.state.lesson.shutdown,
-        on_ready=(lambda: _open_teacher_page_when_ready(app.state.pipeline, publication.teacher_url))
+        on_ready=(lambda: _open_teacher_page_when_ready(
+            app.state.pipeline,
+            publication.teacher_url,
+            timeout_s=app.state.config.limits.inference_startup_timeout_s,
+        ))
         if open_browser else None,
         ws_ping_interval=app.state.config.limits.ws_ping_interval_s,
         ws_ping_timeout=app.state.config.limits.ws_ping_timeout_s,

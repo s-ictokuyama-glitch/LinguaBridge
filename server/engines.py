@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import partial
+from typing import TYPE_CHECKING
+
 from server.asr.base import ASREngine
 from server.asr.fake_engine import FakeASREngine
 from server.config import AppConfig
@@ -9,8 +13,13 @@ from server.model_files import require_model_files
 from server.mt.base import TranslationEngine
 from server.mt.fake_engine import FakeTranslationEngine
 
+if TYPE_CHECKING:
+    from server.asr.haas_onnx_engine import VerifiedSnapshot
 
-def build_asr_engine(config: AppConfig) -> ASREngine:
+
+def build_asr_engine(
+    config: AppConfig, *, haas_verified_snapshot: VerifiedSnapshot | None = None,
+) -> ASREngine:
     if config.asr.engine == "fake":
         return FakeASREngine()
     if config.asr.engine == "faster-whisper":
@@ -54,15 +63,29 @@ def build_asr_engine(config: AppConfig) -> ASREngine:
             hotwords_score=haas.hotwords_score,
         )
     if config.asr.engine == "haas-onnx":
-        from server.asr.haas_onnx_engine import HaasOnnxEngine
+        from server.asr.haas_onnx_engine import HaasOnnxEngine, verify_and_snapshot
 
         onnx = config.asr.haas_onnx
+        model_dir = config.models.resolve(onnx.model)
+        snapshot = (
+            haas_verified_snapshot
+            if haas_verified_snapshot is not None
+            else verify_and_snapshot(model_dir, onnx.quantization)
+        )
         return HaasOnnxEngine(
-            config.models.resolve(onnx.model),
+            model_dir,
             quantization=onnx.quantization,
             num_threads=onnx.cpu_threads if onnx.cpu_threads is not None else config.asr.cpu_threads,
+            verified_snapshot=snapshot,
         )
     raise NotImplementedError(f"未知のASRエンジン: '{config.asr.engine}'")
+
+
+def asr_engine_factory(config: AppConfig, engine: ASREngine) -> Callable[[], ASREngine]:
+    snapshot = getattr(engine, "verified_snapshot", None)
+    if snapshot is not None:
+        return partial(build_asr_engine, config, haas_verified_snapshot=snapshot)
+    return partial(build_asr_engine, config)
 
 
 def _require_language_coverage(config: AppConfig, supported: set[str]) -> None:

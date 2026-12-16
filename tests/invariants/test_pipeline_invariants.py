@@ -251,8 +251,14 @@ class TestRepeatedUtteranceIsTranslatedOnce:
             start_session(teacher)
             send_utterance(teacher, key=1000)
             send_utterance(teacher, key=1000)
+            fallback = wait_for(student, proto.Caption)
+            assert (fallback.seq, fallback.ja, fallback.text, fallback.untranslated) == (
+                1, PHRASE_1000, PHRASE_1000, True,
+            )
             caption = wait_for(student, proto.Caption)
-            assert (caption.seq, caption.ja, caption.text) == (2, PHRASE_1000, "Good morning.")
+            assert (caption.seq, caption.ja, caption.text, caption.untranslated) == (
+                2, PHRASE_1000, "Good morning.", False,
+            )
         assert translate.call_args_list == [call(PHRASE_1000, "en")] * 2
 
     def test_second_occurrence_does_not_call_the_engine(self):

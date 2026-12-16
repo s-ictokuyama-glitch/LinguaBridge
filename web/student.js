@@ -21,6 +21,7 @@ const state = {
   retryDelayMs: RETRY_BASE_MS,
   following: true, // 自動スクロール追従中か（上スクロールで停止、「最新へ」で復帰）
   bannerKey: "idle",
+  lessonId: "",
 };
 
 const el = {
@@ -33,6 +34,7 @@ const el = {
   banner: document.getElementById("session-banner"),
   recordIndicator: document.getElementById("record-indicator"),
   speakingIndicator: document.getElementById("speaking-indicator"),
+  inferenceBanner: document.getElementById("inference-banner"),
   langSelect: document.getElementById("lang-select"),
   cards: document.getElementById("cards"),
   jaToggle: document.getElementById("ja-toggle"),
@@ -71,6 +73,20 @@ function setBanner(key) {
   state.bannerKey = key;
   el.banner.className = `band banner ${BANNER_KEYS.has(key) ? key : "idle"}`;
   el.banner.textContent = t(`banner_${key}`);
+}
+
+function applyInferenceState(inferenceState) {
+  if (el.inferenceBanner) el.inferenceBanner.hidden = inferenceState !== "repreparing";
+}
+
+function maybeResetLesson(lessonId) {
+  if (!lessonId) return;
+  if (state.lessonId && state.lessonId !== lessonId) {
+    state.captionRecovery.reset();
+    el.cards.replaceChildren();
+    setFollowing(true);
+  }
+  state.lessonId = lessonId;
 }
 
 // ---- 表示設定（再読み込み後も保持: F-06） ----
@@ -228,7 +244,10 @@ function connect(lastSeq) {
   ws.addEventListener("open", () => {
     if (state.ws !== ws) return;
     const msg = { type: "join", role: "student", code: state.code, lang: state.lang };
-    if (lastSeq !== null && lastSeq !== undefined) msg.last_seq = lastSeq;
+    if (lastSeq !== null && lastSeq !== undefined) {
+      msg.last_seq = lastSeq;
+      if (state.lessonId) msg.lesson_id = state.lessonId;
+    }
     ws.send(JSON.stringify(msg));
   });
 
@@ -241,6 +260,7 @@ function connect(lastSeq) {
     state.ws = null;
     updateJoinButton();
     el.speakingIndicator.hidden = true; // 切断中に「発話中」を残さない（#29）
+    applyInferenceState("ready");
     if (!state.joined || state.ended) return;
     setBanner("disconnected");
     // 指数バックオフ＋ジッタで自動再接続し、last_seq で欠落分を差分復元する（E-06）。
@@ -257,6 +277,7 @@ function handleMessage(msg) {
       state.joined = true;
       state.ended = msg.session_state === "ended";
       state.retryDelayMs = RETRY_BASE_MS; // 再接続成功でバックオフをリセット
+      maybeResetLesson(msg.lesson_id);
       state.captionRecovery.applyHistoryFloor(msg.history_from);
       el.joinScreen.hidden = true;
       el.captionScreen.hidden = false;
@@ -265,6 +286,10 @@ function handleMessage(msg) {
       setBanner(msg.session_state);
       el.recordIndicator.hidden = !msg.recording;
       el.speakingIndicator.hidden = !msg.speaking; // 発話の途中で参加した場合（#29）
+      applyInferenceState(msg.inference_state);
+      break;
+    case "inference_status":
+      applyInferenceState(msg.state);
       break;
     case "recording":
       el.recordIndicator.hidden = !msg.on;
@@ -280,6 +305,7 @@ function handleMessage(msg) {
         break;
       }
       if (msg.reason === "bad_code") {
+        state.lessonId = "";
         state.captionRecovery = new CaptionRecovery();
         el.cards.replaceChildren();
         setFollowing(true);
@@ -306,6 +332,7 @@ function handleMessage(msg) {
       break;
     }
     case "session":
+      maybeResetLesson(msg.lesson_id);
       state.ended = msg.state === "ended";
       if (msg.state !== "live") el.speakingIndicator.hidden = true; // 非liveで残さない（#29）
       setBanner(msg.state);
@@ -321,22 +348,41 @@ function handleMessage(msg) {
   }
 }
 
+function makeUntranslatedTag() {
+  const tag = document.createElement("span");
+  tag.className = "untranslated-tag";
+  tag.dataset.i18n = "untranslated_badge";
+  tag.textContent = t("untranslated_badge");
+  return tag;
+}
+
 function showCaption(msg, { kind, index }) {
   const ref = el.cards.children.item(index);
+  const untranslated = Boolean(msg.untranslated);
   if (kind === "replace") {
     const text = ref.querySelector(".text");
-    text.lang = msg.lang;
+    text.lang = untranslated ? "ja" : msg.lang;
     text.textContent = msg.text;
+    ref.classList.toggle("untranslated", untranslated);
+    const existingTag = ref.querySelector(".untranslated-tag");
+    if (untranslated && !existingTag) {
+      text.after(makeUntranslatedTag());
+    } else if (!untranslated && existingTag) {
+      existingTag.remove();
+    }
     return;
   }
   const card = document.createElement("div");
-  card.className = "card";
+  card.className = untranslated ? "card untranslated" : "card";
   card.dataset.seq = msg.seq;
   const text = document.createElement("p");
   text.className = "text";
-  text.lang = msg.lang;
+  text.lang = untranslated ? "ja" : msg.lang;
   text.textContent = msg.text;
   card.append(text);
+  if (untranslated) {
+    card.append(makeUntranslatedTag());
+  }
   if (msg.delay_ms >= DELAY_NOTICE_MS) {
     const tag = document.createElement("span");
     tag.className = "delay-tag";

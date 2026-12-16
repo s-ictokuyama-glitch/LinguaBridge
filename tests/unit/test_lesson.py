@@ -446,6 +446,14 @@ def saved_entries(tmp_path):
     )
 
 
+def saved_texts(tmp_path):
+    import json
+    return sorted(
+        [[json.loads(line)["ja"] for line in path.read_text(encoding="utf-8").splitlines()]
+         for path in tmp_path.rglob("transcript.jsonl")]
+    )
+
+
 @pytest.mark.parametrize("between_lessons", [(), ("pause",), ("pause", "end", "pause")])
 @run_async
 async def test_three_lessons_keep_separate_recordings(tmp_path, between_lessons):
@@ -461,7 +469,10 @@ async def test_three_lessons_keep_separate_recordings(tmp_path, between_lessons)
             before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
             assert await lesson.control("end") is None
             assert before == {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
-    assert saved_entries(tmp_path) == [[1], [2], [3]]
+    assert saved_entries(tmp_path) == [[1], [1], [1]]
+    assert saved_texts(tmp_path) == sorted(
+        [[FakeASREngine.PHRASES[k]] for k in (1000, 2000, 3000)]
+    )
 
 
 @run_async
@@ -502,7 +513,8 @@ async def test_restart_retries_failed_save_before_accepting_audio(
             await lesson.control("start")
         await speak(lesson, 3000)
         await lesson.control("end")
-    assert saved_entries(tmp_path) == [[1], [2]]
+    assert saved_entries(tmp_path) == [[1], [1]]
+    assert saved_texts(tmp_path) == sorted([[FakeASREngine.PHRASES[1000]], [FakeASREngine.PHRASES[3000]]])
 
 
 @pytest.mark.parametrize("failure", ["before_write", "after_jsonl"])
