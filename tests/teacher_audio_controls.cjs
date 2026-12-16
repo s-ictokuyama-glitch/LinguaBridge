@@ -373,12 +373,15 @@ test("pause retains mic/AudioContext while end releases both, and restart after 
   h.emitPcm(1400);
   assert.equal(h.sockets[0].sentBinary.length, 2);
 
-  // End: stops track, closes AudioContext, resets mic meter, no false anomaly notice
+  // End: 1st click opens inline confirmation without ending; confirm stops track, closes AudioContext, resets mic meter
   await h.click("end-btn");
+  assert.equal(h.elements.get("end-confirm-group").hidden, false);
+  assert.equal(firstStream.track.readyState, "live");
+  await h.click("end-confirm-btn");
   assert.equal(firstStream.track.readyState, "ended");
   assert.equal(firstCtx.closed, true);
   assert.equal(firstCtx.state, "closed");
-  assert.equal(h.elements.get("mic-meter-bar").style.width, "0%");
+  assert.equal(h.elements.get("mic-meter-bar").style.transform, "scaleX(0)");
   assert.equal(h.elements.get("mic-meter-bar").classList.contains("silent"), true);
   assert.equal(h.elements.get("mic-notice").hidden, true);
 
@@ -534,8 +537,9 @@ test("manual resume and lesson end clear failed auto-recovery notice and congest
   assert.equal(notice.hidden, false);
   assert.match(notice.textContent, /ミュート/);
 
-  // Ending lesson clears transient live anomaly/mute notices
+  // Ending lesson via 2-step confirmation clears transient live anomaly/mute notices
   await h.click("end-btn");
+  await h.click("end-confirm-btn");
   assert.equal(notice.hidden, true);
   assert.equal(notice.textContent, "");
 });

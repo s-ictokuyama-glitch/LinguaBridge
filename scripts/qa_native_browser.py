@@ -631,6 +631,7 @@ def speaking_lifecycle(screens):
     student.evaluate("window.setTimeout=()=>0;state.ws.close()")
     expect(student.locator("#speaking-indicator")).to_be_hidden()
     teacher.locator("#end-btn").click()
+    teacher.locator("#end-confirm-btn").click()
     expect(late.locator("#session-banner")).to_have_text("Class has ended")
     expect(late.locator("#speaking-indicator")).to_be_hidden()
     assert late.evaluate("qaNativeFrames.every(x=>x.message.type!=='turn.partial')")
@@ -764,6 +765,7 @@ def http_native_media(screens):
     assert observed["tls_ready"] is False
     assert observed["certificate_fixture"] == "temporary-empty-directory"
     teacher.locator("#end-btn").click()
+    teacher.locator("#end-confirm-btn").click()
     expect(teacher.locator("#session-state")).to_have_text("終了")
     return observed
 
@@ -1048,6 +1050,7 @@ def recording_save_failure_end_retry(screens):
 
     assert screens.recording_dir.is_file()
     teacher.locator("#end-btn").click()
+    teacher.locator("#end-confirm-btn").click()
     teacher.wait_for_function(
         "qaNativeFrames.some(x => x.message.type === 'error' && x.message.code === 'recording_save_failed')"
     )
@@ -1066,7 +1069,7 @@ def recording_save_failure_end_retry(screens):
         "qaNativeFrames.filter(x => x.message.code === 'recording_save_failed').length === 2"
     )
     expect(teacher.locator("#end-btn")).to_be_enabled()
-    expect(teacher.locator("#mic-status")).to_contain_text("もう一度「終了」を押してください")
+    expect(teacher.locator("#recording-warning")).to_contain_text("もう一度「終了」を押してください")
     expect(teacher.locator("#session-state")).to_have_text("終了")
     capture("retry-save-failed")
 
@@ -1096,7 +1099,7 @@ def recording_save_failure_end_retry(screens):
 
     end_and_wait_for_save()
     expect(teacher.locator("#end-btn")).to_be_enabled()
-    expect(teacher.locator("#mic-status")).not_to_contain_text("授業記録を保存できませんでした")
+    expect(teacher.locator("#recording-warning")).not_to_contain_text("授業記録を保存できませんでした")
     expect(teacher.locator("#session-state")).to_have_text("終了")
     expect(student.locator("#session-banner")).to_have_text("Class has ended")
     expect(teacher.locator("#transcript li")).to_have_text("#1 " + phrase)
@@ -1186,6 +1189,7 @@ def end_session(screens, *, from_paused=False):
         expect(teacher.locator("#session-state")).to_have_text("一時停止中")
         expect(student.locator("#cards .card")).to_have_count(1)
     teacher.locator("#end-btn").click()
+    teacher.locator("#end-confirm-btn").click()
     expect(teacher.locator("#session-state")).to_have_text("終了")
     expect(student.locator("#session-banner")).to_have_text("Class has ended")
     expect(student.locator("#cards .text")).to_have_text("[en] 光合成には日光が必要です。")
@@ -1239,6 +1243,7 @@ def local_only_lesson_path(screens):
     teacher.locator("#record-toggle").uncheck()
     expect(student.locator("#record-indicator")).to_be_hidden()
     teacher.locator("#end-btn").click()
+    teacher.locator("#end-confirm-btn").click()
     expect(student.locator("#session-banner")).to_have_text("Class has ended")
 
     socket_urls = [

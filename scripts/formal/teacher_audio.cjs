@@ -216,6 +216,9 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
       const button = elements.get(`${action}-btn`);
       if (button.disabled) throw new Error(`disabled button: ${action}`);
       await button.emit("click");
+      if (action === "end" && !elements.get("end-confirm-group").hidden) {
+        await elements.get("end-confirm-btn").emit("click");
+      }
     },
     async fault(operation) {
       if (operation === "suspend") await captureContext().suspend();

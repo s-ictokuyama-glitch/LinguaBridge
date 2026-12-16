@@ -140,6 +140,7 @@ try:
         assert result['capture_state']['micReady'] and result['capture_state']['audio'] == 'running'
         assert any(f.get('binary_bytes',0)>0 and f['role']=='teacher' for f in frames)
         teacher.locator('#end-btn').click()
+        teacher.locator('#end-confirm-btn').click()
         expect(teacher.locator('#session-state')).to_have_text('終了', timeout=20000)
         expect(pages['en'].locator('#session-banner')).to_have_text('Class has ended')
         expect(pages['zh'].locator('#session-banner')).to_have_text('课程已结束')
