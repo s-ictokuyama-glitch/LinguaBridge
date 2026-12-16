@@ -425,6 +425,15 @@ function updateMicMeter(buffer) {
   el.micMeterBar.classList.toggle("silent", level < 0.02);
 }
 
+const micNoticeSlots = { live: "", congestion: "", device: "" };
+
+function setMicNoticeSlot(slot, text) {
+  micNoticeSlots[slot] = text;
+  const message = micNoticeSlots.live || micNoticeSlots.congestion || micNoticeSlots.device;
+  el.micNotice.textContent = message;
+  el.micNotice.hidden = !message;
+}
+
 function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onReadinessChange, onPcm, isLive) {
   const STORAGE_MIC_DEVICE = "lb_mic_device_id";
   const STORAGE_MIC_PRESET = "lb_mic_preset";
@@ -468,8 +477,17 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
   }
 
   function showMicNotice(text) {
-    micNotice.textContent = text;
-    micNotice.hidden = !text;
+    setMicNoticeSlot("device", text);
+  }
+
+  function showLiveNotice(text) {
+    setMicNoticeSlot("live", text);
+  }
+
+  function resetRecoveryBudget() {
+    autoRecoverAttempts = 0;
+    lastAutoRecoverAt = 0;
+    lastAutoRecoverFailed = false;
   }
 
   function detachTrackListeners(stream) {
@@ -546,7 +564,7 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
   function handleTrackEnded() {
     onReadinessChange();
     if (!isLive() || !micReady) return;
-    showMicNotice("マイクが切断されました。自動再開を試行しています…");
+    showLiveNotice("マイクが切断されました。自動再開を試行しています…");
     void attemptAutoRecover();
   }
 
@@ -554,7 +572,7 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     trackMuted = true;
     onReadinessChange();
     if (!isLive() || !micReady) return;
-    showMicNotice("マイクがミュートになりました。端末やマイクのミュート設定を確認してください。");
+    showLiveNotice("マイクがミュートになりました。端末やマイクのミュート設定を確認してください。");
     if (!hasLiveMic() || (audioCtx && audioCtx.state !== "running")) {
       void attemptAutoRecover();
     }
@@ -563,8 +581,8 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
   function handleTrackUnmute() {
     trackMuted = false;
     onReadinessChange();
-    if (isReady() && micNotice.textContent.includes("ミュート")) {
-      showMicNotice("");
+    if (isReady()) {
+      showLiveNotice("");
     }
   }
 
@@ -572,10 +590,11 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     onReadinessChange();
     if (ctx !== audioCtx || !isLive() || !micReady) return;
     if (ctx.state !== "running") {
-      showMicNotice("音声入力が停止しました。自動再開を試行しています…");
+      showLiveNotice("音声入力が停止しました。自動再開を試行しています…");
       void attemptAutoRecover();
-    } else if (hasLiveMic() && !trackMuted && micNotice.textContent.includes("音声入力が停止しました")) {
-      showMicNotice("");
+    } else if (hasLiveMic() && !trackMuted) {
+      resetRecoveryBudget();
+      showLiveNotice("");
     }
   }
 
@@ -583,7 +602,7 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     if (document.visibilityState !== "visible") return;
     onReadinessChange();
     if (!isLive() || !micReady || isReady()) return;
-    showMicNotice("音声入力が停止しました。自動再開を試行しています…");
+    showLiveNotice("音声入力が停止しました。自動再開を試行しています…");
     void attemptAutoRecover();
   }
 
@@ -592,14 +611,13 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     if (autoRecoverPromise) return autoRecoverPromise;
     const now = Date.now();
     if (lastAutoRecoverAt > 0 && now - lastAutoRecoverAt >= AUTO_RECOVER_COOLDOWN_MS * 5) {
-      autoRecoverAttempts = 0;
-      lastAutoRecoverFailed = false;
+      resetRecoveryBudget();
     }
     if (
       autoRecoverAttempts >= AUTO_RECOVER_MAX_ATTEMPTS ||
       (lastAutoRecoverFailed && now - lastAutoRecoverAt < AUTO_RECOVER_COOLDOWN_MS)
     ) {
-      showMicNotice("マイクの自動再開に失敗しました。「マイクを再開」を押してください。");
+      showLiveNotice("マイクの自動再開に失敗しました。「マイクを再開」を押してください。");
       onReadinessChange();
       return false;
     }
@@ -623,18 +641,15 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
           throw new Error("microphone still not ready");
         }
         lastAutoRecoverFailed = false;
-        if (
-          micNotice.textContent.includes("自動再開を試行しています") ||
-          micNotice.textContent.includes("自動再開に失敗しました")
-        ) {
-          showMicNotice("");
+        if (!trackMuted) {
+          showLiveNotice("");
         }
         onReadinessChange();
         return true;
       } catch {
         lastAutoRecoverFailed = true;
         if (isLive()) {
-          showMicNotice("マイクの自動再開に失敗しました。「マイクを再開」を押してください。");
+          showLiveNotice("マイクの自動再開に失敗しました。「マイクを再開」を押してください。");
         }
         onReadinessChange();
         return false;
@@ -785,10 +800,9 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     micRequest = null;
     micReady = false;
     autoRecoverPromise = null;
-    autoRecoverAttempts = 0;
-    lastAutoRecoverAt = 0;
-    lastAutoRecoverFailed = false;
+    resetRecoveryBudget();
     trackMuted = false;
+    showLiveNotice("");
     if (micSource) {
       micSource.disconnect();
       micSource = null;
@@ -852,6 +866,8 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
       if (!isReady()) {
         throw new Error("音声入力を再開できませんでした。もう一度お試しください。");
       }
+      resetRecoveryBudget();
+      if (!trackMuted) showLiveNotice("");
       micStatus.textContent = "マイク取得済み。";
       return;
     }
@@ -885,6 +901,8 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     }
     attachStream(stream, deviceId);
     micReady = true;
+    resetRecoveryBudget();
+    showLiveNotice("");
     micStatus.textContent = "マイク取得済み。";
     await refreshMicList(); // 許可が下りたのでラベル付きの一覧が取れる
   }
@@ -914,11 +932,7 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     isReady,
     release,
     recycleBuffer,
-    resetRecoveryBudget() {
-      autoRecoverAttempts = 0;
-      lastAutoRecoverAt = 0;
-      lastAutoRecoverFailed = false;
-    },
+    resetRecoveryBudget,
     resetCapture() {
       if (workletNode) replaceAudioWorklet();
     },
@@ -935,10 +949,7 @@ let congestionWarned = false;
 function clearCongestionWarning() {
   if (!congestionWarned) return;
   congestionWarned = false;
-  if (el.micNotice.textContent === WS_CONGESTION_WARNING) {
-    el.micNotice.textContent = "";
-    el.micNotice.hidden = true;
-  }
+  setMicNoticeSlot("congestion", "");
 }
 
 function clearAudioQueue() {
@@ -997,8 +1008,7 @@ function enqueueAudioChunk(buffer) {
   }
   if (dropped) {
     congestionWarned = true;
-    el.micNotice.textContent = WS_CONGESTION_WARNING;
-    el.micNotice.hidden = false;
+    setMicNoticeSlot("congestion", WS_CONGESTION_WARNING);
   }
   flushAudioQueue();
 }

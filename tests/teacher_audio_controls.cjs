@@ -490,3 +490,51 @@ test("bounded WebSocket send queue drops oldest chunks on high bufferedAmount an
   assert.equal(worklet.recycled.length, 12);
   assert.equal(notice.hidden, true);
 });
+
+test("manual resume and lesson end clear failed auto-recovery notice and congestion preserves mute notice", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+  const ctx = h.contexts[0];
+  const notice = h.elements.get("mic-notice");
+  const startBtn = h.elements.get("start-btn");
+
+  // Auto-recovery fails on AudioContext suspend -> shows failure notice and enables manual resume
+  const originalResume = ctx.resume.bind(ctx);
+  let failResume = true;
+  ctx.resume = async () => {
+    ctx.resumeCalls++;
+    if (failResume) throw new Error("NotAllowedError");
+    return originalResume();
+  };
+  ctx.state = "suspended";
+  ctx.onstatechange?.();
+  await h.flushMicrotasks();
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /自動再開に失敗/);
+  assert.equal(startBtn.disabled, false);
+  assert.equal(startBtn.textContent, "マイクを再開");
+
+  // Teacher clicks manual "マイクを再開" -> succeeds and clears stale failure notice
+  failResume = false;
+  await h.click("start-btn");
+  assert.equal(ctx.state, "running");
+  assert.equal(notice.hidden, true);
+  assert.equal(startBtn.disabled, true);
+
+  // Mute + WS congestion: clearing congestion restores mute notice rather than hiding it
+  h.streams.at(-1).track.onmute();
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /ミュート/);
+  const ws = h.sockets[0];
+  ws.bufferedAmount = 64000;
+  for (let i = 0; i < 10; i++) h.emitPcm(1000 + i);
+  ws.bufferedAmount = 0;
+  h.runDrainTimers();
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /ミュート/);
+
+  // Ending lesson clears transient live anomaly/mute notices
+  await h.click("end-btn");
+  assert.equal(notice.hidden, true);
+  assert.equal(notice.textContent, "");
+});
