@@ -137,6 +137,12 @@ def create_app(
         page = (WEB_DIR / "connection-help.html").read_text(encoding="utf-8")
         return HTMLResponse(page, status_code=200, headers={"Cache-Control": "no-store"})
 
+    def _is_local_peer(request: Request) -> bool:
+        peer = socket_ip(request.scope.get("client"))
+        if peer is not None and (peer.is_loopback or peer == socket_ip(request.scope.get("server"))):
+            return True
+        return False
+
     @app.get("/diagnostics-help", response_class=HTMLResponse)
     def diagnostics_help(request: Request) -> HTMLResponse:
         page = (WEB_DIR / "diagnostics-help.html").read_text(encoding="utf-8")
@@ -144,9 +150,7 @@ def create_app(
             "http_port": publication.http_port, "https_port": publication.https_port,
             "record_template": record_template(),
         }
-        peer = socket_ip(request.scope.get("client"))
-        is_local = peer is not None and (peer.is_loopback or peer == socket_ip(request.scope.get("server")))
-        if diagnostics_command is None or not is_local:
+        if diagnostics_command is None or not _is_local_peer(request):
             page = re.sub(
                 r"<!-- diagnostics-command -->.*?<!-- /diagnostics-command -->\s*",
                 "", page, flags=re.S,
@@ -201,8 +205,7 @@ def create_app(
             "languages": [lang.model_dump() for lang in config.languages],
             "cert_warning": publication.cert_warning,
         }
-        peer = socket_ip(request.scope.get("client"))
-        if peer is not None and (peer.is_loopback or peer == socket_ip(request.scope.get("server"))):
+        if _is_local_peer(request):
             info["code"] = lesson.join_code
             info["join_url"] = publication.join_url(lesson.join_code)
             info["teacher_code"] = lesson.teacher_code

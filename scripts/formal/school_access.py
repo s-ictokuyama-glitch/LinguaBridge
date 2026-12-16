@@ -195,12 +195,15 @@ async def check_disclosure():
                 actual = data.get("teacher_code")
                 require(("teacher_code" in data) == bool(expected) and
                         (not expected or actual == TEACHER) and
+                        ("code" in data) == bool(expected) and
+                        ("join_url" in data) == bool(expected) and
+                        (not expected or data.get("code") == JOIN) and
                         status == (200 if permitted(peer) else 403),
                         "teacher_disclosure", [peer, server, scheme, headers],
                         dict(status=200 if permitted(peer) else 403, disclose=bool(expected)),
-                        dict(status=status, disclose="teacher_code" in data))
-                require(expected or TEACHER.encode() not in body, "teacher_body",
-                        [peer, server, scheme], "no teacher code anywhere in body", body.decode())
+                        dict(status=status, disclose="teacher_code" in data, join_code="code" in data))
+                require(expected or (TEACHER.encode() not in body and JOIN.encode() not in body), "teacher_body",
+                        [peer, server, scheme], "no teacher/join code anywhere in body", body.decode())
                 count += 1
     return dict(cases=count)
 
@@ -208,7 +211,7 @@ async def check_disclosure():
 @dataclass(frozen=True)
 class LimitState:
     failures: tuple = ((0, 0), (0, 0))
-    deadlines: tuple = (None, None)
+    deadlines: tuple = ((None, None), (None, None))
     roles: tuple = (None, None)
     tick: int = 0
 
@@ -223,7 +226,7 @@ async def check_limits():
     require((limiter._max_failures, limiter._block_seconds) == (5, 60.0),
             "limit_defaults", [], [5, 60], [limiter._max_failures, limiter._block_seconds])
     outcome = []
-    roster = SimpleNamespace(contains=lambda c: True, students=lambda: [],
+    roster = SimpleNamespace(contains=lambda c: True, students=lambda: [], teacher=lambda: None,
                              send=lambda c, p: outcome.append(p))
 
     async def add(socket, role, lang, **kwargs):
@@ -233,13 +236,18 @@ async def check_limits():
     async def send_now(socket, payload):
         outcome.append(payload)
 
+    async def catch_up_inflight(_client):
+        return None
+
     roster.add = add
     pipeline = SimpleNamespace(roster=roster, speaking=False, on_teacher_joined=lambda: None,
         captions=SimpleNamespace(history=SimpleNamespace(seq_head=0, history_from=1),
-                                 cancel_history=lambda c: None))
+                                 cancel_history=lambda c: None,
+                                 catch_up_inflight=catch_up_inflight))
     lesson = Lesson(pipeline, AppConfig(), join_code=JOIN, teacher_code=TEACHER, limiter=limiter)
     lesson.send_now = send_now
     sockets = [object(), object()]
+    role_names = ("student", "teacher")
     events = tuple(itertools.product(range(2), range(2), (False, True)))
     queue = deque([(LimitState(), ())])
     seen = {LimitState()}
@@ -252,12 +260,21 @@ async def check_limits():
             continue
         for event in (*events, "advance"):
             now[0] = TIMES[state.tick]
-            limiter._failures = {ip: Counter(dict(zip(("student", "teacher"), counts)))
-                                 for ip, counts in zip(IPS, state.failures) if any(counts)}
-            limiter._blocked_until = {ip: deadline for ip, deadline in zip(IPS, state.deadlines)
-                                      if deadline is not None}
+            limiter._failures = {
+                (ip, role_names[ri]): (count, now[0])
+                for ip, counts in zip(IPS, state.failures)
+                for ri, count in enumerate(counts)
+                if count > 0
+            }
+            limiter._blocked_until = {
+                (ip, role_names[ri]): deadline
+                for ip, role_deadlines in zip(IPS, state.deadlines)
+                for ri, deadline in enumerate(role_deadlines)
+                if deadline is not None
+            }
             failures = [list(c) for c in state.failures]
-            deadlines, roles, tick = list(state.deadlines), list(state.roles), state.tick
+            deadlines = [list(d) for d in state.deadlines]
+            roles, tick = list(state.roles), state.tick
             if event == "advance":
                 if tick == len(TIMES) - 1:
                     continue
@@ -265,12 +282,14 @@ async def check_limits():
                 label = f"time={TIMES[tick]}"
             else:
                 ip_index, role_index, correct = event
-                role, ip = ("student", "teacher")[role_index], IPS[ip_index]
+                role, ip = role_names[role_index], IPS[ip_index]
                 label = f"{ip} join {role} {'correct' if correct else 'wrong'}"
-                deadline = deadlines[ip_index]
+                for i in range(2):
+                    for r in range(2):
+                        if deadlines[i][r] is not None and now[0] >= deadlines[i][r]:
+                            deadlines[i][r] = None
+                deadline = deadlines[ip_index][role_index]
                 blocked = deadline is not None and now[0] < deadline
-                if deadline is not None and not blocked:
-                    deadlines[ip_index] = None
                 expected = "rate_limited" if blocked else ("joined" if correct else "bad_code")
                 if not blocked:
                     if correct:
@@ -278,9 +297,9 @@ async def check_limits():
                         roles[ip_index] = role
                     else:
                         failures[ip_index][role_index] += 1
-                        if sum(failures[ip_index]) == 5:
-                            failures[ip_index] = [0, 0]
-                            deadlines[ip_index] = now[0] + 60.0
+                        if failures[ip_index][role_index] == 5:
+                            failures[ip_index][role_index] = 0
+                            deadlines[ip_index][role_index] = now[0] + 60.0
                 current_role = state.roles[ip_index]
                 current = SimpleNamespace(role=current_role) if current_role else None
                 outcome.clear()
@@ -291,10 +310,20 @@ async def check_limits():
                 require(actual == expected, "join_outcome", [*trace, label], expected, actual)
                 require((client.role if client else None) == roles[ip_index], "join_role",
                         [*trace, label], roles[ip_index], client.role if client else None)
-            successor = LimitState(tuple(map(tuple, failures)), tuple(deadlines), tuple(roles), tick)
-            actual_counts = tuple(tuple(limiter._failures.get(ip, {}).get(r, 0)
-                                        for r in ("student", "teacher")) for ip in IPS)
-            actual_deadlines = tuple(limiter._blocked_until.get(ip) for ip in IPS)
+            successor = LimitState(
+                tuple(map(tuple, failures)),
+                tuple(map(tuple, deadlines)),
+                tuple(roles),
+                tick,
+            )
+            actual_counts = tuple(
+                tuple(limiter._failures.get((ip, r), (0, 0.0))[0] for r in role_names)
+                for ip in IPS
+            )
+            actual_deadlines = tuple(
+                tuple(limiter._blocked_until.get((ip, r)) for r in role_names)
+                for ip in IPS
+            )
             require((actual_counts, actual_deadlines) == (successor.failures, successor.deadlines),
                     "limit_accounting", [*trace, label],
                     [successor.failures, successor.deadlines], [actual_counts, actual_deadlines])
@@ -303,14 +332,13 @@ async def check_limits():
                 seen.add(successor)
                 queue.append((successor, (*trace, label)))
     boundary_cases = 0
-    for start, failure_roles, offset, role in itertools.product(
-            TIMES, itertools.product(("student", "teacher"), repeat=5),
-            (-0.1, 0.0, 0.1), ("student", "teacher")):
+    for start, failed_role, offset, test_role in itertools.product(
+            TIMES, role_names, (-0.1, 0.0, 0.1), role_names):
         limiter._failures.clear()
         limiter._blocked_until.clear()
         now[0] = start
         boundary_trace = [f"time={start}"]
-        for failed_role in failure_roles:
+        for _ in range(5):
             outcome.clear()
             await lesson.join(sockets[0], None,
                 JoinMessage(type="join", role=failed_role, lang="en", code="wrong"), IPS[0])
@@ -319,12 +347,12 @@ async def check_limits():
                     "join_outcome", boundary_trace, "bad_code", outcome)
         now[0] = start + 60.0 + offset
         outcome.clear()
-        await lesson.join(sockets[0], None, JoinMessage(type="join", role=role, lang="en",
-            code=JOIN if role == "student" else TEACHER), IPS[0])
-        expected = "rate_limited" if offset < 0 else "joined"
+        await lesson.join(sockets[0], None, JoinMessage(type="join", role=test_role, lang="en",
+            code=JOIN if test_role == "student" else TEACHER), IPS[0])
+        expected = "rate_limited" if (test_role == failed_role and offset < 0) else "joined"
         actual = outcome[-1].get("reason", outcome[-1]["type"]) if outcome else None
         require(actual == expected, "join_outcome",
-                [*boundary_trace, f"time={now[0]}", f"join {role} correct"], expected, actual)
+                [*boundary_trace, f"time={now[0]}", f"join {test_role} correct"], expected, actual)
         boundary_cases += 1
     return dict(depth=DEPTH, states=len(seen), transitions=edges, states_by_shortest_depth=dict(depths),
                 times=TIMES, deadline_boundary_cases=boundary_cases)
@@ -339,7 +367,7 @@ async def check_join_wiring():
     with patch.object(type(publication), "current", return_value=publication):
         for attempt in range(5):
             for role, code, expected in (("teacher", JOIN, "bad_code"),
-                                          ("student", JOIN, "joined" if attempt < 4 else "rate_limited")):
+                                          ("student", JOIN, "joined")):
                 frames = [{"type": "websocket.receive", "text": json.dumps(
                     dict(type="join", role=role, code=code, lang="en"))}]
                 messages = await exchange(app, IPS[0], kind="websocket", path="/ws", frames=frames)
