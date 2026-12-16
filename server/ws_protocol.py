@@ -19,6 +19,7 @@ class ProtocolError(Exception):
 
 
 SessionState = Literal["idle", "live", "paused", "ended"]
+InferenceState = Literal["ready", "repreparing"]
 # "full" は生徒の同時接続上限に達したとき（#25 A-4 / limits.max_students）
 JoinRejectReason = Literal["bad_code", "bad_lang", "rate_limited", "full"]
 ErrorCode = Literal[
@@ -84,6 +85,8 @@ class Joined(BaseModel):
     # 参加時点で先生が発話中か（#29）。発話の途中で参加した生徒にも
     # インジケーターが正しく出るようにする。既定値つき＝既存クライアントは無視できる
     speaking: bool = False
+    inference_state: InferenceState = "ready"
+    lesson_id: str = ""
 
 
 class RecordingState(BaseModel):
@@ -104,11 +107,18 @@ class Caption(BaseModel):
     text: str
     lang: str
     delay_ms: int
+    untranslated: bool = False
 
 
 class SessionStateMsg(BaseModel):
     type: Literal["session"] = "session"
     state: SessionState
+    lesson_id: str = ""
+
+
+class InferenceStatus(BaseModel):
+    type: Literal["inference_status"] = "inference_status"
+    state: InferenceState
 
 
 class AsrFinal(BaseModel):
@@ -200,7 +210,7 @@ class ErrorMsg(BaseModel):
 
 ServerMessage = Union[
     Joined, RecordingState, JoinRejected, Caption, SessionStateMsg,
-    AsrFinal, TurnPartial, Speaking, Stats, ErrorMsg,
+    InferenceStatus, AsrFinal, TurnPartial, Speaking, Stats, ErrorMsg,
 ]
 
 _server_adapter: TypeAdapter[ServerMessage] = TypeAdapter(

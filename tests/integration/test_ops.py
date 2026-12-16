@@ -54,7 +54,7 @@ class TestHealthzReadiness:
                 assert client.get("/ready").status_code == 503
                 res = client.get("/healthz")
                 assert res.status_code == 200
-                assert res.json() == {"status": "ok", "ready": False}
+                assert res.json() == {"status": "ok", "ready": False, "repreparing": False}
         finally:
             gate.set()  # 止めた warmup スレッドを解放
 

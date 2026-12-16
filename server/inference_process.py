@@ -124,7 +124,13 @@ class _Generation:
 
 class ProcessInferenceRunner:
     def __init__(
-        self, engine: object, factory: Callable[[], object], *, startup_timeout_s: float, name: str = ""
+        self,
+        engine: object,
+        factory: Callable[[], object],
+        *,
+        startup_timeout_s: float,
+        name: str = "",
+        on_state_change: Callable[[bool], None] | None = None,
     ) -> None:
         if not math.isfinite(startup_timeout_s) or startup_timeout_s <= 0:
             raise ValueError("startup_timeout_s must be positive and finite")
@@ -137,6 +143,20 @@ class ProcessInferenceRunner:
         self._closed = False
         self._close_task: asyncio.Task[None] | None = None
         self._request_id = 0
+        self._ever_ready = False
+        self._repreparing = False
+        self.on_state_change = on_state_change
+
+    @property
+    def repreparing(self) -> bool:
+        return self._repreparing
+
+    def _set_repreparing(self, value: bool) -> None:
+        if self._repreparing == value:
+            return
+        self._repreparing = value
+        if self.on_state_change is not None:
+            self.on_state_change(value)
 
     def _operation(self, operation: Callable[[], T]) -> tuple[str, tuple]:
         args = ()
@@ -164,12 +184,20 @@ class ProcessInferenceRunner:
                 raise RuntimeError("unexpected inference startup response")
             if reply.error is not None:
                 raise reply.error.exception()
+            self._ever_ready = True
+            self._set_repreparing(False)
             return None
         except Exception as error:
             if budget.expired():
                 generation.startup_expired = True
+            if self._generation is generation:
+                self._set_repreparing(False)
             self._retire(generation)
             return InferenceFailed(error)
+        except asyncio.CancelledError:
+            if self._generation is generation:
+                self._set_repreparing(False)
+            raise
 
     async def _get_generation(self) -> tuple[_Generation, float | None]:
         generation = self._generation
@@ -180,8 +208,7 @@ class ProcessInferenceRunner:
         ):
             await asyncio.shield(self._retire(generation))
             self._generation = None
-            if generation.startup_expired:
-                recovery_started = asyncio.get_running_loop().time()
+            recovery_started = asyncio.get_running_loop().time()
         if self._closed:
             raise RuntimeError("inference runner stopped")
         if self._generation is None:
@@ -193,11 +220,14 @@ class ProcessInferenceRunner:
                 target=_serve, args=(self._factory, child), name=f"inference-{self._name}", daemon=True,
             )
             generation = self._generation = _Generation(process, parent)
+            if self._ever_ready:
+                self._set_repreparing(True)
             try:
                 deadline = asyncio.get_running_loop().time() + self._startup_timeout_s
                 process.start()
                 generation.startup = asyncio.create_task(self._prepare(generation, deadline))
             except BaseException:
+                self._set_repreparing(False)
                 await finish_cleanup(self._retire(generation))
                 raise
             finally:
@@ -285,6 +315,7 @@ class ProcessInferenceRunner:
 
     async def aclose(self) -> None:
         self._closed = True
+        self._set_repreparing(False)
         if self._close_task is None:
             if self._generation is None:
                 return

@@ -6,6 +6,7 @@ import contextlib
 import logging
 import secrets
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -46,6 +47,7 @@ class Lesson:
         self._config = config
         self._limiter = limiter or JoinRateLimiter(clock=clock)
         self.state: proto.SessionState = "idle"
+        self.lesson_id = uuid.uuid4().hex[:12]
         self.auto_paused = False
         self.recording = config.recording.default_on
         self._recording_wait_s = recording_wait_s
@@ -71,7 +73,7 @@ class Lesson:
         if self.state == "live" and state != "live":
             await self.pipeline.flush_audio()
         self.state = state
-        self.roster.broadcast(proto.SessionStateMsg(state=state).model_dump())
+        self.roster.broadcast(proto.SessionStateMsg(state=state, lesson_id=self.lesson_id).model_dump())
 
     async def control(self, action: Literal["start", "pause", "end"]) -> Path | None:
         if self._shutdown_task is not None:
@@ -89,6 +91,8 @@ class Lesson:
                     return None
                 self._recorder = self._new_recorder()
                 self._recording_task = None
+                await self.pipeline.reset_lesson()
+                self.lesson_id = uuid.uuid4().hex[:12]
             await self._transition(states[action])
             if action == "end" and self._needs_recording_save():
                 return await self._finalize_lesson()
@@ -230,6 +234,10 @@ class Lesson:
                 history_from=self.pipeline.captions.history.history_from,
                 languages=self._config.languages, session_state=self.state,
                 recording=self.recording, speaking=self.pipeline.speaking,
+                inference_state=(
+                    "repreparing" if getattr(self.pipeline, "repreparing", False) else "ready"
+                ),
+                lesson_id=self.lesson_id,
                 recording_save_error=self._failed_recording_message(),
             ).model_dump(exclude={"recording_save_error"} if msg.role == "student" else set()),
         )

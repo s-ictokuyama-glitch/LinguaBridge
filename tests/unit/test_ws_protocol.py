@@ -80,5 +80,6 @@ def test_server_messages_serialize_with_type_tag():
         "text": "[en] こんにちは",
         "lang": "en",
         "delay_ms": 42,
+        "untranslated": False,
     }
     assert JoinRejected(reason="bad_code").model_dump()["type"] == "join_rejected"

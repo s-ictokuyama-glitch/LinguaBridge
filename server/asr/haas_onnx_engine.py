@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
@@ -15,6 +16,56 @@ HOP_LENGTH = 160
 FFT_SIZE = 512
 MANIFEST_SHA256 = "93a64b20a6270fc6a75a897a869aa8d24594580321fb7e0ec814e2a5fe09e83d"
 FORMATS = {"int4": "int4-onecomp", "int8": "int8"}
+_FINGERPRINT_SAMPLE_BYTES = 4096
+
+FileFingerprint = tuple[int, int, bytes, bytes]
+
+
+@dataclass(frozen=True)
+class VerifiedSnapshot:
+    model_dir: Path
+    quantization: Literal["int4", "int8"]
+    manifest_sha256: str
+    paths: dict[str, Path]
+    fingerprints: dict[str, FileFingerprint]
+
+
+_VERIFIED_CACHE: dict[
+    tuple[Path, Literal["int4", "int8"], tuple[str, ...], str],
+    VerifiedSnapshot,
+] = {}
+
+
+def _file_fingerprint(path: Path) -> FileFingerprint:
+    stat = path.stat()
+    with path.open("rb") as stream:
+        head = stream.read(_FINGERPRINT_SAMPLE_BYTES)
+        if stat.st_size > _FINGERPRINT_SAMPLE_BYTES:
+            stream.seek(stat.st_size - _FINGERPRINT_SAMPLE_BYTES)
+            tail = stream.read(_FINGERPRINT_SAMPLE_BYTES)
+        else:
+            tail = head
+    return (stat.st_size, stat.st_mtime_ns, head, tail)
+
+
+def _snapshot_valid(
+    model_dir: Path,
+    quantization: Literal["int4", "int8"],
+    snapshot: VerifiedSnapshot,
+) -> bool:
+    if (
+        snapshot.model_dir != model_dir.resolve()
+        or snapshot.quantization != quantization
+        or snapshot.manifest_sha256 != MANIFEST_SHA256
+    ):
+        return False
+    try:
+        return all(
+            _file_fingerprint(model_dir / name) == expected
+            for name, expected in snapshot.fingerprints.items()
+        )
+    except OSError:
+        return False
 
 
 def _chunks(audio: np.ndarray) -> Iterator[np.ndarray]:
@@ -34,8 +85,24 @@ def _chunks(audio: np.ndarray) -> Iterator[np.ndarray]:
 
 
 def verified_model_paths(
-    model_dir: Path, quantization: Literal["int4", "int8"], *, additional_files: tuple[str, ...] = (),
+    model_dir: Path,
+    quantization: Literal["int4", "int8"],
+    *,
+    additional_files: tuple[str, ...] = (),
+    verified_snapshot: VerifiedSnapshot | None = None,
 ) -> dict[str, Path]:
+    resolved_dir = model_dir.resolve()
+    if (
+        verified_snapshot is not None
+        and not additional_files
+        and _snapshot_valid(resolved_dir, quantization, verified_snapshot)
+    ):
+        return dict(verified_snapshot.paths)
+    cache_key = (resolved_dir, quantization, additional_files, MANIFEST_SHA256)
+    cached = _VERIFIED_CACHE.get(cache_key)
+    if cached is not None and _snapshot_valid(resolved_dir, quantization, cached):
+        return dict(cached.paths)
+
     manifest_path = model_dir / "manifest.json"
     try:
         manifest_bytes = manifest_path.read_bytes()
@@ -44,6 +111,9 @@ def verified_model_paths(
         manifest = json.loads(manifest_bytes)
         encoder = manifest["formats"][FORMATS[quantization]]["encoder"]
         files = {"encoder": encoder, "weights": f"{encoder}.data", **manifest["common"]}
+        fingerprints: dict[str, FileFingerprint] = {
+            "manifest.json": _file_fingerprint(manifest_path),
+        }
         for name in (*files.values(), *additional_files):
             path = model_dir / name
             expected = manifest["files"][name]
@@ -53,9 +123,25 @@ def verified_model_paths(
                 sha256 = hashlib.file_digest(stream, "sha256").hexdigest()
             if sha256 != expected["sha256"]:
                 raise ValueError(f"Haas-ja モデルの SHA256 が一致しません: {path}")
+            fingerprints[name] = _file_fingerprint(path)
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"Haas-ja の必須ファイルが見つかりません: {exc.filename}") from exc
-    return {key: model_dir / name for key, name in files.items()}
+    paths = {key: model_dir / name for key, name in files.items()}
+    _VERIFIED_CACHE[cache_key] = VerifiedSnapshot(
+        model_dir=resolved_dir,
+        quantization=quantization,
+        manifest_sha256=MANIFEST_SHA256,
+        paths=dict(paths),
+        fingerprints=fingerprints,
+    )
+    return paths
+
+
+def verify_and_snapshot(
+    model_dir: Path, quantization: Literal["int4", "int8"],
+) -> VerifiedSnapshot:
+    verified_model_paths(model_dir, quantization)
+    return _VERIFIED_CACHE[(model_dir.resolve(), quantization, (), MANIFEST_SHA256)]
 
 
 class _HaasDecoder:
@@ -165,16 +251,30 @@ class _HaasDecoder:
 
 class HaasOnnxEngine(ASREngine):
     def __init__(
-        self, model_dir: Path, *, quantization: Literal["int4", "int8"] = "int4", num_threads: int = 4,
+        self,
+        model_dir: Path,
+        *,
+        quantization: Literal["int4", "int8"] = "int4",
+        num_threads: int = 4,
+        verified_snapshot: VerifiedSnapshot | None = None,
     ) -> None:
         self._model_dir = model_dir
         self._quantization = quantization
         self._num_threads = num_threads or 4
+        self._verified_snapshot = verified_snapshot
         self._decoder: _HaasDecoder | None = None
+
+    @property
+    def verified_snapshot(self) -> VerifiedSnapshot | None:
+        return self._verified_snapshot
 
     def warmup(self) -> None:
         if self._decoder is None:
-            paths = verified_model_paths(self._model_dir, self._quantization)
+            paths = verified_model_paths(
+                self._model_dir,
+                self._quantization,
+                verified_snapshot=self._verified_snapshot,
+            )
             decoder = _HaasDecoder(paths, self._num_threads)
             decoder.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))
             self._decoder = decoder

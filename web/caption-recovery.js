@@ -12,6 +12,11 @@ class CaptionRecovery {
     return this.#captions;
   }
 
+  reset() {
+    this.#lastSeq = 0;
+    this.#captions = [];
+  }
+
   applyHistoryFloor(historyFrom) {
     const expiredThrough = historyFrom - 1;
     if (expiredThrough > this.#lastSeq) {
@@ -26,8 +31,15 @@ class CaptionRecovery {
     const index = this.#insertionIndex(caption.seq);
     const existing = this.#captions[index];
     if (existing?.seq === caption.seq) {
-      if (existing.lang === caption.lang) return null;
-      this.#captions[index] = { ...existing, lang: caption.lang, text: caption.text };
+      if (existing.lang === caption.lang && (!existing.untranslated || caption.untranslated)) {
+        return null;
+      }
+      this.#captions[index] = {
+        ...existing,
+        lang: caption.lang,
+        text: caption.text,
+        untranslated: Boolean(caption.untranslated),
+      };
       return { kind: "replace", index };
     }
 

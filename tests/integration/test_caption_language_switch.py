@@ -88,4 +88,4 @@ def test_language_switch_delivers_pending_caption_only_to_the_switching_student(
             start_session(teacher)
             send_utterance(teacher, key=3000)
             caption = wait_for(rejoined, Caption)
-            assert (caption.seq, caption.text) == (3, f"[zh] {PHRASE_3000}")
+            assert (caption.seq, caption.text) == (1, f"[zh] {PHRASE_3000}")

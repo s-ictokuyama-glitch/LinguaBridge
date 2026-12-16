@@ -276,24 +276,32 @@ async def native_case(directory, kind, phase, release):
         result["healthy_captions"] = healthy
         await scenario.feed(1)
         await observe((target / "operation").exists)
-        await asyncio.wait_for(scenario.pipeline.drain(timeout=None), 5)
+        await observe(lambda: not pid_exists(first_pid))
         require(not pid_exists(first_pid), "operation_recovery", "old process reaped", "alive", trace)
-        await scenario.feed(2)
+        if kind == "asr":
+            await asyncio.wait_for(scenario.pipeline.drain(timeout=None), 5)
+            await scenario.feed(2)
         await observe((target / "startup").exists)
-        await asyncio.wait_for(scenario.pipeline.drain(timeout=None), 5)
         result["startup_pid"] = int((target / "startup").read_text(encoding="ascii"))
         blocked_pid = result["startup_pid"]
-        result["startup_alive_after_audio_2"] = pid_exists(blocked_pid)
         if release:
+            await asyncio.sleep(REQUEST_TIMEOUT + 0.2)
+            result["startup_alive_after_audio_2"] = pid_exists(blocked_pid)
             (target / "release-startup").touch()
-            trace.append("release slow startup after short request deadlines")
+            trace.append("release slow startup after request deadline window")
             await observe(lambda: runners[kind]._generation.startup.done())
+            await asyncio.wait_for(scenario.pipeline.drain(timeout=None), 5)
         else:
+            result["startup_alive_after_audio_2"] = pid_exists(blocked_pid)
             trace.append("wait for startup deadline and child reaping without new requests")
-            observation_deadline = time.monotonic() + STARTUP_TIMEOUT + 1
+            observation_deadline = time.monotonic() + STARTUP_TIMEOUT + 2
             while pid_exists(blocked_pid) and time.monotonic() < observation_deadline:
                 await asyncio.sleep(0.01)
             result["reaped_without_new_requests"] = not pid_exists(blocked_pid)
+            if not result["reaped_without_new_requests"]:
+                raise Violation("startup_recovery", dict(reaped_without_new_requests=True),
+                                dict(reaped_without_new_requests=False), trace)
+            await asyncio.wait_for(scenario.pipeline.drain(timeout=None), 5)
         trace.append("feed audio 3 and 4 and observe both student languages")
         for identity in (3, 4):
             await scenario.feed(identity)
@@ -302,7 +310,7 @@ async def native_case(directory, kind, phase, release):
         expected = {lang: [f"{lang}:授業の発話{identity}です。" for identity in (3, 4)]
                     for lang in scenario.students}
         actual = {lang: [frame["text"] for frame in socket.frames
-                         if frame["type"] == "caption" and frame["ja"] in
+                         if frame["type"] == "caption" and not frame.get("untranslated") and frame["ja"] in
                          ("授業の発話3です。", "授業の発話4です。")]
                   for lang, socket in scenario.students.items()}
         result.update(expected=expected, actual=actual, startup_never_released=not release,
@@ -422,7 +430,7 @@ def mutations(source_root):
              "deadline = asyncio.get_running_loop().time() + self._startup_timeout_s",
              "deadline = float('inf')", PHASES),
             ("charge_recovery_to_request",
-             "if generation.startup_expired:", "if False:", ("warmup",)),
+             "recovery_started = asyncio.get_running_loop().time()", "recovery_started = None", ("warmup",)),
         ):
             if original.count(before) != 1:
                 raise RuntimeError(f"mutation site changed: {name}")

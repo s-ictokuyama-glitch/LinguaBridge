@@ -137,6 +137,10 @@ class Pipeline:
         self._warmup_task: asyncio.Task[None] | None = None
         self._stop_task: asyncio.Task[None] | None = None
         self.ready = False  # モデルの事前ロード完了（/ready が 200 を返す条件）
+        self._repreparing = False
+        for runner in (self._asr_runner, self.captions._mt_runner):
+            if hasattr(runner, "on_state_change"):
+                setattr(runner, "on_state_change", self._on_runner_state_change)
         # モニタリング（#15）: 統計の定期配信と無音警告（E-01）
         self._stats_interval_s = config.monitoring.stats_interval_s
         self._silence_warning_s = config.monitoring.silence_warning_s
@@ -157,14 +161,35 @@ class Pipeline:
         ]
         self._warmup_task = asyncio.create_task(self._run_warmup(), name="warmup")
 
+    @property
+    def repreparing(self) -> bool:
+        return self.ready and (
+            bool(getattr(self._asr_runner, "repreparing", False))
+            or bool(getattr(self.captions._mt_runner, "repreparing", False))
+        )
+
+    @property
+    def inference_state(self) -> proto.InferenceState:
+        return "repreparing" if self.repreparing else "ready"
+
+    def _on_runner_state_change(self, _repreparing: bool) -> None:
+        current = self.repreparing
+        if current == self._repreparing:
+            return
+        self._repreparing = current
+        state: proto.InferenceState = "repreparing" if current else "ready"
+        self.roster.broadcast(proto.InferenceStatus(state=state).model_dump())
+
     async def _run_warmup(self) -> None:
-        for warmup in (
-            partial(self._asr_runner.run, self._asr.warmup, timeout=None),
-            self.captions.warmup,
-        ):
-            outcome = await warmup()
+        outcomes = await asyncio.gather(
+            self._asr_runner.run(self._asr.warmup, timeout=None),
+            self.captions.warmup(),
+        )
+        failed = False
+        for outcome in outcomes:
             if isinstance(outcome, InferenceSucceeded):
                 continue
+            failed = True
             if isinstance(outcome, InferenceFailed):
                 if isinstance(outcome.error, TranslationModelError):
                     logger.error("%s。/ready は 503 のままになります", outcome.error)
@@ -173,8 +198,8 @@ class Pipeline:
                         "モデルの事前ロードに失敗。/ready は 503 のままになります",
                         exc_info=outcome.error,
                     )
-            return
-        self.ready = True
+        if not failed:
+            self.ready = True
 
     async def stop(self) -> None:
         if self._stop_task is None:
@@ -208,6 +233,7 @@ class Pipeline:
         self._tasks = []
         self._warmup_task = None
         self.ready = False
+        self._repreparing = False
         for outcome in outcomes:
             if isinstance(outcome, BaseException):
                 raise outcome
@@ -254,6 +280,13 @@ class Pipeline:
     @property
     def asr_queue_depth(self) -> int:
         return self._asr_backlog.depth
+
+    async def reset_lesson(self) -> None:
+        self.captions.reset_lesson()
+        self._assembler.reset()
+        await asyncio.get_running_loop().run_in_executor(
+            self._vad_executor, self._segmenter.reset
+        )
 
     async def drain(self, timeout: float | None = 30) -> None:
         """ASR、MT の順に排出する。timeout は各段の待機秒数。"""

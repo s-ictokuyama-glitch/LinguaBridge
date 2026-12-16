@@ -231,9 +231,14 @@ class Scenario:
 
     def expected(self, lang):
         good = [identity for identity in self.inputs if identity not in self.failed_asr]
-        return [dict(seq=seq, ja=japanese(identity), text=f"{lang}:{japanese(identity)}", lang=lang)
-                for seq, identity in enumerate(good, 1)
-                if (japanese(identity), lang) not in self.failed_mt]
+        rows = []
+        for seq, identity in enumerate(good, 1):
+            ja = japanese(identity)
+            if (ja, lang) in self.failed_mt:
+                rows.append(dict(seq=seq, ja=ja, text=ja, lang=lang, untranslated=True))
+            else:
+                rows.append(dict(seq=seq, ja=ja, text=f"{lang}:{ja}", lang=lang, untranslated=False))
+        return rows
 
     def compare(self):
         expected_teacher = [dict(seq=seq, ja=japanese(identity)) for seq, identity in enumerate(
@@ -242,7 +247,7 @@ class Scenario:
                           if frame["type"] == "asr_final"]
         self.compare_sequence("recognition_delivery", expected_teacher, actual_teacher)
         for lang, socket in self.students.items():
-            actual = [{key: frame[key] for key in ("seq", "ja", "text", "lang")}
+            actual = [{key: frame[key] for key in ("seq", "ja", "text", "lang", "untranslated")}
                       for frame in socket.frames if frame["type"] == "caption"]
             self.compare_sequence("caption_delivery", self.expected(lang), actual)
             self.require(socket.closed is None, "healthy_connection", None, socket.closed)

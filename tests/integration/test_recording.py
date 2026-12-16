@@ -144,7 +144,7 @@ def test_late_asr_stays_with_ended_lesson(tmp_path, strategy, restart):
             if restart == "pause":
                 start_session(teacher)
             send_utterance(teacher, 2000)
-            wait_for(student, Caption, seq=3)
+            wait_for(student, Caption, seq=1, ja=PHRASE_2000)
             teacher.send_json({"type": "control", "action": "end"})
             set_recording(teacher, False)
             wait_for(teacher, RecordingState, on=False)
@@ -227,7 +227,7 @@ def test_recording_off_still_blocks_restart_while_old_asr_is_pending(tmp_path):
             assert list(tmp_path.iterdir()) == []
             set_recording(teacher, True)
             send_utterance(teacher, 2000)
-            wait_for(student, Caption, seq=2)
+            wait_for(student, Caption, seq=1, ja=PHRASE_2000)
             teacher.send_json({"type": "control", "action": "end"})
             set_recording(teacher, False)
             wait_for(teacher, RecordingState, on=False)
@@ -309,7 +309,7 @@ def test_two_teachers_waiting_to_restart_share_one_lesson_rotation(tmp_path, act
                         start_session(teacher)
                         wait_for(student, SessionStateMsg, state="live", received=frames)
                     send_utterance(teacher, 2000)
-                    wait_for(student, Caption, seq=2, received=frames)
+                    wait_for(student, Caption, seq=1, ja=PHRASE_2000, received=frames)
                     live_count = sum(isinstance(msg, SessionStateMsg) and msg.state == "live"
                                      for msg in frames)
                     assert live_count == 1
@@ -317,7 +317,9 @@ def test_two_teachers_waiting_to_restart_share_one_lesson_rotation(tmp_path, act
                     set_recording(teacher, False)
                     wait_for(teacher, RecordingState, on=False)
                     assert sorted([entry["seq"] for entry in transcript(path)]
-                                  for path in tmp_path.glob("*/transcript.jsonl")) == [[1], [2]]
+                                  for path in tmp_path.glob("*/transcript.jsonl")) == [[1], [1]]
+                    assert sorted([entry["ja"] for entry in transcript(path)]
+                                  for path in tmp_path.glob("*/transcript.jsonl")) == sorted([[PHRASE_3000], [PHRASE_2000]])
             finally:
                 asr.gate.release.set()
 

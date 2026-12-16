@@ -57,6 +57,13 @@ def _caption_payload(utterance: Utterance, translation: Translation, delay_ms: i
     ).model_dump()
 
 
+def _fallback_caption_payload(utterance: Utterance, lang: str, delay_ms: int) -> dict:
+    return proto.Caption(
+        seq=utterance.seq, ja=utterance.text_ja, text=utterance.text_ja,
+        lang=lang, delay_ms=delay_ms, untranslated=True,
+    ).model_dump()
+
+
 class CaptionDelivery:
     def __init__(
         self, roster: Roster, config: AppConfig, mt_engine: TranslationEngine,
@@ -118,6 +125,15 @@ class CaptionDelivery:
     def reset_latency(self) -> None:
         self._delay_samples.clear()
         self._mt_ms_samples.clear()
+
+    def reset_lesson(self) -> None:
+        self.history.clear()
+        self._mt_cache.clear()
+        self._replays.clear()
+        self._history_refreshes.clear()
+        self.reset_latency()
+        for client in self.roster.clients:
+            client.caption_languages.clear()
 
     def metrics(self) -> CaptionMetrics:
         return CaptionMetrics(
@@ -230,7 +246,7 @@ class CaptionDelivery:
                     lang,
                     utterance.seq,
                 )
-                await self._notify_overload("mt_timeout", "翻訳が応答しません。字幕を1件飛ばしました")
+                await self._notify_overload("mt_timeout", "翻訳が応答しません。日本語の原文を表示しました")
                 return None
             if isinstance(outcome, InferenceFailed):
                 if isinstance(outcome.error, TranslationModelError):
@@ -272,6 +288,7 @@ class CaptionDelivery:
             remaining: list[str] = []
             next_lang = None
             captions: dict[str, dict] = {}
+            fallbacks: dict[str, dict] = {}
             for client_id in pending:
                 client = self.roster.get(client_id)
                 if client is None or client.lang is None:
@@ -287,6 +304,10 @@ class CaptionDelivery:
                     remaining.append(client_id)
                     if next_lang is None:
                         next_lang = selected
+                elif selected in attempted:
+                    if selected not in fallbacks:
+                        fallbacks[selected] = _fallback_caption_payload(job.utterance, selected, delay_ms)
+                    self.roster.send(client, fallbacks[selected])
             if next_lang is None:
                 return
             lang = next_lang
@@ -332,12 +353,18 @@ class CaptionDelivery:
             translation = await self._translate(utterance, refresh.lang)
             if self._history_refreshes.get(client_id) is not refresh:
                 return
-            if translation is not None and self.roster.contains(client):
-                caption = _caption_payload(utterance, translation, delay_ms=0)
-                if not self.roster.send(client, caption, drop_if_full=True):
-                    del self._history_refreshes[client_id]
-                    return
-                self._remember_caption(client, utterance.seq, refresh.lang)
+            if self.roster.contains(client):
+                if translation is not None:
+                    caption = _caption_payload(utterance, translation, delay_ms=0)
+                    if not self.roster.send(client, caption, drop_if_full=True):
+                        del self._history_refreshes[client_id]
+                        return
+                    self._remember_caption(client, utterance.seq, refresh.lang)
+                else:
+                    fallback = _fallback_caption_payload(utterance, refresh.lang, delay_ms=0)
+                    if not self.roster.send(client, fallback, drop_if_full=True):
+                        del self._history_refreshes[client_id]
+                        return
         if not refresh.utterances:
             del self._history_refreshes[client_id]
 
