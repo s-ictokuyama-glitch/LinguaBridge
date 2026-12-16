@@ -133,10 +133,13 @@ def mutation_check(directory):
     healthy = (ROOT / "web" / worklet.name).read_text(encoding="utf-8")
     results = {}
     for name, before, after, expected in (
-        ("round_ratio", "sampleRate / TARGET_RATE", "Math.round(sampleRate / TARGET_RATE)", "packet_count"),
-        ("discard_fraction", "const frac = pos - i;", "const frac = 0;", "pcm_sample"),
-        ("lose_position", "this.pos = pos - keepFrom;", "this.pos = 0;", "pcm_sample"),
-        ("truncate_packet", "this.out.buffer.slice(0)", "this.out.buffer.slice(2)", "packet_bytes"),
+        ("round_ratio", "const rate = this.sampleRate;",
+         "const rate = Math.round(this.sampleRate / TARGET_RATE) * TARGET_RATE;", "packet_count"),
+        ("discard_fraction", "const phase = Math.round(frac * PHASES);", "const phase = 0;", "pcm_sample"),
+        ("lose_position", "      this.emitSample(acc);\n      k++;\n    }\n    this.outSampleIndex = k;",
+         "      this.emitSample(acc);\n      k++;\n    }\n    this.outSampleIndex = 0;", "pcm_sample"),
+        ("truncate_packet", "this.port.postMessage(buf, [buf]);",
+         "this.port.postMessage(buf.slice(2));", "packet_bytes"),
     ):
         if healthy.count(before) != 1:
             raise RuntimeError(f"mutation site changed: {name}")

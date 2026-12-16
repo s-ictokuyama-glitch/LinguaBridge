@@ -47,7 +47,8 @@ class Recognition:
     def transcribe(self, pcm, sample_rate):
         if sample_rate != 16000:
             raise ValueError(f"unexpected ASR rate {sample_rate}")
-        markers = [int(marker) for marker, _ in groupby(pcm[pcm != 0])]
+        markers = [int(marker) for marker, group in groupby(pcm[pcm != 0])
+                   if sum(1 for _ in group) >= 16]
         self.calls.append(markers)
         return ASRResult("と".join(WORDS[m] for m in markers) + "です。")
 
@@ -112,7 +113,8 @@ async def classroom(config, case, phases):
         seq = pipeline.captions.history.seq_head
         for phase, marker in (("first", 3000), ("following", 4000)):
             samples = np.frombuffer(phases[phase], dtype="<i2")
-            compare(f"{phase}_new_samples", 6400, int(np.count_nonzero(samples == marker)))
+            # 48 kHz causal polyphase FIR (24 taps) settles within 6 output samples at the step edge.
+            compare(f"{phase}_new_samples", 6394, int(np.count_nonzero(samples == marker)))
             stale = {WORDS[m]: int(np.count_nonzero(samples == m)) for m in (1000, 2000) if np.any(samples == m)}
             compare(f"{phase}_old_pcm", {}, stale)
             call_at = len(asr.calls)
@@ -174,8 +176,8 @@ def mutation_check():
         ("drop_following_audio", "web/teacher.js", "    state.ws.send(buffer);",
          "    if (!new Int16Array(buffer).includes(4000)) state.ws.send(buffer);",
          {"following_asr", "following_teacher", "following_en", "following_zh"}),
-        ("mute_packet_onset", "web/audio-worklet.js", "this.port.postMessage(this.out.buffer.slice(0));",
-         "this.out[0] = 0;\n        this.port.postMessage(this.out.buffer.slice(0));",
+        ("mute_packet_onset", "web/audio-worklet.js", "this.port.postMessage(buf, [buf]);",
+         "this.out[0] = 0;\n      this.port.postMessage(buf, [buf]);",
          {"first_new_samples", "following_new_samples"}),
         ("drop_following_chinese", "server/caption_delivery.py", "if self.roster.send(client, captions[selected]):",
          'if (selected != "zh" or job.utterance.seq == 1) and self.roster.send(client, captions[selected]):',

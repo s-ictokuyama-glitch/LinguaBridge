@@ -14,13 +14,67 @@ function microphone(i) {
   return Math.fround((bits - 32768) / 24576);
 }
 
+const PHASES = 64;
+const firCache = new Map();
+
+function firSpec(rate) {
+  if (firCache.has(rate)) return firCache.get(rate);
+  const ratio = rate / TARGET;
+  const halfWidth = Math.max(8, Math.min(24, Math.ceil(4 * ratio)));
+  const taps = 2 * halfWidth;
+  const fc = 0.42 / ratio;
+  const table = new Float32Array((PHASES + 1) * taps);
+  const twoPi = 2 * Math.PI;
+  const fourPi = 4 * Math.PI;
+  const invSpan = 1 / (2 * halfWidth);
+  for (let p = 0; p <= PHASES; p++) {
+    const frac = p / PHASES;
+    const rowOffset = p * taps;
+    let sum = 0;
+    for (let t = 0; t < taps; t++) {
+      const x = t - (halfWidth - 1) - frac;
+      const u = (x + halfWidth) * invSpan;
+      const window = 0.42 - 0.5 * Math.cos(twoPi * u) + 0.08 * Math.cos(fourPi * u);
+      const arg = twoPi * fc * x;
+      const sinc = Math.abs(arg) < 1e-12 ? 1.0 : Math.sin(arg) / arg;
+      const weight = sinc * window;
+      table[rowOffset + t] = weight;
+      sum += weight;
+    }
+    const invSum = 1 / sum;
+    for (let t = 0; t < taps; t++) table[rowOffset + t] *= invSum;
+  }
+  const spec = { taps, table };
+  firCache.set(rate, spec);
+  return spec;
+}
+
 function expectedSample(k, rate) {
   // Locate the kth output on the original input clock using integer arithmetic.
-  const numerator = k * rate;
-  const left = Math.floor(numerator / TARGET);
-  const rightWeight = numerator % TARGET;
-  const value = (microphone(left) * (TARGET - rightWeight) +
-                 microphone(left + 1) * rightWeight) / TARGET;
+  let value;
+  if (rate === TARGET) {
+    value = microphone(k);
+  } else if (rate < TARGET) {
+    const numerator = k * rate;
+    const left = Math.floor(numerator / TARGET);
+    const rightWeight = numerator % TARGET;
+    value = (microphone(left) * (TARGET - rightWeight) +
+             microphone(left + 1) * rightWeight) / TARGET;
+  } else {
+    const { taps, table } = firSpec(rate);
+    const numerator = k * rate;
+    const base = Math.floor(numerator / TARGET);
+    const frac = (numerator - base * TARGET) / TARGET;
+    const phase = Math.round(frac * PHASES);
+    const rowOffset = phase * taps;
+    const start = base - (taps - 2);
+    let acc = 0;
+    for (let t = 0; t < taps; t++) {
+      const idx = start + t;
+      if (idx >= 0) acc += microphone(idx) * table[rowOffset + t];
+    }
+    value = acc;
+  }
   const clipped = Math.max(-1, Math.min(1, value));
   return Math.trunc(clipped * (clipped < 0 ? 32768 : 32767));
 }

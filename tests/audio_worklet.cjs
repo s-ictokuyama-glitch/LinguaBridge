@@ -6,30 +6,48 @@ const { test } = require("node:test");
 
 const source = fs.readFileSync(path.join(__dirname, "../web/audio-worklet.js"), "utf8");
 
-function convert(rate, input, blocks, emptyInputs = false) {
+function instantiate(rate, { recycle = false, trackTransfers = null, copyChunks = true, extraGlobals = {} } = {}) {
   const chunks = [];
+  let postedCount = 0;
   let Processor;
   vm.runInNewContext(source, {
     sampleRate: rate,
     AudioWorkletProcessor: class {
-      port = { postMessage: (buffer) => chunks.push(new Int16Array(buffer)) };
+      port = {
+        onmessage: null,
+        postMessage: (buffer, transfer) => {
+          postedCount++;
+          if (trackTransfers) trackTransfers.push({ buffer, transfer });
+          if (copyChunks) chunks.push(new Int16Array(buffer.slice(0)));
+          if (recycle) {
+            this.port.onmessage?.({ data: buffer });
+          }
+        },
+      };
     },
     registerProcessor(name, implementation) {
       assert.equal(name, "pcm16-downsampler");
       Processor = implementation;
     },
+    ...extraGlobals,
   });
-  const processor = new Processor();
+  return { processor: new Processor(), chunks, getPostedCount: () => postedCount };
+}
+
+function convertChannels(rate, channels, blocks, { emptyInputs = false, recycle = false } = {}) {
+  const { processor, chunks } = instantiate(rate, { recycle });
+  const totalFrames = channels[0].length;
   let offset = 0;
   let block = 0;
-  while (offset < input.length) {
-    const end = Math.min(offset + blocks[block++ % blocks.length], input.length);
+  while (offset < totalFrames) {
+    const end = Math.min(offset + blocks[block++ % blocks.length], totalFrames);
     if (emptyInputs) {
       for (const inputs of [[], [[]], [[new Float32Array(0)]]]) {
         assert.equal(processor.process(inputs), true);
       }
     }
-    assert.equal(processor.process([[input.subarray(offset, end)]]), true);
+    const slice = channels.map((ch) => ch.subarray(offset, end));
+    assert.equal(processor.process([slice]), true);
     offset = end;
   }
   const output = new Int16Array(chunks.length * 1600);
@@ -38,6 +56,19 @@ function convert(rate, input, blocks, emptyInputs = false) {
     output.set(chunk, index * 1600);
   });
   return output;
+}
+
+function convert(rate, input, blocks, emptyInputs = false) {
+  return convertChannels(rate, [input], blocks, { emptyInputs });
+}
+
+function rms(samples, start = 0, end = samples.length) {
+  let sum = 0;
+  const count = end - start;
+  for (let i = start; i < end; i++) {
+    sum += samples[i] * samples[i];
+  }
+  return Math.sqrt(sum / count);
 }
 
 for (const rate of [44100, 48000]) {
@@ -50,22 +81,29 @@ for (const rate of [44100, 48000]) {
 }
 
 for (const rate of [16000, 44100, 48000]) {
-  test(`${rate} Hz preserves waveform across block boundaries`, () => {
+  test(`${rate} Hz preserves passband waveform and is invariant across block boundaries`, () => {
+    const freq = 437;
     const input = Float32Array.from({ length: rate + 1 }, (_, i) =>
-      0.7 * Math.sin(2 * Math.PI * 437 * i / rate));
-    const expected = Int16Array.from({ length: 16000 }, (_, i) => {
-      const position = i * rate / 16000;
-      const left = Math.floor(position);
-      const fraction = position - left;
-      const sample = input[left] * (1 - fraction) + input[left + 1] * fraction;
-      return sample * (sample < 0 ? 0x8000 : 0x7fff);
-    });
+      0.7 * Math.sin(2 * Math.PI * freq * i / rate));
+    const reference = convert(rate, input, [128], false);
+    assert.equal(reference.length, 16000);
+
     for (const blocks of [[128], [1], [1, 2, 7, 127, 3, 256, 5]]) {
       const actual = convert(rate, input, blocks, true);
-      assert.equal(actual.length, expected.length, `blocks ${blocks}`);
-      for (let i = 0; i < expected.length; i++) {
-        assert.ok(Math.abs(actual[i] - expected[i]) <= 1,
-          `blocks ${blocks}, sample ${i}: ${actual[i]} vs ${expected[i]}`);
+      assert.equal(actual.length, reference.length, `blocks ${blocks}`);
+      assert.deepEqual(actual, reference, `block boundary mismatch for blocks ${blocks}`);
+    }
+
+    // Passband 437 Hz sine wave amplitude must stay within 0.5 dB of 0.7 * 32767 / sqrt(2)
+    const expectedRms = 0.7 * 32767 / Math.SQRT2;
+    const steadyRms = rms(reference, 100, 15900);
+    const gainDb = 20 * Math.log10(steadyRms / expectedRms);
+    assert.ok(Math.abs(gainDb) < 0.5, `${rate} Hz passband gain drift: ${gainDb.toFixed(2)} dB`);
+
+    if (rate === 16000) {
+      for (let i = 0; i < 16000; i++) {
+        const expected = Math.trunc(input[i] * (input[i] < 0 ? 0x8000 : 0x7fff));
+        assert.ok(Math.abs(reference[i] - expected) <= 1, `16kHz sample ${i}: ${reference[i]} vs ${expected}`);
       }
     }
   });
@@ -75,7 +113,102 @@ for (const rate of [16000, 44100, 48000]) {
       i < rate / 2 ? -2 : 2);
     const output = convert(rate, input, [128]);
     assert.equal(output.length, 16000);
-    assert.ok(output.subarray(0, 7999).every((sample) => sample === -32768));
-    assert.ok(output.subarray(8001).every((sample) => sample === 32767));
+    const settle = rate > 16000 ? 16 : 2;
+    assert.ok(output.subarray(settle, 8000 - settle).every((sample) => sample === -32768));
+    assert.ok(output.subarray(8000 + settle).every((sample) => sample === 32767));
   });
 }
+
+for (const rate of [44100, 48000]) {
+  for (const aliasFreq of [12000, 18000]) {
+    test(`${rate} Hz attenuates ${aliasFreq} Hz high-frequency aliasing by >35 dB`, () => {
+      const passbandInput = Float32Array.from({ length: rate + 1 }, (_, i) =>
+        0.7 * Math.sin(2 * Math.PI * 437 * i / rate));
+      const aliasInput = Float32Array.from({ length: rate + 1 }, (_, i) =>
+        0.7 * Math.sin(2 * Math.PI * aliasFreq * i / rate));
+      const passOut = convert(rate, passbandInput, [128]);
+      const aliasOut = convert(rate, aliasInput, [128]);
+      const passRms = rms(passOut, 200, 15800);
+      const aliasRms = rms(aliasOut, 200, 15800);
+      const attenuationDb = 20 * Math.log10(passRms / Math.max(aliasRms, 1e-6));
+      assert.ok(
+        attenuationDb > 35,
+        `${rate} Hz @ ${aliasFreq} Hz attenuation ${attenuationDb.toFixed(1)} dB <= 35 dB`,
+      );
+    });
+  }
+}
+
+test("multi-channel mixdown averages all channels so ch1-only stereo audio is never silent", () => {
+  const rate = 48000;
+  const speech = Float32Array.from({ length: rate + 1 }, (_, i) =>
+    0.6 * Math.sin(2 * Math.PI * 437 * i / rate));
+  const silent = new Float32Array(rate + 1);
+
+  const mono = convertChannels(rate, [speech], [128]);
+  const ch1Only = convertChannels(rate, [silent, speech], [128]);
+  const dualMono = convertChannels(rate, [speech, speech], [128]);
+
+  const monoRms = rms(mono, 200, 15800);
+  const ch1OnlyRms = rms(ch1Only, 200, 15800);
+  const dualMonoRms = rms(dualMono, 200, 15800);
+
+  assert.ok(ch1OnlyRms > monoRms * 0.45 && ch1OnlyRms < monoRms * 0.55,
+    `ch1-only stereo RMS ${ch1OnlyRms} expected ~0.5x mono RMS ${monoRms}`);
+  assert.ok(Math.abs(dualMonoRms - monoRms) / monoRms < 0.01,
+    `dual-mono RMS ${dualMonoRms} should match mono RMS ${monoRms}`);
+});
+
+test("process() performs zero Float32Array/ArrayBuffer allocations in steady state with recycling", () => {
+  let float32Allocations = 0;
+  let arrayBufferAllocations = 0;
+  let tracking = false;
+  const transfers = [];
+
+  class TrackedFloat32Array extends Float32Array {
+    constructor(...args) {
+      super(...args);
+      if (tracking) float32Allocations++;
+    }
+  }
+  class TrackedArrayBuffer extends ArrayBuffer {
+    constructor(...args) {
+      super(...args);
+      if (tracking) arrayBufferAllocations++;
+    }
+  }
+
+  const { processor, getPostedCount } = instantiate(48000, {
+    recycle: true,
+    copyChunks: false,
+    trackTransfers: transfers,
+    extraGlobals: {
+      Float32Array: TrackedFloat32Array,
+      ArrayBuffer: TrackedArrayBuffer,
+    },
+  });
+
+  const block = new Float32Array(128);
+  for (let i = 0; i < 128; i++) block[i] = 0.3 * Math.sin(2 * Math.PI * 440 * i / 48000);
+  const inputs = [[block]];
+
+  // Warm up 10 chunks, then track 400 steady-state quanta (>10 chunks)
+  for (let q = 0; q < 400; q++) processor.process(inputs);
+  const chunksBefore = getPostedCount();
+  tracking = true;
+  for (let q = 0; q < 400; q++) {
+    assert.equal(processor.process(inputs), true);
+  }
+  tracking = false;
+
+  assert.ok(getPostedCount() - chunksBefore >= 10, "expected >=10 chunks during tracked window");
+  assert.equal(float32Allocations, 0, "process() must not allocate Float32Array");
+  assert.equal(arrayBufferAllocations, 0, "process() must recycle ArrayBuffers without allocation");
+  for (const entry of transfers) {
+    assert.ok(Array.isArray(entry.transfer) && entry.transfer.length === 1);
+    assert.equal(entry.transfer[0], entry.buffer);
+  }
+
+  processor.port.onmessage({ data: "stop" });
+  assert.equal(processor.process(inputs), false);
+});

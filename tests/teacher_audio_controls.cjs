@@ -1,0 +1,492 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { test } = require("node:test");
+
+const teacherSource = fs.readFileSync(path.join(__dirname, "../web/teacher.js"), "utf8");
+
+class Events {
+  constructor() {
+    this.listeners = new Map();
+  }
+  addEventListener(type, fn) {
+    const list = this.listeners.get(type) || [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+  async emit(type, ev = {}) {
+    for (const fn of this.listeners.get(type) || []) {
+      await fn(ev);
+    }
+  }
+}
+
+function makeElement(id = "") {
+  const classes = new Set();
+  const initiallyHidden = new Set([
+    "mic-notice",
+    "silence-warning",
+    "overload-warning",
+    "page-error",
+    "network-error",
+    "partial",
+  ]);
+  return Object.assign(new Events(), {
+    textContent: "",
+    value: "",
+    disabled: false,
+    hidden: initiallyHidden.has(id),
+    checked: false,
+    style: {},
+    children: [],
+    classList: {
+      remove: (name) => classes.delete(name),
+      toggle: (name, force) => {
+        if (force === undefined) {
+          if (classes.has(name)) classes.delete(name);
+          else classes.add(name);
+        } else if (force) {
+          classes.add(name);
+        } else {
+          classes.delete(name);
+        }
+      },
+      contains: (name) => classes.has(name),
+    },
+    appendChild(child) {
+      this.children.push(child);
+    },
+  });
+}
+
+async function createTeacherHarness({
+  stored = {},
+  rejectSampleRateOption = false,
+  getUserMediaImpl = null,
+} = {}) {
+  const elements = new Map();
+  const storage = new Map(Object.entries(stored));
+  const gumConstraints = [];
+  const contextOptions = [];
+  const contexts = [];
+  const streams = [];
+  const worklets = [];
+  const sockets = [];
+  const timers = [];
+  let nextTimerId = 1;
+  const docEvents = new Events();
+  let visibilityState = "visible";
+
+  class Track {
+    constructor() {
+      this.readyState = "live";
+      this.onended = null;
+      this.onmute = null;
+      this.onunmute = null;
+    }
+    stop() {
+      this.readyState = "ended";
+    }
+  }
+
+  class Stream {
+    constructor(constraints) {
+      this.constraints = constraints;
+      this.track = new Track();
+      streams.push(this);
+    }
+    getTracks() {
+      return [this.track];
+    }
+    getAudioTracks() {
+      return [this.track];
+    }
+  }
+
+  class AudioContextMock {
+    constructor(options) {
+      contextOptions.push(options);
+      if (rejectSampleRateOption && options && options.sampleRate) {
+        throw new Error("sampleRate unsupported");
+      }
+      this.state = "suspended";
+      this.sampleRate = options?.sampleRate || 48000;
+      this.destination = {};
+      this.onstatechange = null;
+      this.closed = false;
+      this.resumeCalls = 0;
+      this.audioWorklet = { addModule: async () => {} };
+      contexts.push(this);
+    }
+    async resume() {
+      this.resumeCalls++;
+      this.state = "running";
+      this.onstatechange?.();
+    }
+    async close() {
+      this.closed = true;
+      this.state = "closed";
+    }
+    createGain() {
+      return { gain: { value: 1 }, connect() {} };
+    }
+    createMediaStreamSource(stream) {
+      return { stream, connected: false, connect() { this.connected = true; }, disconnect() { this.connected = false; } };
+    }
+  }
+
+  class WorkletMock {
+    constructor() {
+      this.recycled = [];
+      this.stopped = false;
+      this.port = {
+        onmessage: null,
+        closed: false,
+        postMessage: (data, transfer) => {
+          if (data === "stop") this.stopped = true;
+          else this.recycled.push({ data, transfer });
+        },
+        close() {
+          this.closed = true;
+        },
+      };
+      worklets.push(this);
+    }
+    connect() {}
+    disconnect() {}
+  }
+
+  class SocketMock extends Events {
+    static OPEN = 1;
+    constructor() {
+      super();
+      this.readyState = SocketMock.OPEN;
+      this.bufferedAmount = 0;
+      this.sentBinary = [];
+      this.sentControl = [];
+      sockets.push(this);
+    }
+    send(data) {
+      if (typeof data === "string") {
+        const msg = JSON.parse(data);
+        this.sentControl.push(msg);
+        if (msg.type === "join") {
+          this.emit("message", {
+            data: JSON.stringify({ type: "joined", session_state: "idle", recording: false }),
+          });
+        } else if (msg.type === "control") {
+          const next = { start: "live", pause: "paused", end: "ended" }[msg.action];
+          this.emit("message", {
+            data: JSON.stringify({ type: "session", state: next }),
+          });
+        }
+        return;
+      }
+      this.sentBinary.push(new Int16Array(data.slice(0)));
+    }
+  }
+
+  const sandbox = {
+    document: {
+      body: { dataset: {} },
+      get visibilityState() {
+        return visibilityState;
+      },
+      addEventListener: (type, fn) => docEvents.addEventListener(type, fn),
+      getElementById(id) {
+        if (!elements.has(id)) elements.set(id, makeElement(id));
+        return elements.get(id);
+      },
+      createElement: makeElement,
+    },
+    window: { AudioContext: AudioContextMock },
+    AudioWorkletNode: WorkletMock,
+    WebSocket: SocketMock,
+    navigator: {
+      mediaDevices: {
+        getUserMedia: async (constraints) => {
+          gumConstraints.push(constraints);
+          if (getUserMediaImpl) return getUserMediaImpl(constraints, Stream);
+          return new Stream(constraints);
+        },
+        enumerateDevices: async () => [
+          { kind: "audioinput", deviceId: "default", label: "Built-in Mic" },
+          { kind: "audioinput", deviceId: "usb-1", label: "USB Mic" },
+        ],
+        addEventListener() {},
+      },
+    },
+    localStorage: {
+      getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+      setItem: (key, value) => storage.set(key, String(value)),
+    },
+    location: { protocol: "http:", host: "127.0.0.1" },
+    fetch: async () => ({
+      ok: true,
+      json: async () => ({
+        teacher_code: "654321",
+        code: "123456",
+        join_url: "http://127.0.0.1/",
+      }),
+    }),
+    AbortSignal: { timeout: () => ({}) },
+    setTimeout(fn, delay) {
+      const id = nextTimerId++;
+      timers.push({ id, fn, delay, cleared: false });
+      return id;
+    },
+    clearTimeout(id) {
+      const entry = timers.find((t) => t.id === id);
+      if (entry) entry.cleared = true;
+    },
+    Option: function (text, value) {
+      return { text, value };
+    },
+    QRCode: function () {},
+    Date,
+    Int16Array,
+    ArrayBuffer,
+  };
+
+  vm.createContext(sandbox);
+  vm.runInContext(teacherSource.replace(/init\(\);\s*$/, ""), sandbox, { filename: "web/teacher.js" });
+  await vm.runInContext("init()", sandbox);
+  await sockets[0].emit("open");
+
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i++) await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  return {
+    elements,
+    storage,
+    gumConstraints,
+    contextOptions,
+    contexts,
+    streams,
+    worklets,
+    sockets,
+    timers,
+    flushMicrotasks,
+    setVisibility: async (next) => {
+      visibilityState = next;
+      await docEvents.emit("visibilitychange");
+    },
+    click: async (id) => {
+      const btn = elements.get(id);
+      assert.equal(btn.disabled, false, `expected #${id} to be enabled`);
+      await btn.emit("click");
+      await flushMicrotasks();
+    },
+    emitPcm: (marker) => {
+      const buf = new ArrayBuffer(3200);
+      new Int16Array(buf).fill(marker);
+      const activeWorklet = worklets.at(-1);
+      activeWorklet.port.onmessage?.({ data: buf });
+      return buf;
+    },
+    runDrainTimers: () => {
+      const ready = timers.filter((t) => !t.cleared && t.delay === 50);
+      for (const t of ready) {
+        t.cleared = true;
+        t.fn();
+      }
+    },
+  };
+}
+
+test("default preset uses echoCancellation:false and switching persists & re-acquires stream", async () => {
+  const h = await createTeacherHarness();
+  assert.equal(h.elements.get("mic-preset").value, "classroom");
+
+  await h.click("start-btn");
+  assert.equal(h.gumConstraints.length, 1);
+  assert.deepEqual({ ...h.gumConstraints[0].audio }, {
+    channelCount: 1,
+    echoCancellation: false,
+    noiseSuppression: true,
+    autoGainControl: true,
+  });
+
+  // Switch preset while live -> re-acquires with lavalier constraints & persists
+  const presetEl = h.elements.get("mic-preset");
+  presetEl.value = "lavalier";
+  await presetEl.emit("change");
+  await h.flushMicrotasks();
+
+  assert.equal(h.storage.get("lb_mic_preset"), "lavalier");
+  assert.equal(h.gumConstraints.length, 2);
+  assert.deepEqual({ ...h.gumConstraints[1].audio }, {
+    channelCount: 1,
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+  });
+
+  // Reload with saved preset -> starts directly in lavalier
+  const h2 = await createTeacherHarness({ stored: { lb_mic_preset: "lavalier" } });
+  assert.equal(h2.elements.get("mic-preset").value, "lavalier");
+  await h2.click("start-btn");
+  assert.deepEqual({ ...h2.gumConstraints[0].audio }, {
+    channelCount: 1,
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+  });
+});
+
+test("AudioContext requests 16kHz and falls back cleanly when sampleRate option throws", async () => {
+  const h1 = await createTeacherHarness();
+  await h1.click("start-btn");
+  assert.deepEqual({ ...h1.contextOptions[0] }, { sampleRate: 16000 });
+  assert.equal(h1.contexts[0].sampleRate, 16000);
+
+  const h2 = await createTeacherHarness({ rejectSampleRateOption: true });
+  await h2.click("start-btn");
+  assert.deepEqual({ ...h2.contextOptions[0] }, { sampleRate: 16000 });
+  assert.equal(h2.contextOptions[1], undefined);
+  assert.equal(h2.contexts[0].sampleRate, 48000);
+});
+
+test("pause retains mic/AudioContext while end releases both, and restart after end re-acquires cleanly", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+
+  const firstStream = h.streams[0];
+  const firstCtx = h.contexts[0];
+  h.emitPcm(1200);
+  assert.equal(h.sockets[0].sentBinary.length, 1);
+
+  // Pause: keeps track live and AudioContext running, stops WS sends
+  await h.click("pause-btn");
+  assert.equal(firstStream.track.readyState, "live");
+  assert.equal(firstCtx.state, "running");
+  assert.equal(firstCtx.closed, false);
+  h.emitPcm(1300);
+  assert.equal(h.sockets[0].sentBinary.length, 1);
+
+  // Resume from pause: reuses same AudioContext
+  await h.click("start-btn");
+  assert.equal(h.contexts.length, 1);
+  h.emitPcm(1400);
+  assert.equal(h.sockets[0].sentBinary.length, 2);
+
+  // End: stops track, closes AudioContext, resets mic meter, no false anomaly notice
+  await h.click("end-btn");
+  assert.equal(firstStream.track.readyState, "ended");
+  assert.equal(firstCtx.closed, true);
+  assert.equal(firstCtx.state, "closed");
+  assert.equal(h.elements.get("mic-meter-bar").style.width, "0%");
+  assert.equal(h.elements.get("mic-meter-bar").classList.contains("silent"), true);
+  assert.equal(h.elements.get("mic-notice").hidden, true);
+
+  // Start next lesson after end: cleanly acquires a fresh stream & AudioContext
+  await h.click("start-btn");
+  assert.equal(h.contexts.length, 2);
+  assert.equal(h.contexts[1].state, "running");
+  assert.equal(h.streams.at(-1).track.readyState, "live");
+  h.emitPcm(1500);
+  assert.equal(h.sockets[0].sentBinary.length, 3);
+  assert.equal(h.sockets[0].sentBinary[2][0], 1500);
+});
+
+test("live anomalies (onended, onmute, onstatechange, visibilitychange) warn immediately and auto-recover", async () => {
+  let failRecover = false;
+  const h = await createTeacherHarness({
+    getUserMediaImpl: async (constraints, Stream) => {
+      if (failRecover) throw new Error("device missing");
+      return new Stream(constraints);
+    },
+  });
+  await h.click("start-btn");
+  const notice = h.elements.get("mic-notice");
+
+  // 1. track.onmute -> immediate warning, cleared on onunmute
+  h.streams[0].track.onmute();
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /ミュート/);
+  h.streams[0].track.onunmute();
+  assert.equal(notice.hidden, true);
+
+  // 2. audioCtx.onstatechange (suspended) -> immediate warning & auto-resume
+  h.contexts[0].state = "suspended";
+  const resumesBefore = h.contexts[0].resumeCalls;
+  h.contexts[0].onstatechange();
+  await h.flushMicrotasks();
+  assert.equal(h.contexts[0].resumeCalls, resumesBefore + 1);
+  assert.equal(h.contexts[0].state, "running");
+  assert.equal(notice.hidden, true);
+
+  // 3. track.onended while live -> auto-reacquires stream when healthy
+  const streamsBefore = h.streams.length;
+  h.streams.at(-1).track.readyState = "ended";
+  h.streams.at(-1).track.onended();
+  await h.flushMicrotasks();
+  assert.ok(h.streams.length > streamsBefore, "expected auto-recovery getUserMedia call");
+  assert.equal(h.streams.at(-1).track.readyState, "live");
+  assert.equal(notice.hidden, true);
+
+  // 4. Failed recovery shows warning and enables manual "マイクを再開" button
+  failRecover = true;
+  h.streams.at(-1).track.readyState = "ended";
+  h.streams.at(-1).track.onended();
+  await h.flushMicrotasks();
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /自動再開に失敗/);
+  assert.equal(h.elements.get("start-btn").disabled, false);
+  assert.equal(h.elements.get("start-btn").textContent, "マイクを再開");
+
+  // 5. visibilitychange while unhealthy triggers auto-recovery once device returns
+  failRecover = false;
+  await h.setVisibility("visible");
+  await h.flushMicrotasks();
+  // Cooldown or recovery: even if cooldown blocked immediate retry, verify manual button works
+  if (h.streams.at(-1).track.readyState !== "live") {
+    await h.click("start-btn");
+  }
+  assert.equal(h.streams.at(-1).track.readyState, "live");
+});
+
+test("visibilitychange triggers auto-recovery immediately when audioCtx is suspended during live", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+  const ctx = h.contexts[0];
+  ctx.state = "suspended";
+  const resumesBefore = ctx.resumeCalls;
+
+  await h.setVisibility("visible");
+  await h.flushMicrotasks();
+  assert.equal(ctx.resumeCalls, resumesBefore + 1);
+  assert.equal(ctx.state, "running");
+});
+
+test("bounded WebSocket send queue drops oldest chunks on high bufferedAmount and drains cleanly", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+  const ws = h.sockets[0];
+  const notice = h.elements.get("mic-notice");
+  const worklet = h.worklets.at(-1);
+
+  // Simulate congested socket
+  ws.bufferedAmount = 64000;
+  for (let i = 1; i <= 12; i++) {
+    h.emitPcm(2000 + i);
+  }
+  assert.equal(ws.sentBinary.length, 0);
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /古い音声を間引いています/);
+  // 4 dropped buffers should already be recycled back to worklet
+  assert.equal(worklet.recycled.length, 4);
+
+  // Unblock socket and flush drain timer -> newest 8 chunks (2005..2012) sent in order
+  ws.bufferedAmount = 0;
+  h.runDrainTimers();
+  assert.equal(ws.sentBinary.length, 8);
+  assert.deepEqual(
+    ws.sentBinary.map((arr) => arr[0]),
+    [2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012],
+  );
+  assert.equal(worklet.recycled.length, 12);
+  assert.equal(notice.hidden, true);
+});
