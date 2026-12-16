@@ -48,7 +48,8 @@ try:
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(state["url"] + ("/teacher" if role == "teacher" else "/"))
             teacher, student = pages
-            expect(teacher.locator("#join-code")).to_have_text(re.compile(r"^\d{4}$"))
+            # /api/teacher-info can take up to 12 seconds before teacher.js aborts it.
+            expect(teacher.locator("#join-code")).to_have_text(re.compile(r"^\d{4}$"), timeout=12_000)
             expect(teacher.locator("#start-btn")).to_be_enabled()
             expect(teacher.locator("#stat-students")).to_have_text("0")
             code = teacher.locator("#join-code").inner_text()
