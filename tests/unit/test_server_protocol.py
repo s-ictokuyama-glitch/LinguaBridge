@@ -77,6 +77,13 @@ def test_legacy_stats_payload_keeps_all_defaults():
     assert isinstance(message, proto.Stats)
     assert message.model_dump() == {
         **payload,
+        "p95_delay_ms": 0,
+        "max_delay_ms": 0,
+        "median_vad_wait_ms": 0,
+        "median_e2e_delay_ms": 0,
+        "p95_e2e_delay_ms": 0,
+        "max_e2e_delay_ms": 0,
+        "delay_by_lang": {},
         "overloaded": False,
         "audio_queue_seconds": 0.0,
         "asr_wait_seconds": 0.0,

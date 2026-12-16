@@ -14,9 +14,28 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 import threading
+import unicodedata
 from collections import OrderedDict
 from dataclasses import dataclass
+
+_WS_RE = re.compile(r"\s+")
+
+
+def normalize_source_for_cache(text: str) -> str:
+    """キャッシュ照合用に全角/半角幅と連続空白を正規化する。"""
+    normalized = unicodedata.normalize("NFKC", text)
+    return _WS_RE.sub(" ", normalized).strip()
+
+
+def hash_context(context: tuple[str, ...]) -> str:
+    """直近発話文脈を短い SHA-256 識別子へ畳む。空なら空文字列。"""
+    if not context:
+        return ""
+    normalized = "\n".join(normalize_source_for_cache(entry) for entry in context)
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -25,6 +44,8 @@ class CacheKey:
 
     `source_lang` は現状 "ja" 固定だが、キーに含めておく（先生の言語が
     変わる将来にキー衝突で気づけなくなるのを防ぐ）。
+    `context_hash` / `glossary_hash` を含めることで、文脈や教科用語ヒントが
+    異なるときに古い訳が混ざるのを防ぐ。
     """
 
     source_text: str
@@ -32,6 +53,8 @@ class CacheKey:
     target_lang: str
     engine: str
     model_version: str
+    context_hash: str = ""
+    glossary_hash: str = ""
 
 
 @dataclass(frozen=True)

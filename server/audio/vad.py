@@ -180,6 +180,7 @@ class Segment:
     t_end: float  # 最後に音声を検出したフレームの末尾（秒）
     closed_at: float  # time.monotonic()。delay_ms 計測の起点
     forced: bool = False  # max_utterance_s による強制分割か
+    vad_wait_ms: int = 0  # 最終有声フレームから Segment 確定までの無音待ち（ms）
 
 
 @dataclass
@@ -451,12 +452,14 @@ class VoiceSegmenter:
             return segment
         kept = self._frames[:keep]
         cut_sample = self._utt_start_sample + sum(f.size for f in kept)
+        speech_end = min(self._last_speech_end_sample, cut_sample)
         segment = Segment(
             pcm=np.concatenate(kept),
             t_start=self._utt_start_sample / self._sample_rate,
-            t_end=min(self._last_speech_end_sample, cut_sample) / self._sample_rate,
+            t_end=speech_end / self._sample_rate,
             closed_at=time.monotonic(),
             forced=True,
+            vad_wait_ms=max(0, int(round((self._offset - speech_end) / self._sample_rate * 1000))),
         )
         self._frames = carried
         self._utt_start_sample = cut_sample
@@ -471,6 +474,10 @@ class VoiceSegmenter:
             t_end=self._last_speech_end_sample / self._sample_rate,
             closed_at=time.monotonic(),
             forced=forced,
+            vad_wait_ms=max(
+                0,
+                int(round((self._offset - self._last_speech_end_sample) / self._sample_rate * 1000)),
+            ),
         )
 
     def _close(self, forced: bool) -> Segment:

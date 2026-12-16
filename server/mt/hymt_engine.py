@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from server.mt.base import TranslationEngine
+from server.mt.glossary import glossary_digest
 from server.model_files import TRANSLATION_GUIDANCE, TranslationModelError
 
 logger = logging.getLogger("server.mt")
@@ -47,12 +48,35 @@ OUTPUT_TOKEN_MARGIN = 24
 MIN_MAX_TOKENS = 32  # 「はい」のような極端に短い入力でも訳文が切れないための下限
 
 
-def build_prompt(text_ja: str, lang_label: str) -> str:
-    """モデルカード記載の翻訳指示プロンプト。"""
-    return (
-        f"Translate the following text into {lang_label}. Note that you should "
+def build_prompt(
+    text_ja: str,
+    lang_label: str,
+    *,
+    context: tuple[str, ...] = (),
+    glossary: tuple[str, ...] = (),
+) -> str:
+    """モデルカード記載の翻訳指示プロンプト。
+
+    教科用語ヒントがある場合は先頭に固定接頭辞として配置し、
+    llama.cpp の KV キャッシュが発話間で接頭辞を再利用できるようにする。
+    """
+    if not glossary and not context:
+        return (
+            f"Translate the following text into {lang_label}. Note that you should "
+            f"only output the translated result without any additional explanation: {text_ja}"
+        )
+    parts: list[str] = []
+    if glossary:
+        terms = "\n".join(f"- {entry}" for entry in glossary)
+        parts.append(f"Glossary (use these terms when applicable):\n{terms}")
+    if context:
+        prev = "\n".join(context)
+        parts.append(f"Previous utterances (context only, do not translate):\n{prev}")
+    parts.append(
+        f"Translate ONLY the following text into {lang_label}. Note that you should "
         f"only output the translated result without any additional explanation: {text_ja}"
     )
+    return "\n\n".join(parts)
 
 
 def max_tokens_for(input_tokens: int, cap: int) -> int:
@@ -97,6 +121,7 @@ class HyMt2Engine(TranslationEngine):
         threads: int = 4,
         temperature: float = 0.0,
         max_tokens_cap: int = 512,
+        glossary: tuple[str, ...] = (),
     ) -> None:
         if not gguf_path.exists():
             raise FileNotFoundError(
@@ -106,14 +131,22 @@ class HyMt2Engine(TranslationEngine):
         self._threads = threads
         self._temperature = temperature
         self._max_tokens_cap = max_tokens_cap
+        self._glossary = tuple(glossary)
+        self._glossary_hash = glossary_digest(self._glossary)
         self._llm: Any = None
 
     @property
+    def glossary_hash(self) -> str:
+        return self._glossary_hash
+
+    @property
     def model_version(self) -> str:
-        """モデルファイル名＋デコード設定。デコードが変われば出力も変わるので、
-        翻訳キャッシュ（#26）のキー空間を分ける。"""
+        """モデルファイル名＋デコード設定＋用語ヒント識別子。"""
         decoding = "greedy" if self._temperature <= 0 else f"t{self._temperature:g}"
-        return f"{self._gguf_path.name}@{decoding}"
+        base = f"{self._gguf_path.name}@{decoding}"
+        if self._glossary_hash:
+            return f"{base}#g{self._glossary_hash}"
+        return base
 
     def warmup(self) -> None:
         from llama_cpp import Llama
@@ -153,14 +186,20 @@ class HyMt2Engine(TranslationEngine):
             logger.debug("トークン数の取得に失敗。文字数で代用します", exc_info=True)
             return len(text_ja)
 
-    def translate(self, text_ja: str, target_lang: str) -> str:
+    def translate(
+        self,
+        text_ja: str,
+        target_lang: str,
+        context: tuple[str, ...] = (),
+    ) -> str:
         label = HYMT_LANG_LABELS.get(target_lang)
         if label is None:
             raise ValueError(f"翻訳モデルが未対応の言語: {target_lang}")
         if self._llm is None:  # 通常は起動時 warmup 済み。直接利用時の保険
             self.warmup()
+        prompt = build_prompt(text_ja, label, context=context, glossary=self._glossary)
         response = self._llm.create_chat_completion(
-            messages=[{"role": "user", "content": build_prompt(text_ja, label)}],
+            messages=[{"role": "user", "content": prompt}],
             temperature=self._temperature,
             top_p=TOP_P,
             top_k=TOP_K,

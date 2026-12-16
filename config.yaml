@@ -108,6 +108,9 @@ mt:
   # 発話をまたぐ翻訳キャッシュの上限件数（#26 B-4）。0 = 無効。
   # 「はい」「もう一度言います」のような繰り返しで Hy-MT2 を叩かない
   cache_size: 512
+  context_utterances: 2      # 直近の発話を参照文脈として渡す件数（0 = 無効、最大 5）
+  glossary_file: null        # 任意の教科用語ヒントファイル（UTF-8、1行1用語。未指定で無効）
+  filler_removal: true       # 翻訳前のみ独立した言い淀みを除去（原文記録・先生画面は保持）
 
 languages: # 生徒が選択可能な言語（F-12）
   - { code: en, label: English }

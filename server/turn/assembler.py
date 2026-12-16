@@ -64,6 +64,7 @@ class TurnPart:
     closed_at: float  # time.monotonic()。delay_ms 計測の起点
     audio_s: float
     forced: bool = False  # max_utterance_s による強制分割由来か
+    vad_wait_ms: int = 0
 
 
 @dataclass
@@ -81,6 +82,7 @@ class Turn:
     # この Turn の識別子（#29）。`seq` と違い**確定前から**存在し、partial の宛先になる。
     # 先生UIは同じ turn_id の asr_final が来た時点で partial 行を差し替える
     turn_id: int = 0
+    vad_wait_ms: int = 0
 
     @property
     def merged(self) -> bool:
@@ -116,6 +118,7 @@ class _Pending:
             reason=reason,
             audio_s=sum(p.audio_s for p in self.parts),
             turn_id=turn_id,
+            vad_wait_ms=self.parts[-1].vad_wait_ms,
         )
 
 
@@ -260,6 +263,7 @@ class TurnAssembler:
                 reason="early_sentence",
                 audio_s=flushed_audio_s,
                 turn_id=self.reserve_turn_id(),
+                vad_wait_ms=last.vad_wait_ms,
             )
             self._pending = _Pending(
                 parts=[

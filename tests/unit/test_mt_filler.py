@@ -1,0 +1,144 @@
+"""翻訳前の軽量フィラー除去（#270）のユニットテスト。"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from server.asr.base import ASRResult
+from server.asr.fake_engine import FakeASREngine
+from server.config import AppConfig, MtConfig, VadConfig
+from server.mt.fake_engine import FakeTranslationEngine
+from server.mt.filler import strip_fillers_for_mt
+from server.pipeline import Pipeline
+from server.recorder import SessionRecorder
+from server.roster import Roster
+from tests.helpers import RecordingSocket, silence_pcm, speech_pcm
+
+
+class FixedTextASR(FakeASREngine):
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self._text = text
+
+    def transcribe(self, pcm16: np.ndarray, sample_rate: int) -> ASRResult:
+        return ASRResult(text=self._text)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("えーと、光合成は大事です。", "光合成は大事です。"),
+        ("えっと、次は実験です。", "次は実験です。"),
+        ("ええと、教科書を開いてください。", "教科書を開いてください。"),
+        ("えーっと、ここが重要です。", "ここが重要です。"),
+        ("えー、今日は地理です。", "今日は地理です。"),
+        ("あのー、水半球と言います。", "水半球と言います。"),
+        ("あのう、少し待ってください。", "少し待ってください。"),
+        ("あの、質問はありますか。", "質問はありますか。"),
+        ("そのー、地球の半分です。", "地球の半分です。"),
+        ("まあ、それで構いません。", "それで構いません。"),
+        ("うーん、難しいですね。", "難しいですね。"),
+        ("んー、どうでしょう。", "どうでしょう。"),
+        ("えーと、あのー、光合成について学びます。", "光合成について学びます。"),
+        ("えーと 光合成について学びます。", "光合成について学びます。"),
+        ("光合成は、えーと、植物の働きです。", "光合成は、植物の働きです。"),
+        ("光合成は、えーと、あのー、植物の働きです。", "光合成は、植物の働きです。"),
+        ("ここまでです。えーと、次は実験です。", "ここまでです。次は実験です。"),
+        ("光合成は大事です、えーと。", "光合成は大事です。"),
+        ("光合成は大事です、えーと", "光合成は大事です"),
+        ("あの、あの人の意見です。", "あの人の意見です。"),
+    ],
+)
+def test_strips_standalone_fillers(raw: str, expected: str) -> None:
+    assert strip_fillers_for_mt(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "あの人は先生です。",
+        "その通りだと思います。",
+        "まあまあよくできました。",
+        "あの時代には鉄道がありませんでした。",
+        "はい、そうです。",
+        "水は液体です。",
+    ],
+)
+def test_preserves_content_words(text: str) -> None:
+    assert strip_fillers_for_mt(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "   ",
+        "えーと",
+        "えーと、",
+        "えーと、あのー。",
+        "うーん。",
+    ],
+)
+def test_filler_only_utterance_keeps_original(text: str) -> None:
+    assert strip_fillers_for_mt(text) == text
+
+
+@pytest.mark.parametrize("filler_removal", [True, False])
+def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
+    tmp_path: Path, filler_removal: bool
+) -> None:
+    spoken = "えーと、光合成には日光が必要です。"
+    expected_mt_input = "光合成には日光が必要です。" if filler_removal else spoken
+
+    async def scenario() -> None:
+        config = AppConfig(
+            vad=VadConfig(engine="energy", threshold=300),
+            mt=MtConfig(engine="fake", filler_removal=filler_removal),
+        )
+        roster = Roster()
+        teacher = RecordingSocket()
+        student = RecordingSocket()
+        await roster.add(teacher, "teacher")
+        await roster.add(student, "student", "en")
+
+        mt = FakeTranslationEngine(["en"])
+        pipeline = Pipeline(roster, config, FixedTextASR(spoken), mt)
+        recorder = SessionRecorder(tmp_path, config.language_codes)
+        pipeline.on_utterance = recorder.append_utterance
+        pipeline.on_translation = recorder.append_translation
+
+        await pipeline.set_accepting_audio(True)
+        await pipeline.start()
+        try:
+            pcm = np.concatenate([speech_pcm(2000, 1.0), silence_pcm(1.2)]).tobytes()
+            await pipeline.feed_audio(pcm)
+            await pipeline.drain(timeout=5)
+            for sender in roster._senders.values():
+                await asyncio.wait_for(sender._queue.join(), timeout=5)
+        finally:
+            await pipeline.stop()
+        out_dir = recorder.write(final=True)
+
+        finals = [f for f in teacher.sent if f["type"] == "asr_final"]
+        captions = [f for f in student.sent if f["type"] == "caption"]
+        assert [f["ja"] for f in finals] == [spoken]
+        assert [f["ja"] for f in captions] == [spoken]
+        assert [f["text"] for f in captions] == [f"[en] {expected_mt_input}"]
+        assert mt.calls == [(expected_mt_input, "en")]
+
+        assert out_dir is not None
+        jsonl_rows = [
+            json.loads(line)
+            for line in (out_dir / "transcript.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        assert [row["ja"] for row in jsonl_rows] == [spoken]
+        md_text = (out_dir / "transcript.ja.md").read_text(encoding="utf-8")
+        assert spoken in md_text
+
+    asyncio.run(scenario())

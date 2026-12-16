@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import time
 from collections import OrderedDict, deque
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 
 from server import ws_protocol as proto
@@ -18,7 +19,15 @@ from server.inference import (
 from server.latency import LatencySamples
 from server.model_files import TranslationModelError
 from server.mt.base import TranslationEngine
-from server.mt.cache import CacheKey, CacheStats, TranslationCache
+from server.mt.cache import (
+    CacheKey,
+    CacheStats,
+    TranslationCache,
+    hash_context,
+    normalize_source_for_cache,
+)
+from server.mt.filler import strip_fillers_for_mt
+from server.mt.glossary import glossary_digest, load_glossary
 from server.roster import Client, Roster
 from server.turn.assembler import Turn
 
@@ -35,6 +44,7 @@ class MTJob:
     recipient_ids: tuple[str, ...] = ()
     replay: bool = False
     lesson_epoch: int = 0
+    vad_wait_ms: int = 0
 
 
 @dataclass
@@ -49,6 +59,28 @@ class CaptionMetrics:
     median_mt_ms: int
     cache: CacheStats
     calls: int
+    p95_delay_ms: int = 0
+    max_delay_ms: int = 0
+    median_vad_wait_ms: int = 0
+    median_e2e_delay_ms: int = 0
+    p95_e2e_delay_ms: int = 0
+    max_e2e_delay_ms: int = 0
+    delay_by_lang: dict[str, dict[str, int]] = field(default_factory=dict)
+
+
+def _accepts_context(engine: TranslationEngine) -> bool:
+    """translate(text_ja, target_lang, context) の第3位置引数を受け取れるか判定する。"""
+    try:
+        params = list(inspect.signature(engine.translate).parameters.values())
+    except (TypeError, ValueError):
+        return False
+    if any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params):
+        return True
+    positional = [
+        p for p in params
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    ]
+    return len(positional) >= 3
 
 
 def _caption_payload(utterance: Utterance, translation: Translation, delay_ms: int) -> dict:
@@ -81,8 +113,20 @@ class CaptionDelivery:
         self._calls = 0
         self._delay_samples = LatencySamples()
         self._mt_ms_samples = LatencySamples()
+        self._vad_wait_samples = LatencySamples()
+        self._e2e_delay_samples = LatencySamples()
+        self._delay_by_lang: dict[str, LatencySamples] = {}
         self._mt = mt_engine
         self._mt_engine_name = config.mt.engine
+        self._context_utterances = config.mt.context_utterances
+        self._filler_removal = config.mt.filler_removal
+        self._mt_accepts_context = _accepts_context(mt_engine)
+        engine_glossary_hash = getattr(mt_engine, "glossary_hash", "")
+        self._glossary_hash = (
+            engine_glossary_hash
+            if isinstance(engine_glossary_hash, str) and engine_glossary_hash
+            else glossary_digest(load_glossary(config.mt.resolved_glossary_file()))
+        )
         # 発話をまたぐ翻訳キャッシュ（#26 B-4）。「はい」「もう一度言います」のような
         # 繰り返しで Hy-MT2 を叩かない。**有界**（config で 0 にすると無効）
         self._mt_cache = TranslationCache(config.mt.cache_size)
@@ -144,6 +188,9 @@ class CaptionDelivery:
     def reset_latency(self) -> None:
         self._delay_samples.clear()
         self._mt_ms_samples.clear()
+        self._vad_wait_samples.clear()
+        self._e2e_delay_samples.clear()
+        self._delay_by_lang.clear()
 
     def reset_lesson(self) -> None:
         self._lesson_epoch += 1
@@ -158,9 +205,20 @@ class CaptionDelivery:
 
     def metrics(self) -> CaptionMetrics:
         return CaptionMetrics(
-            self._delay_samples.median_ms(),
-            self._mt_ms_samples.median_ms(),
-            self._mt_cache.stats(), self._calls,
+            median_delay_ms=self._delay_samples.median_ms(),
+            median_mt_ms=self._mt_ms_samples.median_ms(),
+            cache=self._mt_cache.stats(),
+            calls=self._calls,
+            p95_delay_ms=self._delay_samples.p95_ms(),
+            max_delay_ms=self._delay_samples.max_ms(),
+            median_vad_wait_ms=self._vad_wait_samples.median_ms(),
+            median_e2e_delay_ms=self._e2e_delay_samples.median_ms(),
+            p95_e2e_delay_ms=self._e2e_delay_samples.p95_ms(),
+            max_e2e_delay_ms=self._e2e_delay_samples.max_ms(),
+            delay_by_lang={
+                lang: samples.summary()
+                for lang, samples in sorted(self._delay_by_lang.items())
+            },
         )
 
     def confirm(self, turn: Turn) -> Utterance:
@@ -170,16 +228,33 @@ class CaptionDelivery:
             text_ja=turn.text,
             asr_ms=turn.asr_ms,
             segments=turn.parts,
+            vad_wait_ms=turn.vad_wait_ms,
         )
 
-    async def publish(self, utterance: Utterance, *, closed_at: float) -> None:
+    async def publish(
+        self,
+        utterance: Utterance,
+        *,
+        closed_at: float,
+        vad_wait_ms: int | None = None,
+    ) -> None:
         recipients: dict[str, list[str]] = {}
         for client in self.roster.students():
             if client.lang is not None:
                 recipients.setdefault(client.lang, []).append(client.id)
         epoch = self._lesson_epoch
+        effective_vad_wait = utterance.vad_wait_ms if vad_wait_ms is None else max(0, vad_wait_ms)
         for lang, ids in sorted(recipients.items()):
-            await self._enqueue_mt(MTJob(utterance, lang, closed_at, tuple(ids), lesson_epoch=epoch))
+            await self._enqueue_mt(
+                MTJob(
+                    utterance,
+                    lang,
+                    closed_at,
+                    tuple(ids),
+                    lesson_epoch=epoch,
+                    vad_wait_ms=effective_vad_wait,
+                )
+            )
 
     async def _enqueue_mt(self, job: MTJob) -> None:
         try:
@@ -229,23 +304,42 @@ class CaptionDelivery:
                 self._mt_idle.set()
                 self._sync_live_idle()
 
-    def _cache_key(self, text_ja: str, lang: str) -> CacheKey:
+    def _prepare_mt_text(self, text_ja: str) -> str:
+        return strip_fillers_for_mt(text_ja) if self._filler_removal else text_ja
+
+    def _context_for(self, utterance: Utterance) -> tuple[str, ...]:
+        if self._context_utterances <= 0 or not self._mt_accepts_context:
+            return ()
+        preceding = self.history.before(utterance.seq, limit=self._context_utterances)
+        return tuple(self._prepare_mt_text(entry.text_ja) for entry in preceding)
+
+    def _cache_key(
+        self, text_ja: str, lang: str, context: tuple[str, ...] = (),
+    ) -> CacheKey:
         return CacheKey(
-            source_text=text_ja,
+            source_text=normalize_source_for_cache(text_ja),
             source_lang=_SOURCE_LANG,
             target_lang=lang,
             engine=self._mt_engine_name,
             model_version=self._mt_model_version,
+            context_hash=hash_context(context),
+            glossary_hash=self._glossary_hash,
         )
 
-    def _translation_from_cache(self, utterance: Utterance, lang: str) -> Translation | None:
+    def _translation_from_cache(
+        self,
+        utterance: Utterance,
+        lang: str,
+        mt_text: str,
+        context: tuple[str, ...],
+    ) -> Translation | None:
         """発話をまたぐキャッシュを引く（#26 B-4）。
 
         **推論スレッドへ渡す前**に引くのが要点。エンジン側をラップして
         キャッシュすると、ヒットしても単一スレッドExecutorで実行中の推論
         （1件 570〜850ms）の後ろに並んでしまい、「Hy-MT2 の前に置く」意味が消える。
         """
-        cached = self._mt_cache.get(self._cache_key(utterance.text_ja, lang))
+        cached = self._mt_cache.get(self._cache_key(mt_text, lang, context))
         if cached is None:
             return None
         # mt_ms=0 は「推論していない」の意味。遅延の内訳（#30）でヒットが
@@ -264,14 +358,22 @@ class CaptionDelivery:
         if epoch != self._lesson_epoch:
             return None
         translation = utterance.translations.get(lang)
+        mt_text = self._prepare_mt_text(utterance.text_ja)
+        context = self._context_for(utterance)
         if translation is None:  # 再接続復元ジョブは翻訳済みのことがある
-            translation = self._translation_from_cache(utterance, lang)
+            translation = self._translation_from_cache(utterance, lang, mt_text, context)
         if translation is None:
             # 呼んだ時点で数える（#32）。キャッシュヒットも復元済みの再送もここへ
             # 来ないので、これが「Hy-MT2 を叩いた回数」そのものになる
             self._calls += 1
+            translate_fn: Callable[..., str] = self._mt.translate
+            operation: Callable[[], str] = (
+                partial(translate_fn, mt_text, lang, context)
+                if (self._mt_accepts_context and context)
+                else partial(translate_fn, mt_text, lang)
+            )
             outcome = await self._mt_runner.run(
-                partial(self._mt.translate, utterance.text_ja, lang),
+                operation,
                 timeout=self._limits.mt_timeout_s,
             )
             if isinstance(outcome, InferenceTimedOut):
@@ -307,7 +409,7 @@ class CaptionDelivery:
             )
             if epoch != self._lesson_epoch:
                 return None
-            self._mt_cache.put(self._cache_key(utterance.text_ja, lang), text)
+            self._mt_cache.put(self._cache_key(mt_text, lang, context), text)
             utterance.translations[lang] = translation
             self._notify_translation(utterance, lang)
         return translation
@@ -328,6 +430,9 @@ class CaptionDelivery:
             delay_ms = 0 if job.replay else max(0, int((time.monotonic() - job.closed_at) * 1000))
             if translation is not None and lang == job.lang and not job.replay:
                 self._delay_samples.append(delay_ms)
+                self._vad_wait_samples.append(job.vad_wait_ms)
+                self._e2e_delay_samples.append(delay_ms + job.vad_wait_ms)
+                self._delay_by_lang.setdefault(lang, LatencySamples()).append(delay_ms)
 
             remaining: list[str] = []
             next_lang = None

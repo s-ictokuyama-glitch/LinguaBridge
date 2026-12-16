@@ -168,6 +168,13 @@ class Stats(BaseModel):
     langs: dict[str, int]
     queue_depth: int  # ASR待ち件数と mt_queue_depth の合計
     median_delay_ms: int
+    p95_delay_ms: int = 0
+    max_delay_ms: int = 0
+    median_vad_wait_ms: int = 0  # 最終有声フレームから発話確定までの VAD 待ち中央値（ms）
+    median_e2e_delay_ms: int = 0  # VAD 待ちを含む総遅延の中央値（ms）
+    p95_e2e_delay_ms: int = 0
+    max_e2e_delay_ms: int = 0
+    delay_by_lang: dict[str, dict[str, int]] = Field(default_factory=dict)
     overloaded: bool = False  # キュー滞留による過負荷（E-05）。解消で False に戻る
     # ASR待ち＋処理中の音声の長さ（秒）。queue_depth（件数）と違い「どれだけ遅れているか」を
     # 実時間で表す。ベースライン計測（#24）の計装で、既定値つき＝既存クライアントは無視できる

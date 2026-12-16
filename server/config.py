@@ -315,6 +315,12 @@ class MtConfig(BaseModel):
     # 発話をまたぐ翻訳キャッシュの上限件数（#26 B-4）。0 = 無効。
     # **必ず有界**にする（45分授業でのメモリ単調増加を作らない）
     cache_size: int = 512
+    # 直近の確定発話を参照文脈として渡す件数（#270）。0 = 無効
+    context_utterances: int = Field(default=2, ge=0, le=5)
+    # 任意の教科用語ヒントファイル（#270）。リポジトリルート基準の相対パスまたは絶対パス。None で無効
+    glossary_file: str | None = None
+    # 翻訳直前のみ独立した言い淀みを除去する（#270）。原文・先生表示・記録は保持
+    filler_removal: bool = True
 
     @field_validator("cache_size")
     @classmethod
@@ -322,6 +328,11 @@ class MtConfig(BaseModel):
         if v < 0:
             raise ValueError("mt.cache_size は0以上にすること（0 = 無効）")
         return v
+
+    def resolved_glossary_file(self) -> Path | None:
+        if not self.glossary_file:
+            return None
+        return _under_root(Path(self.glossary_file))
 
 
 class Language(BaseModel):
