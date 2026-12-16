@@ -296,6 +296,12 @@ async function refreshJoinInfo() {
         "先生ページはサーバーPCの起動案内にあるURLで開いてください。");
     }
     applyCertWarning(info.cert_warning);
+    if (Array.isArray(info.languages)) {
+      state.languageLabels.clear();
+      for (const item of info.languages) {
+        if (item && item.code) state.languageLabels.set(item.code, item.label || item.code);
+      }
+    }
     if (info.code || info.join_url) {
       applyJoinInfo(info.code, info.join_url);
     }

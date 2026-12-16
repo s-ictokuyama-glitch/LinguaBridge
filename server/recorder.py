@@ -206,11 +206,10 @@ class SessionRecorder:
         assert session_dir is not None
 
         entries = self._compact_entries(session_dir, utterances)
-        languages = [
-            lang
-            for lang in self._languages
-            if any(lang in entry["translations"] for entry in entries)
-        ]
+        present = {lang for entry in entries for lang in entry["translations"]}
+        languages = [lang for lang in self._languages if lang in present]
+        for lang in sorted(present - set(languages)):
+            languages.append(lang)
         names = [
             "transcript.jsonl",
             "transcript.ja.md",

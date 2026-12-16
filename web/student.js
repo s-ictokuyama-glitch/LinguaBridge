@@ -75,7 +75,29 @@ let loadOlderBtn = null;
 let tailProgressEl = null;
 
 // 言語札の大きな記号。無ければコードの大文字にする
-const LANG_MARKS = { en: "EN", zh: "中文", ja: "日本語" };
+const LANG_MARKS = {
+  en: "EN",
+  zh: "中文",
+  "zh-tw": "繁體",
+  ko: "한국",
+  vi: "VI",
+  es: "ES",
+  pt: "PT",
+  fr: "FR",
+  de: "DE",
+  id: "ID",
+  th: "ไทย",
+  fil: "FIL",
+  my: "MY",
+  ne: "NE",
+  ru: "RU",
+  ar: "AR",
+  hi: "HI",
+  it: "IT",
+  tr: "TR",
+  uk: "UK",
+  ja: "日本語",
+};
 
 function safeClearTimeout(id) {
   if (id !== null && id !== undefined && typeof clearTimeout === "function") {
@@ -91,9 +113,16 @@ function safeCancelRaf(id) {
 
 // ---- i18n ----
 
+function resolveI18nDict(lang) {
+  if (!lang) return I18N.ja;
+  if (I18N[lang]) return I18N[lang];
+  const base = String(lang).toLowerCase().split("-")[0];
+  return I18N[base] || I18N.en || I18N.ja;
+}
+
 function t(key) {
-  const dict = I18N[state.lang] || I18N.ja;
-  return dict[key] || I18N.ja[key] || key;
+  const dict = resolveI18nDict(state.lang);
+  return dict[key] || I18N.en?.[key] || I18N.ja[key] || key;
 }
 
 function applyI18n() {

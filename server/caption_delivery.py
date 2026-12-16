@@ -160,6 +160,8 @@ class CaptionDelivery:
         self._inflight_live_langs: dict[int, set[str]] = {}
         self._caption_receipt_limit = 2 * config.history_resend
         self._lesson_epoch = 0
+        self._lang_schedule_cursor = 0
+        self._prepared_mt_cache: tuple[int, int, str, tuple[str, ...], str] | None = None
         self.on_translation: Callable[[Utterance, str], None] | None = None
 
     def start(self) -> None:
@@ -214,6 +216,8 @@ class CaptionDelivery:
 
     def reset_lesson(self) -> None:
         self._lesson_epoch += 1
+        self._lang_schedule_cursor = 0
+        self._prepared_mt_cache = None
         self.history.clear()
         self._mt_cache.clear()
         self._replays.clear()
@@ -254,6 +258,15 @@ class CaptionDelivery:
             vad_wait_ms=turn.vad_wait_ms,
         )
 
+    def _schedule_languages(self, recipients: dict[str, list[str]]) -> list[tuple[str, list[str]]]:
+        """同時複数言語で末尾言語が常に最後尾にならないよう開始言語を定期的に回転する。"""
+        ordered = sorted(recipients.items())
+        if len(ordered) <= 1:
+            return ordered
+        offset = (self._lang_schedule_cursor // 2) % len(ordered)
+        self._lang_schedule_cursor += 1
+        return ordered[offset:] + ordered[:offset]
+
     async def publish(
         self,
         utterance: Utterance,
@@ -267,7 +280,7 @@ class CaptionDelivery:
                 recipients.setdefault(client.lang, []).append(client.id)
         epoch = self._lesson_epoch
         effective_vad_wait = utterance.vad_wait_ms if vad_wait_ms is None else max(0, vad_wait_ms)
-        for lang, ids in sorted(recipients.items()):
+        for lang, ids in self._schedule_languages(recipients):
             await self._enqueue_mt(
                 MTJob(
                     utterance,
@@ -391,8 +404,26 @@ class CaptionDelivery:
         preceding = self.history.before(utterance.seq, limit=self._context_utterances)
         return tuple(self._prepare_mt_text(entry.text_ja) for entry in preceding)
 
+    def _prepared_mt_input(
+        self, utterance: Utterance, epoch: int,
+    ) -> tuple[str, tuple[str, ...], str]:
+        """同一発話を 2〜3 言語へ翻訳する際のフィラー除去・文脈構築・ハッシュを1回にまとめる。"""
+        cached = self._prepared_mt_cache
+        if cached is not None and cached[0] == epoch and cached[1] == utterance.seq:
+            return cached[2], cached[3], cached[4]
+        mt_text = self._prepare_mt_text(utterance.text_ja)
+        context = self._context_for(utterance)
+        context_hash = hash_context(context)
+        self._prepared_mt_cache = (epoch, utterance.seq, mt_text, context, context_hash)
+        return mt_text, context, context_hash
+
     def _cache_key(
-        self, text_ja: str, lang: str, context: tuple[str, ...] = (),
+        self,
+        text_ja: str,
+        lang: str,
+        context: tuple[str, ...] = (),
+        *,
+        context_hash: str | None = None,
     ) -> CacheKey:
         return CacheKey(
             source_text=normalize_source_for_cache(text_ja),
@@ -400,7 +431,7 @@ class CaptionDelivery:
             target_lang=lang,
             engine=self._mt_engine_name,
             model_version=self._mt_model_version,
-            context_hash=hash_context(context),
+            context_hash=hash_context(context) if context_hash is None else context_hash,
             glossary_hash=self._glossary_hash,
         )
 
@@ -410,6 +441,8 @@ class CaptionDelivery:
         lang: str,
         mt_text: str,
         context: tuple[str, ...],
+        *,
+        context_hash: str | None = None,
     ) -> Translation | None:
         """発話をまたぐキャッシュを引く（#26 B-4）。
 
@@ -417,7 +450,9 @@ class CaptionDelivery:
         キャッシュすると、ヒットしても単一スレッドExecutorで実行中の推論
         （1件 570〜850ms）の後ろに並んでしまい、「Hy-MT2 の前に置く」意味が消える。
         """
-        cached = self._mt_cache.get(self._cache_key(mt_text, lang, context))
+        cached = self._mt_cache.get(
+            self._cache_key(mt_text, lang, context, context_hash=context_hash)
+        )
         if cached is None:
             return None
         # mt_ms=0 は「推論していない」の意味。遅延の内訳（#30）でヒットが
@@ -438,9 +473,10 @@ class CaptionDelivery:
         translation = utterance.translations.get(lang)
         if translation is not None:  # 再接続復元ジョブは翻訳済みのことがある
             return translation
-        mt_text = self._prepare_mt_text(utterance.text_ja)
-        context = self._context_for(utterance)
-        translation = self._translation_from_cache(utterance, lang, mt_text, context)
+        mt_text, context, context_hash = self._prepared_mt_input(utterance, epoch)
+        translation = self._translation_from_cache(
+            utterance, lang, mt_text, context, context_hash=context_hash,
+        )
         if translation is None:
             # 呼んだ時点で数える（#32）。キャッシュヒットも復元済みの再送もここへ
             # 来ないので、これが「Hy-MT2 を叩いた回数」そのものになる
@@ -488,7 +524,9 @@ class CaptionDelivery:
             )
             if epoch != self._lesson_epoch:
                 return None
-            self._mt_cache.put(self._cache_key(mt_text, lang, context), text)
+            self._mt_cache.put(
+                self._cache_key(mt_text, lang, context, context_hash=context_hash), text
+            )
             utterance.translations[lang] = translation
             self._notify_translation(utterance, lang)
         return translation

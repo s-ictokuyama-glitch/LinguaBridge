@@ -76,6 +76,7 @@ def build_asr_engine(
             model_dir,
             quantization=onnx.quantization,
             num_threads=onnx.cpu_threads if onnx.cpu_threads is not None else config.asr.cpu_threads,
+            device=onnx.device,
             verified_snapshot=snapshot,
         )
     raise NotImplementedError(f"未知のASRエンジン: '{config.asr.engine}'")
@@ -117,9 +118,10 @@ def build_mt_engine(
         return NllbEngine(model_dir, tokenizer_dir, beam_size=config.mt.nllb.beam_size)
     if config.mt.engine == "hy-mt2":
         from server.mt.glossary import load_glossary
-        from server.mt.hymt_engine import HYMT_LANG_LABELS, HyMt2Engine
+        from server.mt.hymt_engine import HyMt2Engine
+        from server.mt.languages import resolve_hymt_lang_labels
 
-        _require_language_coverage(config, set(HYMT_LANG_LABELS))
+        lang_labels = resolve_hymt_lang_labels(config.languages)
         gguf_path = config.models.resolve(config.mt.hy_mt2.gguf_path)
         require_model_files(gguf_path, 500_000_000, "翻訳モデル",
                             translation_models_dir=config.models.resolved_dir)
@@ -134,6 +136,11 @@ def build_mt_engine(
             temperature=config.mt.hy_mt2.temperature,
             max_tokens_cap=config.mt.hy_mt2.max_tokens_cap,
             glossary=glossary,
+            lang_labels=lang_labels,
+            threads_batch=config.mt.hy_mt2.threads_batch,
+            n_batch=config.mt.hy_mt2.n_batch,
+            offload=config.mt.hy_mt2.offload,
+            n_gpu_layers=config.mt.hy_mt2.n_gpu_layers,
         )
     raise ValueError("未知の翻訳エンジンです。設定を確認してください")
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Literal
@@ -128,6 +129,7 @@ class HaasOnnxConfig(BaseModel):
     model: str = "haas-ja-onecompression"
     quantization: Literal["int4", "int8"] = "int4"
     cpu_threads: int | None = Field(default=None, ge=0)
+    device: Literal["cpu", "auto", "dml", "openvino"] = "cpu"
 
 
 class AsrConfig(BaseModel):
@@ -294,12 +296,20 @@ class TurnConfig(BaseModel):
 class HyMt2Config(BaseModel):
     gguf_path: str = "hy-mt2/Hy-MT2-1.8B-Q4_K_M.gguf"  # models.dir からの相対
     threads: int = 4
+    # プロンプト評価（prefill）用スレッド数。None のときは threads と同じ値を使う
+    threads_batch: int | None = Field(default=None, ge=1)
+    # 1回の prefill バッチサイズ上限
+    n_batch: int = Field(default=512, ge=32, le=2048)
     # 0 = 貪欲デコード。モデルカードの推奨は 0.7 だが、#26 B-5 の実測（品質差なし・
     # 遅延差なし・出力が安定）で貪欲を既定にした。docs/bench/2026-08-23-hymt-tuning.md
     temperature: float = 0.0
     # 1発話あたりの出力トークン上限の頭打ち（#26 B-7）。実際の上限は入力長から算出され、
     # この値で頭を押さえる。壊れた入力での暴走生成を有界にするための保険
     max_tokens_cap: int = 512
+    # 任意の GPU オフロード（cpu=既定 / auto=利用可能なら自動 / gpu=GPU優先＋CPUフォールバック）
+    offload: Literal["cpu", "auto", "gpu"] = "cpu"
+    # offload が auto / gpu のときに GPU へ載せる層数（0=自動全層 / -1=全層 / 正数=層数指定）
+    n_gpu_layers: int = Field(default=0, ge=-1)
 
 
 class NllbConfig(BaseModel):
@@ -339,6 +349,32 @@ class MtConfig(BaseModel):
 class Language(BaseModel):
     code: str
     label: str
+    # 任意の翻訳プロンプト用英語言語名（未指定時は server/mt/languages.py の既定名を使う）
+    prompt_name: str | None = None
+
+    @field_validator("code")
+    @classmethod
+    def _safe_code(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", cleaned):
+            raise ValueError("language code must contain only ASCII letters, digits, '-' or '_'")
+        return cleaned
+
+    @field_validator("label")
+    @classmethod
+    def _non_empty(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("language label must not be empty")
+        return cleaned
+
+    @field_validator("prompt_name")
+    @classmethod
+    def _normalize_prompt_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = v.strip()
+        return cleaned or None
 
 
 class MonitoringConfig(BaseModel):
@@ -378,6 +414,8 @@ class LimitsConfig(BaseModel):
     asr_timeout_s: float = 60.0  # 1発話のASR推論タイムアウト（whisper-flow W-1）
     mt_timeout_s: float = 60.0  # 1件の翻訳のタイムアウト
     inference_startup_timeout_s: float = Field(default=120.0, gt=0, allow_inf_nan=False)
+    # 授業終了（ended）後に推論子プロセスを自動解放してメモリを返すまでの待機秒数。0 = 無効
+    idle_unload_s: float = Field(default=0.0, ge=0.0, allow_inf_nan=False)
     # WSの Origin 許可リスト。空なら「Hostと同一ホストのみ許可」。
     # Origin ヘッダを持たない接続（非ブラウザのツール類）は常に許可する
     allowed_origins: list[str] = Field(default_factory=list)

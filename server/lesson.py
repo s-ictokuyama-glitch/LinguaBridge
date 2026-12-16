@@ -104,15 +104,23 @@ class Lesson:
         return self.recording or self._recorder.has_entries or self._recording_task is not None
 
     async def _transition(self, state: proto.SessionState) -> None:
+        if state != "ended":
+            self.pipeline.cancel_idle_unload()
         await self.pipeline.set_accepting_audio(state == "live")
         if self.state == "live" and state != "live":
             await self.pipeline.flush_audio()
         self.state = state
         self.roster.broadcast(proto.SessionStateMsg(state=state, lesson_id=self.lesson_id).model_dump())
+        if state == "live":
+            self.pipeline.ensure_ready()
+        elif state == "ended" and self._shutdown_task is None:
+            self.pipeline.schedule_idle_unload()
 
     async def control(self, action: Literal["start", "pause", "end"]) -> Path | None:
         if self._shutdown_task is not None:
             return None
+        if action != "end":
+            self.pipeline.cancel_idle_unload()
         self._control_version += 1
         version = self._control_version
         self.auto_paused = False
@@ -199,6 +207,7 @@ class Lesson:
         await asyncio.shield(self._shutdown_task)
 
     async def _shutdown(self) -> None:
+        self.pipeline.cancel_idle_unload()
         try:
             if self.state != "ended":
                 await self._transition("ended")
@@ -290,9 +299,14 @@ class Lesson:
                 join_code=teacher_join_code,
                 join_url=teacher_join_url,
             ).model_dump(
-                exclude={"recording_save_error", "join_code", "join_url"}
-                if msg.role == "student"
-                else set()
+                exclude={
+                    "languages": {"__all__": {"prompt_name"}},
+                    **(
+                        {"recording_save_error": True, "join_code": True, "join_url": True}
+                        if msg.role == "student"
+                        else {}
+                    ),
+                }
             ),
         )
         if was_teacher and msg.role != "teacher":

@@ -13,13 +13,14 @@ from __future__ import annotations
 import threading
 
 from server.mt.base import TranslationEngine
+from server.mt.languages import DEFAULT_LANGUAGE_CODES
 
 
 class FakeTranslationEngine(TranslationEngine):
     def __init__(
         self, languages: list[str] | None = None, gate: threading.Event | None = None
     ) -> None:
-        self._languages = languages if languages is not None else ["en", "zh"]
+        self._languages = list(languages) if languages is not None else list(DEFAULT_LANGUAGE_CODES)
         self._gate = gate
         self.calls: list[tuple[str, str]] = []  # テストからの検査用
 

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+import logging
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -10,6 +11,9 @@ from typing import Literal
 import numpy as np
 
 from server.asr.base import ASREngine, ASRResult
+from server.hardware import AsrDevice, CPU_PROVIDER, provider_to_device, select_onnx_providers
+
+logger = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
 HOP_LENGTH = 160
@@ -145,14 +149,26 @@ def verify_and_snapshot(
 
 
 class _HaasDecoder:
-    def __init__(self, paths: dict[str, Path], threads: int) -> None:
+    def __init__(
+        self,
+        paths: dict[str, Path],
+        threads: int,
+        *,
+        providers: Sequence[str] | None = None,
+    ) -> None:
         import onnxruntime as ort  # type: ignore[import-untyped]
 
-        def session(key: str, num_threads: int) -> ort.InferenceSession:
+        encoder_providers = list(providers) if providers else [CPU_PROVIDER]
+
+        def session(
+            key: str,
+            num_threads: int,
+            session_providers: list[str],
+        ) -> ort.InferenceSession:
             options = ort.SessionOptions()
             options.intra_op_num_threads = num_threads
             options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-            return ort.InferenceSession(str(paths[key]), options, providers=["CPUExecutionProvider"])
+            return ort.InferenceSession(str(paths[key]), options, providers=session_providers)
 
         frontend = json.loads(paths["frontend"].read_text(encoding="utf-8"))
         self._window = np.zeros(FFT_SIZE, dtype=np.float64)
@@ -172,9 +188,15 @@ class _HaasDecoder:
         self._pieces = tokens["pieces"]
         self._unknown = tokens["unk_id"]
 
-        self._encoder = session("encoder", threads)
-        self._prediction = session("prediction", 1)
-        self._joint = session("joint", 1)
+        self._encoder = session("encoder", threads, encoder_providers)
+        self._prediction = session("prediction", 1, [CPU_PROVIDER])
+        self._joint = session("joint", 1, [CPU_PROVIDER])
+        active_providers = (
+            self._encoder.get_providers()
+            if hasattr(self._encoder, "get_providers")
+            else encoder_providers
+        )
+        self.active_provider = str(active_providers[0]) if active_providers else CPU_PROVIDER
         self._start = self._predict(
             self._blank,
             np.zeros((2, 1, 5, 64, 64), dtype=np.float32),
@@ -256,17 +278,28 @@ class HaasOnnxEngine(ASREngine):
         *,
         quantization: Literal["int4", "int8"] = "int4",
         num_threads: int = 4,
+        device: AsrDevice = "cpu",
         verified_snapshot: VerifiedSnapshot | None = None,
     ) -> None:
         self._model_dir = model_dir
         self._quantization = quantization
         self._num_threads = num_threads or 4
+        self._device: AsrDevice = device
+        self._active_provider = CPU_PROVIDER
         self._verified_snapshot = verified_snapshot
         self._decoder: _HaasDecoder | None = None
 
     @property
     def verified_snapshot(self) -> VerifiedSnapshot | None:
         return self._verified_snapshot
+
+    @property
+    def active_provider(self) -> str:
+        return self._active_provider
+
+    @property
+    def active_device(self) -> str:
+        return provider_to_device(self._active_provider)
 
     def warmup(self) -> None:
         if self._decoder is None:
@@ -275,9 +308,24 @@ class HaasOnnxEngine(ASREngine):
                 self._quantization,
                 verified_snapshot=self._verified_snapshot,
             )
-            decoder = _HaasDecoder(paths, self._num_threads)
+            providers = select_onnx_providers(self._device)
+            if providers != [CPU_PROVIDER]:
+                try:
+                    decoder = _HaasDecoder(paths, self._num_threads, providers=providers)
+                    decoder.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))
+                    self._decoder = decoder
+                    self._active_provider = decoder.active_provider
+                    return
+                except Exception as exc:
+                    logger.warning(
+                        "音声認識のオフロード初期化（%s）に失敗したため CPU にフォールバックします: %s",
+                        providers[0],
+                        exc,
+                    )
+            decoder = _HaasDecoder(paths, self._num_threads, providers=[CPU_PROVIDER])
             decoder.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32))
             self._decoder = decoder
+            self._active_provider = decoder.active_provider
 
     def transcribe(self, pcm16: np.ndarray, sample_rate: int) -> ASRResult:
         if sample_rate != SAMPLE_RATE:
