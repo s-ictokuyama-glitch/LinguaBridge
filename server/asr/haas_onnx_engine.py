@@ -39,11 +39,21 @@ def _available_cpu_count() -> int:
     """プロセスに割り当てられた論理 CPU 数を返す（アフィニティ制限も反映）。"""
     if os.name == "nt":
         try:
-            kernel32 = ctypes.windll.kernel32
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            get_current_process = kernel32.GetCurrentProcess
+            get_current_process.argtypes = []
+            get_current_process.restype = ctypes.c_void_p
+            get_affinity = kernel32.GetProcessAffinityMask
+            get_affinity.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(ctypes.c_size_t),
+                ctypes.POINTER(ctypes.c_size_t),
+            ]
+            get_affinity.restype = ctypes.c_int
             proc_mask = ctypes.c_size_t()
             sys_mask = ctypes.c_size_t()
-            if kernel32.GetProcessAffinityMask(
-                kernel32.GetCurrentProcess(),
+            if get_affinity(
+                get_current_process(),
                 ctypes.byref(proc_mask),
                 ctypes.byref(sys_mask),
             ):
@@ -247,7 +257,7 @@ class _HaasDecoder:
 
         self._context_graph: ContextGraph | None = None
         self._root_tokens_arr: np.ndarray | None = None
-        if hotwords and hotwords_score > 0.0:
+        if hotwords:
             graph = ContextGraph(self._pieces, hotwords, hotwords_score)
             if not graph.empty:
                 self._context_graph = graph
@@ -464,10 +474,13 @@ class _HaasDecoder:
                         cand_tokens.add(top1)
                     if hyp.ctx is not root:
                         active_thresh = top1_val - active_gap
-                        for next_tok in hyp.ctx.next:
-                            if float(raw_tok[next_tok]) >= active_thresh:
-                                cand_tokens.add(next_tok)
-                    else:
+                        cur = hyp.ctx
+                        while cur is not root:
+                            for next_tok in cur.next:
+                                if float(raw_tok[next_tok]) >= active_thresh:
+                                    cand_tokens.add(next_tok)
+                            cur = cur.fail
+                    if hyp.ctx is root or not hyp.ctx.next or hyp.ctx.is_end:
                         is_confident_silence = (
                             top1 == blank
                             and (top1_val - float(np.max(raw_tok[:blank])) > _SILENCE_BLANK_MARGIN)

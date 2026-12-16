@@ -227,6 +227,8 @@ class ContextGraph:
             cur = cur.fail
         nxt = cur.next[token] if token in cur.next else self.root
         delta = nxt.output_score + nxt.node_score - state.node_score
+        if not nxt.next and nxt.fail is self.root:
+            nxt = self.root
         result = (nxt, delta)
         self._step_cache[key] = result
         return result

@@ -421,3 +421,71 @@ def test_haas_onnx_engine_caps_encoder_threads_to_available_cpus(tmp_path: Path,
     }
     _HaasDecoder(paths, threads=6)
     assert recorded_threads == {"encoder": 4, "prediction": 2, "joint": 4}
+
+    # Note 3 regression: hotwords_score=0.0 still activates per-line positive weights
+    dec_perline = _HaasDecoder(
+        paths, threads=4, hotwords=(HotwordEntry("あ", score=4.0),), hotwords_score=0.0,
+    )
+    assert dec_perline._context_graph is not None
+    dec_disabled = _HaasDecoder(
+        paths, threads=4, hotwords=(HotwordEntry("あ"),), hotwords_score=0.0,
+    )
+    assert dec_disabled._context_graph is None
+
+
+def test_available_cpu_count_reflects_real_process_affinity():
+    import psutil
+
+    proc = psutil.Process()
+    orig = proc.cpu_affinity()
+    assert orig is not None
+    assert haas_mod._available_cpu_count() == len(orig)
+    if len(orig) >= 2:
+        try:
+            proc.cpu_affinity(orig[:2])
+            assert haas_mod._available_cpu_count() == 2
+        finally:
+            proc.cpu_affinity(orig)
+
+
+def test_consecutive_leaf_and_nonleaf_hotwords_with_blank_between_are_biased():
+    # Tokens: 0:<unk>, 1:夏, 2:至, 3:冬, 4:当, 5:緯, 6:度, 7:経, 8:<blank>
+    pieces = ["<unk>", "夏", "至", "冬", "当", "緯", "度", "経"]
+    blank = len(pieces)
+
+    # Case A: leaf hotword 夏至 -> blank -> 冬至 (acoustic prefers 当 over 冬 by 2.0)
+    table_a = {
+        (0, blank): {1: 0.0},
+        (1, 1): {2: 0.0},
+        (2, 2): {blank: 0.0},
+        (3, 2): {4: 0.0, 3: -2.0},
+        (4, 4): {2: 0.0},
+        (4, 3): {2: 0.0},
+    }
+    dec_a = _make_synthetic_decoder(
+        pieces,
+        table_a,
+        hotwords=[HotwordEntry("夏至"), HotwordEntry("冬至")],
+        hotwords_score=3.0,
+    )
+    encoded = np.arange(5, dtype=np.float32).reshape(-1, 1)
+    assert dec_a._context_graph is not None
+    assert dec_a._text(dec_a._decode_with_hotwords(encoded, dec_a._context_graph)) == "夏至冬至"
+
+    # Case B: non-leaf hotword 緯度 (prefix of 緯度経度) -> blank -> 冬至
+    table_b = {
+        (0, blank): {5: 0.0},
+        (1, 5): {6: 0.0},
+        (2, 6): {blank: 0.0},
+        (3, 6): {4: 0.0, 3: -2.0},
+        (4, 4): {2: 0.0},
+        (4, 3): {2: 0.0},
+    }
+    dec_b = _make_synthetic_decoder(
+        pieces,
+        table_b,
+        hotwords=[HotwordEntry("緯度"), HotwordEntry("緯度経度"), HotwordEntry("冬至")],
+        hotwords_score=3.0,
+    )
+    assert dec_b._context_graph is not None
+    assert dec_b._text(dec_b._decode_with_hotwords(encoded, dec_b._context_graph)) == "緯度冬至"
