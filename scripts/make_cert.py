@@ -27,7 +27,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from server.config import ServerConfig, add_layer_arguments, config_cli_args, load_config  # noqa: E402
-from server.certificates import certificate_ready, inspect_certificate, print_certificate_report  # noqa: E402
+from server.certificates import (  # noqa: E402
+    certificate_ready,
+    inspect_certificate,
+    print_certificate_report,
+    sanitize_local_hostname,
+)
 from server.launch_commands import launch_commands  # noqa: E402
 from server.publication import Publication  # noqa: E402
 from server.network import resolve_ip  # noqa: E402
@@ -43,10 +48,15 @@ def build_san(ip: str) -> list:
 
     names: list = [x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
     hostname = socket.gethostname()
-    if hostname:
+    local_name = f"{sanitize_local_hostname(hostname)}.local"
+    if hostname and hostname.lower() != "localhost":
         names.append(x509.DNSName(hostname))
+    if local_name != hostname.lower():
+        names.append(x509.DNSName(local_name))
     try:
-        names.append(x509.IPAddress(ipaddress.ip_address(ip)))
+        lan_ip = ipaddress.ip_address(ip)
+        if lan_ip != ipaddress.ip_address("127.0.0.1"):
+            names.append(x509.IPAddress(lan_ip))
     except ValueError:
         pass
     return names
@@ -200,7 +210,7 @@ def main() -> int:
     keep_existing = not args.force and args.restore is None and (cert_path.exists() or key_path.exists())
     try:
         publication = Publication(config.server, requested_ip=args.advertise_ip,
-                                  interactive=args.select_network)
+                                  interactive=args.select_network, auto_cert=False)
         ip: str | None = publication.ip
     except ValueError as exc:
         if not keep_existing or args.advertise_ip:  # 明示したIPの誤りは入力ミスとして失敗

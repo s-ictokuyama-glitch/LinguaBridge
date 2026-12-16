@@ -107,7 +107,15 @@ def wcag_contrast_ratio(fg: str, bg: str) -> float:
 def check_web_terminology(web_dir: Path) -> list[str]:
     """利用者向け HTML/JS に内部名・具体モデル名が露出しないことを検査する。"""
     errors: list[str] = []
-    targets = ("index.html", "teacher.html", "connection-help.html", "i18n.js", "student.js", "teacher.js")
+    targets = (
+        "index.html",
+        "teacher.html",
+        "connection-help.html",
+        "diagnostics-help.html",
+        "i18n.js",
+        "student.js",
+        "teacher.js",
+    )
     for rel in targets:
         path = web_dir / rel
         if not path.is_file():
@@ -134,7 +142,7 @@ def check_local_only_assets(web_dir: Path) -> list[str]:
         cleaned = _strip_comments(path.read_text(encoding="utf-8"), path.suffix)
         for match in url_re.finditer(cleaned):
             url = match.group(0)
-            if path.name == "connection-help.html" and allowed_local.match(url):
+            if path.name in {"connection-help.html", "diagnostics-help.html"} and allowed_local.match(url):
                 continue
             errors.append(
                 f"web/{path.name}: external URL '{url}' is forbidden "

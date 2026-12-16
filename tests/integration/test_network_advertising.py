@@ -31,7 +31,7 @@ def test_configured_wifi_controls_urls_then_disappears(monkeypatch):
     with TestClient(make_app(config)) as client:
         info = client.get("/api/teacher-info").json()
         assert info["join_url"] == "http://10.53.64.130:8000/?code=4831"
-        assert "http://10.53.64.130:8000/healthz" in client.get("/connection-help").text
+        assert "http://10.53.64.130:8000/healthz" in client.get("/diagnostics-help").text
         addresses.pop()
         response = client.get("/api/teacher-info")
         assert response.status_code == 503

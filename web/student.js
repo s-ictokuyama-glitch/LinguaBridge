@@ -11,6 +11,11 @@ const LOAD_OLDER_STEP = 50;
 const TRANSLATING_TIMEOUT_MS = 12000;
 const STORAGE_FONT_SIZE = "lb_font_size";
 const STORAGE_SHOW_JA = "lb_show_ja";
+const STORAGE_LANG = "lb_lang";
+const STORAGE_THEME = "lb_theme";
+const VALID_THEMES = new Set(["system", "light", "dark"]);
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
 const state = {
   code: "",
@@ -42,6 +47,7 @@ const state = {
 
 const el = {
   joinScreen: document.getElementById("join-screen"),
+  joinForm: document.getElementById("join-form"),
   captionScreen: document.getElementById("caption-screen"),
   codeInput: document.getElementById("code-input"),
   langOptions: document.getElementById("lang-options"),
@@ -56,6 +62,7 @@ const el = {
   cards: document.getElementById("cards"),
   jaToggle: document.getElementById("ja-toggle"),
   sizeButtons: document.getElementById("size-buttons"),
+  themeButtons: document.getElementById("theme-buttons"),
   latestBtn: document.getElementById("latest-btn"),
   settingsBtn: document.getElementById("settings-btn"),
   settingsSheet: document.getElementById("settings-sheet"),
@@ -210,10 +217,31 @@ function applyFontSize(size) {
   el.captionScreen.classList.remove("size-s", "size-m", "size-l");
   el.captionScreen.classList.add(`size-${size}`);
   for (const btn of el.sizeButtons.children) {
-    btn.classList.toggle("selected", btn.dataset.size === size);
+    const selected = btn.dataset.size === size;
+    btn.classList.toggle("selected", selected);
+    btn.setAttribute?.("aria-pressed", String(selected));
   }
   storageSet(STORAGE_FONT_SIZE, size);
   if (state.following && !el.captionScreen.hidden) scrollToLatest();
+}
+
+function applyTheme(theme) {
+  const normalized = VALID_THEMES.has(theme) ? theme : "system";
+  if (normalized === "system") {
+    document.documentElement.removeAttribute?.("data-theme");
+    if (document.documentElement.dataset) delete document.documentElement.dataset.theme;
+  } else {
+    document.documentElement.setAttribute?.("data-theme", normalized);
+    if (document.documentElement.dataset) document.documentElement.dataset.theme = normalized;
+  }
+  if (el.themeButtons && el.themeButtons.children) {
+    for (const btn of el.themeButtons.children) {
+      const selected = btn.dataset.themeValue === normalized;
+      btn.classList.toggle("selected", selected);
+      btn.setAttribute?.("aria-pressed", String(selected));
+    }
+  }
+  storageSet(STORAGE_THEME, normalized);
 }
 
 function applyShowJa(on) {
@@ -225,10 +253,24 @@ function applyShowJa(on) {
 
 // ---- 表示設定シート ----
 
+function getSettingsFocusable() {
+  if (!el.settingsSheet || typeof el.settingsSheet.querySelectorAll !== "function") return [];
+  return [...el.settingsSheet.querySelectorAll(FOCUSABLE_SELECTOR)].filter(
+    (node) => !node.disabled && !node.hidden,
+  );
+}
+
 function setSettingsOpen(open) {
-  el.settingsSheet.hidden = !open;
-  el.settingsBackdrop.hidden = !open;
-  (open ? el.settingsSheet : el.settingsBtn).focus();
+  const isOpen = Boolean(open);
+  el.settingsSheet.hidden = !isOpen;
+  el.settingsBackdrop.hidden = !isOpen;
+  el.settingsBtn.setAttribute?.("aria-expanded", String(isOpen));
+  if (isOpen) {
+    const focusables = getSettingsFocusable();
+    (focusables[0] || el.settingsClose || el.settingsSheet).focus?.();
+  } else {
+    el.settingsBtn.focus?.();
+  }
 }
 
 // ---- 自動スクロール追従 & 未読件数 ----
@@ -286,9 +328,26 @@ function loadOlderCaptions() {
   flushCaptionRender({ preserveScrollHeight: true });
 }
 
+// 全角数字を半角化し、数字以外を取り除いて先頭4桁に揃える
+function normalizeJoinCode(raw) {
+  return String(raw || "")
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/\D/g, "")
+    .slice(0, 4);
+}
+
+function syncNormalizedCodeInput(rawValue) {
+  const normalized = normalizeJoinCode(rawValue);
+  if (el.codeInput.value !== normalized) {
+    el.codeInput.value = normalized;
+  }
+  drawCodeCells();
+  updateJoinButton();
+}
+
 // 透明な入力欄の値を升目へ描き直す。次に入る升目には下線が出る
 function drawCodeCells() {
-  const value = el.codeInput.value.trim();
+  const value = normalizeJoinCode(el.codeInput.value);
   el.codeCells.forEach((cell, i) => {
     cell.textContent = value[i] || "";
     cell.classList.toggle("next", i === value.length);
@@ -299,7 +358,26 @@ function updateJoinButton() {
   const connecting = state.ws !== null;
   el.codeInput.disabled = connecting;
   el.langOptions.inert = connecting;
-  el.joinBtn.disabled = connecting || !(el.codeInput.value.trim().length === 4 && state.lang);
+  el.joinBtn.disabled = connecting || !(normalizeJoinCode(el.codeInput.value).length === 4 && state.lang);
+}
+
+function selectJoinLanguage(langCode, { persist = true } = {}) {
+  state.lang = langCode;
+  if (persist) storageSet(STORAGE_LANG, langCode);
+  for (const b of el.langOptions.children) {
+    b.classList.toggle("selected", b.dataset.code === langCode);
+  }
+  el.langSelect.value = langCode;
+  updateJoinButton();
+  applyI18n(); // 参加画面の案内文・ボタンも選択言語に追従（F-07）
+}
+
+function submitJoin() {
+  syncNormalizedCodeInput(el.codeInput.value);
+  if (el.joinBtn.disabled || state.ws !== null) return;
+  state.code = el.codeInput.value;
+  el.joinError.hidden = true;
+  connect(null);
 }
 
 // ---- 再接続制御 ----
@@ -323,7 +401,16 @@ function reconnectNow() {
 
 async function init() {
   const params = new URLSearchParams(location.search);
-  if (params.get("code")) el.codeInput.value = params.get("code");
+  if (params.has("code")) {
+    el.codeInput.value = normalizeJoinCode(params.get("code"));
+    params.delete("code");
+    if (typeof history !== "undefined" && typeof history.replaceState === "function") {
+      const nextSearch = params.toString();
+      const pathname = location.pathname || "/";
+      const hash = location.hash || "";
+      history.replaceState(null, "", `${pathname}${nextSearch ? `?${nextSearch}` : ""}${hash}`);
+    }
+  }
   drawCodeCells();
 
   try {
@@ -333,18 +420,14 @@ async function init() {
     state.languages = cfg.languages;
     for (const lang of cfg.languages) {
       const btn = document.createElement("button");
+      btn.type = "button";
       const mark = document.createElement("b");
       mark.textContent = LANG_MARKS[lang.code] || lang.code.toUpperCase();
       const name = document.createElement("span");
       name.textContent = lang.label;
       btn.append(mark, name);
       btn.dataset.code = lang.code;
-      btn.addEventListener("click", () => {
-        state.lang = lang.code;
-        for (const b of el.langOptions.children) b.classList.toggle("selected", b === btn);
-        updateJoinButton();
-        applyI18n(); // 参加画面の案内文・ボタンも選択言語に追従（F-07）
-      });
+      btn.addEventListener("click", () => selectJoinLanguage(lang.code));
       el.langOptions.appendChild(btn);
 
       const opt = document.createElement("option");
@@ -352,23 +435,32 @@ async function init() {
       opt.textContent = lang.label;
       el.langSelect.appendChild(opt);
     }
+    const savedLang = storageGet(STORAGE_LANG);
+    if (savedLang && cfg.languages.some((lang) => lang.code === savedLang)) {
+      selectJoinLanguage(savedLang, { persist: false });
+    }
   } catch {
     el.joinError.textContent = t("err_connection_failed");
     el.joinError.hidden = false;
   }
 
-  el.codeInput.addEventListener("input", () => {
-    drawCodeCells();
-    updateJoinButton();
+  el.codeInput.addEventListener("input", () => syncNormalizedCodeInput(el.codeInput.value));
+  el.codeInput.addEventListener("paste", (ev) => {
+    const pasted = ev.clipboardData?.getData?.("text");
+    if (typeof pasted === "string") {
+      ev.preventDefault?.();
+      syncNormalizedCodeInput(pasted);
+    }
   });
-  el.joinBtn.addEventListener("click", () => {
-    state.code = el.codeInput.value.trim();
-    el.joinError.hidden = true;
-    connect(null);
+  el.joinForm?.addEventListener("submit", (ev) => {
+    ev.preventDefault?.();
+    submitJoin();
   });
+  el.joinBtn.addEventListener("click", () => submitJoin());
   el.langSelect.addEventListener("change", () => {
     state.prevLang = state.lang;
     state.lang = el.langSelect.value;
+    storageSet(STORAGE_LANG, state.lang);
     if (state.ws && state.ws.readyState === WebSocket.OPEN) {
       state.langChangedWhileDisconnected = false;
       state.ws.send(JSON.stringify({ type: "set_lang", lang: state.lang }));
@@ -382,17 +474,51 @@ async function init() {
   }
 
   applyFontSize(storageGet(STORAGE_FONT_SIZE) || "m");
+  applyTheme(storageGet(STORAGE_THEME) || "system");
   applyShowJa(storageGet(STORAGE_SHOW_JA) !== "0");
   el.jaToggle.addEventListener("change", () => applyShowJa(el.jaToggle.checked));
   for (const btn of el.sizeButtons.children) {
     btn.addEventListener("click", () => applyFontSize(btn.dataset.size));
+  }
+  if (el.themeButtons && el.themeButtons.children) {
+    for (const btn of el.themeButtons.children) {
+      btn.addEventListener("click", () => applyTheme(btn.dataset.themeValue));
+    }
   }
 
   el.settingsBtn.addEventListener("click", () => setSettingsOpen(true));
   el.settingsClose.addEventListener("click", () => setSettingsOpen(false));
   el.settingsBackdrop.addEventListener("click", () => setSettingsOpen(false));
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape" && !el.settingsSheet.hidden) setSettingsOpen(false);
+    if (el.settingsSheet.hidden) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault?.();
+      setSettingsOpen(false);
+      return;
+    }
+    if (ev.key === "Tab") {
+      const focusables = getSettingsFocusable();
+      if (focusables.length === 0) {
+        ev.preventDefault?.();
+        el.settingsSheet.focus?.();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      const inside = typeof el.settingsSheet.contains === "function"
+        ? el.settingsSheet.contains(active)
+        : focusables.includes(active);
+      if (ev.shiftKey) {
+        if (active === first || active === el.settingsSheet || !inside) {
+          ev.preventDefault?.();
+          last.focus?.();
+        }
+      } else if (active === last || !inside) {
+        ev.preventDefault?.();
+        first.focus?.();
+      }
+    }
   });
 
   const checkScrollFollow = () => {
@@ -535,6 +661,7 @@ function handleMessage(msg) {
         cancelReconnectTimer();
         el.settingsSheet.hidden = true;
         el.settingsBackdrop.hidden = true;
+        el.settingsBtn.setAttribute?.("aria-expanded", "false");
         el.captionScreen.hidden = true;
         el.joinScreen.hidden = false;
       }
@@ -594,6 +721,7 @@ function handleMessage(msg) {
       if (msg.code === "bad_lang" && state.prevLang) {
         state.lang = state.prevLang;
         el.langSelect.value = state.prevLang;
+        storageSet(STORAGE_LANG, state.prevLang);
         applyI18n();
       }
       break;
@@ -654,6 +782,7 @@ function createCaptionCard(msg) {
 
   const ja = document.createElement("p");
   ja.className = "ja";
+  ja.lang = "ja";
   ja.textContent = msg.ja;
   card.append(ja);
 

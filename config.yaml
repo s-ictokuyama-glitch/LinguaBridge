@@ -6,6 +6,7 @@ server:
   cert_dir: certs/           # scripts/make_cert.py の出力先。採用IPとSAN・期限・鍵が整合すればHTTPSも起動
   cert_file: cert.pem
   key_file: key.pem
+  auto_cert: true            # 起動時・IP変化時に自己署名証明書を自動生成・再生成する
 
 models:
   # OneDrive同期の影響を受けない場所に置く（plan.md R-08）。環境変数は展開される

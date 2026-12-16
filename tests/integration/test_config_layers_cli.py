@@ -106,7 +106,7 @@ def test_help_diagnostics_preserves_startup_context(
         if unavailable:
             monkeypatch.setattr("server.network.list_addresses", lambda: [])
         with TestClient(app) as client:
-            responses.append(client.get("/connection-help"))
+            responses.append(client.get("/diagnostics-help"))
 
     monkeypatch.setattr(main, "_serve", serve)
     main.main()

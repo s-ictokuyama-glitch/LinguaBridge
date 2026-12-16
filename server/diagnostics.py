@@ -174,7 +174,7 @@ def inspect_tls(config: ServerConfig, ip: str | None, *, snapshot: dict | None =
 def _inspect_network(config: ServerConfig, requested_ip: str | None) -> tuple[dict, Publication | None]:
     addresses = network_addresses.list_addresses()
     try:
-        publication = Publication(config, requested_ip=requested_ip)
+        publication = Publication(config, requested_ip=requested_ip, auto_cert=False)
         network = check("observed", "起動時と同じNIC状態・役割・明示指定による選択")
     except ValueError as exc:
         publication = None
