@@ -42,6 +42,7 @@ async def classroom(config=None, **kwargs):
         yield lesson
     finally:
         await pipeline.stop()
+        lesson._recording_executor.shutdown(wait=True)
 
 
 async def join(lesson, role="student", lang="en", current=None, socket=None, **kwargs):

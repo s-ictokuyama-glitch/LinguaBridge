@@ -7,7 +7,10 @@ import logging
 import secrets
 import time
 import uuid
+import weakref
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -52,18 +55,48 @@ class Lesson:
         self.recording = config.recording.default_on
         self._recording_wait_s = recording_wait_s
         self._recorder = self._new_recorder()
+        executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recording")
+        self._recording_executor = executor
+        self._recording_executor_finalizer = weakref.finalize(self, executor.shutdown, wait=False)
         self._recording_task: asyncio.Task[Path | None] | None = None
         self._shutdown_task: asyncio.Task[None] | None = None
         self._control_version = 0
         pipeline.on_utterance = self._record_utterance
+        pipeline.on_translation = self._record_translation
 
     def _new_recorder(self) -> SessionRecorder:
         return SessionRecorder(self._config.recording.resolved_out_dir,
                                self._config.language_codes)
 
+    def _submit_live_append(self, fn: Callable[[], object]) -> None:
+        if self._shutdown_task is not None:
+            return
+
+        def _run() -> None:
+            try:
+                fn()
+            except OSError:
+                logger.warning("授業記録の逐次追記に失敗しました", exc_info=True)
+
+        try:
+            self._recording_executor.submit(_run)
+        except RuntimeError:
+            pass
+
     def _record_utterance(self, utterance: Utterance) -> None:
-        if self.recording:
-            self._recorder.add(utterance)
+        if not self.recording:
+            return
+        recorder = self._recorder
+        recorder.add(utterance)
+        entry = recorder.snapshot_entry(utterance)
+        self._submit_live_append(partial(recorder.append_utterance, utterance, entry))
+
+    def _record_translation(self, utterance: Utterance, lang: str) -> None:
+        recorder = self._recorder
+        if not recorder.is_recorded(utterance.seq):
+            return
+        entry = recorder.snapshot_entry(utterance)
+        self._submit_live_append(partial(recorder.append_translation, utterance, lang, entry))
 
     def _needs_recording_save(self) -> bool:
         return self.recording or self._recorder.has_entries or self._recording_task is not None
@@ -105,9 +138,14 @@ class Lesson:
             pass
         return None
 
-    def _write_recording(self, *, final: bool) -> Path | None:
+    async def _write_recording(self, *, final: bool) -> Path | None:
+        loop = asyncio.get_running_loop()
+        recorder = self._recorder
         try:
-            return self._recorder.write(final=final)
+            return await loop.run_in_executor(
+                self._recording_executor,
+                partial(recorder.write, final=final),
+            )
         except OSError as error:
             logger.exception("授業記録の保存に失敗しました")
             self.roster.send_teacher(proto.ErrorMsg(
@@ -124,8 +162,8 @@ class Lesson:
         return None
 
     async def _finish_recording(self) -> Path | None:
-        await self.pipeline.drain(timeout=None)
-        saved = self._write_recording(final=True)
+        await self.pipeline.drain(timeout=None, include_replays=False)
+        saved = await self._write_recording(final=True)
         if saved is not None:
             logger.info("授業記録を保存しました: %s", saved)
         return saved
@@ -150,7 +188,7 @@ class Lesson:
         except TimeoutError:
             if task.done():
                 return task.result()
-            self._write_recording(final=False)
+            await self._write_recording(final=False)
             raise
 
     async def shutdown(self) -> None:
@@ -170,6 +208,8 @@ class Lesson:
                 self._recording_task.cancel()
                 await asyncio.gather(self._recording_task, return_exceptions=True)
             await self.roster.aclose()
+            await asyncio.to_thread(self._recording_executor.shutdown, wait=True)
+            self._recording_executor_finalizer.detach()
 
     async def _auto_pause_if_teacher_missing(self) -> None:
         if (self._shutdown_task is None

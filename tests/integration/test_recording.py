@@ -101,8 +101,15 @@ def transcript(path):
 def wait_for_markdown(path, last_text):
     deadline = time.monotonic() + 2
     while time.monotonic() < deadline:
-        if path.exists() and path.read_text(encoding="utf-8").endswith(last_text + "\n"):
-            return
+        try:
+            if (
+                path.exists()
+                and path.read_text(encoding="utf-8").endswith(last_text + "\n")
+                and not any(path.parent.glob(".previous-*"))
+            ):
+                return
+        except (PermissionError, FileNotFoundError):
+            pass
         time.sleep(0.01)
     pytest.fail(f"{path.name} did not contain the final translation")
 
@@ -423,7 +430,7 @@ def test_save_failure_keeps_teacher_connected_and_end_retries(tmp_path, caplog):
 
 
 class TestRecordingFiles:
-    def test_writes_files_only_at_end_not_before(self, tmp_path):
+    def test_appends_jsonl_during_lesson_and_writes_markdown_at_end(self, tmp_path):
         app = make_app(tmp_path)
         with TestClient(app) as client:
             with client.websocket_connect("/ws") as teacher, client.websocket_connect("/ws") as student:
@@ -436,21 +443,40 @@ class TestRecordingFiles:
                 wait_for(student, SessionStateMsg, state="live")
                 send_utterance(teacher, key=2000)
                 wait_for(student, Caption)
-                # 授業中はまだ何も書き出さない
-                assert list(tmp_path.iterdir()) == []
+                # 授業中は逐次 JSONL のみ追記され、Markdown はまだ生成されない
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    jsonl_files = list(tmp_path.glob("*/transcript.jsonl"))
+                    if jsonl_files and any(
+                        "en" in entry["translations"] for entry in transcript(jsonl_files[0])
+                    ):
+                        break
+                    time.sleep(0.01)
+                (live_jsonl,) = tmp_path.glob("*/transcript.jsonl")
+                live_entries = transcript(live_jsonl)
+                assert any(
+                    entry["ja"] == PHRASE_2000
+                    and entry["translations"].get("en", {}).get("text") == f"[en] {PHRASE_2000}"
+                    for entry in live_entries
+                )
+                assert not live_jsonl.with_name("transcript.ja.md").exists()
+                assert not live_jsonl.with_name("transcript.en.md").exists()
                 teacher.send_json({"type": "control", "action": "end"})
                 wait_for(student, SessionStateMsg, state="ended")
 
-        # 終了後、記録が保存されている
+        # 終了後、重複解消された JSONL と言語別 Markdown が同じフォルダへ保存されている
         dirs = list(tmp_path.iterdir())
         assert len(dirs) == 1
         out = dirs[0]
+        assert out == live_jsonl.parent
         assert (out / "transcript.jsonl").exists()
         assert (out / "transcript.ja.md").exists()
         assert (out / "transcript.en.md").exists()
         assert not (out / "transcript.zh.md").exists()  # zh選択者0名 → 訳文なし
 
-        entry = json.loads((out / "transcript.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        rows = (out / "transcript.jsonl").read_text(encoding="utf-8").splitlines()
+        assert len(rows) == 1
+        entry = json.loads(rows[0])
         assert entry["ja"] == PHRASE_2000
         assert entry["translations"]["en"]["text"] == f"[en] {PHRASE_2000}"
 
@@ -476,3 +502,132 @@ class TestRecordingFiles:
         assert set(entry.keys()) == {
             "seq", "created_at", "t_start", "t_end", "ja", "asr_ms", "translations"
         }
+
+    def test_live_jsonl_survives_abrupt_crash_without_end(self, tmp_path):
+        from server.recorder import load_jsonl_entries
+
+        app = make_app(tmp_path, default_on=True)
+        with TestClient(app) as client:
+            with client.websocket_connect("/ws") as teacher, client.websocket_connect("/ws") as student:
+                join_student(student, "en")
+                join_teacher(teacher)
+                start_session(teacher)
+                wait_for(student, SessionStateMsg, state="live")
+                send_utterance(teacher, key=1000)
+                wait_for(student, Caption, seq=1)
+                send_utterance(teacher, key=2000)
+                wait_for(student, Caption, seq=2)
+
+                # end を送らずにディスク上の逐次 JSONL を直接確認する（途中強制終了の再現）
+                deadline = time.monotonic() + 2
+                recovered = []
+                while time.monotonic() < deadline:
+                    files = list(tmp_path.glob("*/transcript.jsonl"))
+                    if files:
+                        recovered = load_jsonl_entries(files[0])
+                        if len(recovered) == 2 and all("en" in e["translations"] for e in recovered):
+                            break
+                    time.sleep(0.01)
+
+                assert [e["ja"] for e in recovered] == [PHRASE_1000, PHRASE_2000]
+                assert [e["translations"]["en"]["text"] for e in recovered] == [
+                    f"[en] {PHRASE_1000}",
+                    f"[en] {PHRASE_2000}",
+                ]
+                for entry in recovered:
+                    assert set(entry.keys()) == {
+                        "seq", "created_at", "t_start", "t_end", "ja", "asr_ms", "translations"
+                    }
+                    assert set(entry["translations"]["en"].keys()) == {"text", "engine", "mt_ms"}
+
+
+def test_recording_write_runs_off_event_loop_without_blocking_websocket(tmp_path, monkeypatch):
+    from server.recorder import SessionRecorder
+
+    entered = threading.Event()
+    release = threading.Event()
+    worker_threads: list[str] = []
+    original_write = SessionRecorder.write
+
+    def slow_write(self, *, final=True):
+        worker_threads.append(threading.current_thread().name)
+        entered.set()
+        if not release.wait(5):
+            raise TimeoutError("slow_write gate was not released")
+        return original_write(self, final=final)
+
+    monkeypatch.setattr(SessionRecorder, "write", slow_write)
+    app = make_app(tmp_path, default_on=True, recording_wait_s=5)
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws") as teacher, client.websocket_connect("/ws") as student:
+            join_student(student, "en")
+            join_teacher(teacher)
+            start_session(teacher)
+            wait_for(student, SessionStateMsg, state="live")
+            send_utterance(teacher, key=1000)
+            wait_for(student, Caption, seq=1)
+
+            try:
+                teacher.send_json({"type": "control", "action": "end"})
+                wait_for(student, SessionStateMsg, state="ended")
+                assert entered.wait(2)
+                # ディスク書き出しがワーカースレッドで停止中でも、新規 WS 接続が応答できること
+                with client.websocket_connect("/ws") as observer:
+                    joined = join_student(observer, "en")
+                    assert joined.session_state == "ended"
+            finally:
+                release.set()
+
+    assert worker_threads and all(name.startswith("recording") for name in worker_threads)
+    (saved,) = tmp_path.glob("*/transcript.jsonl")
+    assert [entry["ja"] for entry in transcript(saved)] == [PHRASE_1000]
+
+
+def test_lesson_end_recording_does_not_wait_for_student_reconnect_replay(tmp_path):
+    class GatedReplayMT(FakeTranslationEngine):
+        def __init__(self):
+            super().__init__(["en", "zh"])
+            self.gate = InferenceGate()
+
+        def translate(self, text, target_lang):
+            if target_lang == "zh":
+                self.gate.hold()
+            return super().translate(text, target_lang)
+
+    mt = GatedReplayMT()
+    app = make_app(tmp_path, default_on=True, mt=mt, recording_wait_s=30)
+    with TestClient(app) as client:
+        with (
+            client.websocket_connect("/ws") as teacher,
+            client.websocket_connect("/ws") as student_en,
+            client.websocket_connect("/ws") as student_zh,
+        ):
+            join_student(student_en, "en")
+            join_teacher(teacher)
+            start_session(teacher)
+            wait_for(student_en, SessionStateMsg, state="live")
+            send_utterance(teacher, key=1000)
+            wait_for(student_en, Caption, seq=1)
+
+            try:
+                # 別の生徒が zh で再接続し、復元キューの翻訳がゲートで停止している状態を作る
+                join_student(student_zh, "zh", last_seq=0)
+                assert mt.gate.entered.wait(2)
+
+                # 再接続復元が完了していなくても、授業終了の記録保存が待たされず完了すること
+                teacher.send_json({"type": "control", "action": "end"})
+                set_recording(teacher, False)
+                received = []
+                wait_for(teacher, RecordingState, on=False, received=received)
+                assert not any(
+                    isinstance(msg, ErrorMsg) and msg.code == "recording_pending"
+                    for msg in received
+                )
+
+                (saved,) = tmp_path.glob("*/transcript.jsonl")
+                assert [entry["ja"] for entry in transcript(saved)] == [PHRASE_1000]
+                assert transcript(saved)[0]["translations"]["en"]["text"] == f"[en] {PHRASE_1000}"
+                assert saved.with_name("transcript.ja.md").exists()
+                assert saved.with_name("transcript.en.md").exists()
+            finally:
+                mt.gate.release.set()

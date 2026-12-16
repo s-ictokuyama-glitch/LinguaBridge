@@ -93,9 +93,13 @@ class CaptionDelivery:
         self._mt_work = asyncio.Event()
         self._mt_idle = asyncio.Event()
         self._mt_idle.set()
+        self._live_idle = asyncio.Event()
+        self._live_idle.set()
+        self._live_busy = False
         self._history_refreshes: dict[str, HistoryRefresh] = {}
         self._caption_receipt_limit = 2 * config.history_resend
         self._lesson_epoch = 0
+        self.on_translation: Callable[[Utterance, str], None] | None = None
 
     def start(self) -> None:
         self._worker_task = asyncio.create_task(self._mt_worker(), name="mt-worker")
@@ -120,6 +124,19 @@ class CaptionDelivery:
     async def drain(self, timeout: float | None) -> None:
         await asyncio.wait_for(self._mt_idle.wait(), timeout=timeout)
 
+    async def drain_live(self, timeout: float | None) -> None:
+        await asyncio.wait_for(self._live_idle.wait(), timeout=timeout)
+
+    def _sync_live_idle(self) -> None:
+        if not self._live_busy and self._mt_queue.empty():
+            self._live_idle.set()
+        else:
+            self._live_idle.clear()
+
+    def _notify_translation(self, utterance: Utterance, lang: str) -> None:
+        if self.on_translation is not None:
+            self.on_translation(utterance, lang)
+
     @property
     def queue_depth(self) -> int:
         return self._mt_queue.qsize()
@@ -134,6 +151,7 @@ class CaptionDelivery:
         self._mt_cache.clear()
         self._replays.clear()
         self._history_refreshes.clear()
+        self._sync_live_idle()
         self.reset_latency()
         for client in self.roster.clients:
             client.caption_languages.clear()
@@ -175,6 +193,7 @@ class CaptionDelivery:
         if self._mt_queue.qsize() >= self._limits.mt_replay_watermark:
             self._history_refreshes.clear()
         self._mt_idle.clear()
+        self._sync_live_idle()
         self._mt_work.set()
 
     async def _mt_worker(self) -> None:
@@ -182,10 +201,14 @@ class CaptionDelivery:
             await self._mt_work.wait()
             if not self._mt_queue.empty():
                 job = self._mt_queue.get_nowait()
+                self._live_busy = True
+                self._sync_live_idle()
                 try:
                     await self._process_mt_job(job)
                 finally:
                     self._mt_queue.task_done()
+                    self._live_busy = False
+                    self._sync_live_idle()
             elif self._replays:
                 client_id, remaining = self._replays.popitem(last=False)
                 client = self.roster.get(client_id)
@@ -204,6 +227,7 @@ class CaptionDelivery:
             else:
                 self._mt_work.clear()
                 self._mt_idle.set()
+                self._sync_live_idle()
 
     def _cache_key(self, text_ja: str, lang: str) -> CacheKey:
         return CacheKey(
@@ -230,6 +254,7 @@ class CaptionDelivery:
             lang=lang, text=cached, engine=self._mt_engine_name, mt_ms=0
         )
         utterance.translations[lang] = translation
+        self._notify_translation(utterance, lang)
         return translation
 
     async def _translate(
@@ -284,6 +309,7 @@ class CaptionDelivery:
                 return None
             self._mt_cache.put(self._cache_key(utterance.text_ja, lang), text)
             utterance.translations[lang] = translation
+            self._notify_translation(utterance, lang)
         return translation
 
     async def _process_mt_job(self, job: MTJob) -> None:
