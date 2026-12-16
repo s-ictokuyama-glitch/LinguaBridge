@@ -3,10 +3,15 @@
 from tests.teacher_page import run_teacher_script
 
 
-def test_teacher_clears_qr_and_url_when_network_becomes_invalid():
+def test_teacher_preserves_qr_and_url_on_transient_poll_error_and_recovers():
     run_teacher_script([
-        {"status": 200, "body": {"code": "4831", "join_url": "http://10.53.64.130:8000/?code=4831"}},
+        {"status": 200, "body": {
+            "code": "4831", "teacher_code": "064831", "join_url": "http://10.53.64.130:8000/?code=4831",
+        }},
         {"status": 503, "body": {"detail": "接続先が消失しました。再起動してください。"}},
+        {"status": 200, "body": {
+            "code": "4831", "teacher_code": "064831", "join_url": "http://10.53.64.130:8000/?code=4831",
+        }},
     ], r'''
   elements.get("page-error").textContent = "別の先生タブに接続を引き継ぎました。";
   elements.get("page-error").hidden = false;
@@ -14,10 +19,44 @@ def test_teacher_clears_qr_and_url_when_network_becomes_invalid():
   assert.equal(elements.get("page-error").hidden, false);
   assert.equal(elements.get("qr").textContent, "http://10.53.64.130:8000/?code=4831");
   assert.equal(elements.get("join-url").textContent, elements.get("qr").textContent);
+  assert.equal(elements.get("join-code").textContent, "4831");
+  assert.equal(elements.get("join-code-live").textContent, "4831");
   await sandbox.refreshJoinInfo();
-  for (const id of ["qr", "join-url", "join-code"]) assert.equal(elements.get(id).textContent, "");
+  assert.equal(elements.get("qr").textContent, "http://10.53.64.130:8000/?code=4831");
+  assert.equal(elements.get("join-url").textContent, "http://10.53.64.130:8000/?code=4831");
+  assert.equal(elements.get("join-code").textContent, "4831");
+  assert.equal(elements.get("join-code-live").textContent, "4831");
+  assert.equal(elements.get("local-teacher-code-panel").hidden, false);
   assert.equal(elements.get("network-error").hidden, false);
   assert.match(elements.get("network-error").textContent, /再起動/);
+  await sandbox.refreshJoinInfo();
+  assert.equal(elements.get("network-error").hidden, true);
+  assert.equal(elements.get("join-code").textContent, "4831");
+''')
+
+
+def test_teacher_init_retries_when_initial_teacher_info_fails():
+    run_teacher_script([
+        {"status": 503, "body": {"detail": "ネットワーク確認中"}},
+        {"status": 200, "body": {
+            "code": "4831", "teacher_code": "064831", "join_url": "http://10.53.64.130:8000/?code=4831",
+        }},
+    ], r'''
+  await sandbox.init();
+  assert.equal(elements.get("network-error").hidden, false);
+  assert.equal(sockets.length, 0);
+  const retry = timers.find(timer => timer.delay === 2000);
+  assert.ok(retry, "expected 2000ms startup retry timer");
+  await retry.fn();
+  assert.equal(elements.get("network-error").hidden, true);
+  assert.equal(elements.get("join-code").textContent, "4831");
+  assert.equal(elements.get("qr").textContent, "http://10.53.64.130:8000/?code=4831");
+  assert.equal(sockets.length, 1);
+  assert.ok(timers.some(timer => timer.delay === 5000), "expected 5000ms poll timer after recovery");
+  // Controls were bound unconditionally in init() even though first fetch failed
+  const toggle = elements.get("toggle-local-teacher-code");
+  toggle.dispatchEvent(new Event("click"));
+  assert.equal(elements.get("local-teacher-code").textContent, "064831");
 ''')
 
 

@@ -37,18 +37,79 @@ def test_routes_and_idempotent_removal():
 def test_teacher_replacement_registers_before_old_transport_closes():
     async def scenario():
         roster = Roster()
+        closed = asyncio.Event()
         class OldSocket(RecordingSocket):
             async def close(self, code=1000):
                 assert roster.teacher().ws is replacement
                 await super().close(code)
+                closed.set()
         old = OldSocket()
         await roster.add(old, "teacher")
         replacement = RecordingSocket()
         current = await roster.add(replacement, "teacher", initial={"type": "joined"})
         assert roster.teacher() is current
+        await asyncio.wait_for(closed.wait(), 5)
         assert old.closed_with == 4000
         await wait_for(replacement, "joined")
         await roster.aclose()
+    asyncio.run(scenario())
+
+
+def test_teacher_replacement_does_not_block_on_stalled_old_socket():
+    async def scenario():
+        roster = Roster(LimitsConfig(send_timeout_s=5.0))
+        close_entered, release_close = asyncio.Event(), asyncio.Event()
+
+        class StalledOldSocket(RecordingSocket):
+            async def close(self, code=1000):
+                close_entered.set()
+                await release_close.wait()
+                await super().close(code)
+
+        old = StalledOldSocket()
+        old_client = await roster.add(old, "teacher")
+        replacement = RecordingSocket()
+        current = await asyncio.wait_for(
+            roster.add(replacement, "teacher", initial={"type": "joined"}),
+            timeout=0.5,
+        )
+        assert roster.teacher() is current
+        assert not roster.contains(old_client)
+        await wait_for(replacement, "joined")
+        await asyncio.wait_for(close_entered.wait(), 1.0)
+        assert old.closed_with is None
+        release_close.set()
+        await asyncio.wait_for(roster.aclose(), 1.0)
+        assert old.closed_with == 4000
+        assert not roster._closing_tasks
+
+    asyncio.run(scenario())
+
+
+def test_send_teacher_drop_if_full_preserves_teacher_connection():
+    async def scenario():
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class SlowSocket(RecordingSocket):
+            async def send_json(self, data):
+                entered.set()
+                await release.wait()
+                await super().send_json(data)
+
+        roster = Roster(LimitsConfig(send_queue_max=2, send_timeout_s=5.0))
+        teacher = SlowSocket()
+        await roster.add(teacher, "teacher")
+        assert roster.send_teacher({"type": "stats", "n": 0}) is True
+        await asyncio.wait_for(entered.wait(), 1.0)
+        assert roster.send_teacher({"type": "stats", "n": 1}, drop_if_full=True) is True
+        assert roster.send_teacher({"type": "stats", "n": 2}, drop_if_full=True) is False
+        assert teacher.closed_with is None
+        assert roster.send_teacher({"type": "asr_final", "seq": 1}) is True
+        release.set()
+        await wait_for(teacher, "asr_final", seq=1)
+        assert teacher.closed_with is None
+        await roster.aclose()
+
     asyncio.run(scenario())
 
 

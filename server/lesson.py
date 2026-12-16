@@ -167,13 +167,17 @@ class Lesson:
                 await asyncio.gather(self._recording_task, return_exceptions=True)
             await self.roster.aclose()
 
-    async def leave(self, client: Client) -> None:
-        self.pipeline.captions.cancel_history(client)
-        await self.roster.remove(client)
-        if (self._shutdown_task is None and client.role == "teacher"
+    async def _auto_pause_if_teacher_missing(self) -> None:
+        if (self._shutdown_task is None
                 and self.roster.teacher() is None and self.state == "live"):
             self.auto_paused = True
             await self._transition("paused")
+
+    async def leave(self, client: Client) -> None:
+        self.pipeline.captions.cancel_history(client)
+        await self.roster.remove(client)
+        if client.role == "teacher":
+            await self._auto_pause_if_teacher_missing()
 
     def set_recording(self, on: bool) -> None:
         if self._shutdown_task is not None:
@@ -213,6 +217,10 @@ class Lesson:
             else:
                 await self.send_now(socket, payload)
             return current
+        was_teacher = (
+            current is not None and self.roster.contains(current)
+            and current.role == "teacher"
+        )
         if current is not None:
             self.pipeline.captions.cancel_history(current)
         client = await self.roster.add(
@@ -225,6 +233,8 @@ class Lesson:
                 recording_save_error=self._failed_recording_message(),
             ).model_dump(exclude={"recording_save_error"} if msg.role == "student" else set()),
         )
+        if was_teacher and msg.role != "teacher":
+            await self._auto_pause_if_teacher_missing()
         if msg.role == "student" and msg.last_seq is not None:
             await self.pipeline.captions.replay_history(client, msg.last_seq)
         if (self._shutdown_task is None and msg.role == "teacher"

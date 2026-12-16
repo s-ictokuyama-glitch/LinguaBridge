@@ -33,6 +33,7 @@ class Roster:
         self._limits = limits or LimitsConfig()
         self._clients: dict[str, Client] = {}
         self._senders: dict[str, ClientSender] = {}
+        self._closing_tasks: set[asyncio.Task[None]] = set()
 
     @property
     def clients(self) -> tuple[Client, ...]:
@@ -75,8 +76,20 @@ class Roster:
         detached = [(c, self._detach(c), code) for c, code in retiring]
         for retired, previous_sender, code in detached:
             if previous_sender is not None:
-                await self._close(retired, previous_sender, code)
+                if code == _REPLACED:
+                    self._spawn_close(retired, previous_sender, code)
+                else:
+                    await self._close(retired, previous_sender, code)
         return client
+
+    def _spawn_close(self, client: Client, sender: ClientSender,
+                     close_code: int | None) -> None:
+        task = asyncio.create_task(
+            self._close(client, sender, close_code),
+            name=f"roster-close-{client.id[:8]}",
+        )
+        self._closing_tasks.add(task)
+        task.add_done_callback(self._closing_tasks.discard)
 
     def _detach(self, client: Client) -> ClientSender | None:
         if not self.contains(client):
@@ -104,10 +117,9 @@ class Roster:
         sender = self._senders.get(client.id)
         return sender is not None and sender.send(payload, drop_if_full=drop_if_full)
 
-    def send_teacher(self, payload: dict) -> None:
+    def send_teacher(self, payload: dict, *, drop_if_full: bool = False) -> bool:
         teacher = self.teacher()
-        if teacher is not None:
-            self.send(teacher, payload)
+        return teacher is not None and self.send(teacher, payload, drop_if_full=drop_if_full)
 
     def send_language(self, lang: str, payload: dict) -> None:
         for client in self.students():
@@ -120,3 +132,5 @@ class Roster:
 
     async def aclose(self) -> None:
         await asyncio.gather(*(self.remove(c) for c in self.clients))
+        while self._closing_tasks:
+            await asyncio.gather(*tuple(self._closing_tasks), return_exceptions=True)

@@ -243,11 +243,43 @@ async def test_teacher_last_wins_and_old_leave_cannot_pause():
         teacher, old = await join(lesson, role="teacher")
         await lesson.control("start")
         current, new = await join(lesson, role="teacher")
+        for _ in range(20):
+            if old.closed_with == 4000:
+                break
+            await asyncio.sleep(0)
         assert old.closed_with == 4000
         await lesson.leave(teacher)
         assert lesson.roster.teacher() is current
         assert lesson.state == "live"
         assert (await wait_for(new, "joined"))["session_state"] == "live"
+
+
+@run_async
+async def test_same_ws_teacher_demotion_to_student_auto_pauses_live_lesson():
+    async with classroom() as lesson:
+        _, observer = await join(lesson)
+        teacher, teacher_socket = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await wait_for(observer, "session", state="live")
+
+        demoted = await lesson.join(
+            teacher_socket,
+            teacher,
+            proto.JoinMessage(type="join", role="student", code=JOIN_CODE, lang="en"),
+            "127.0.0.1",
+        )
+        assert demoted is not None and demoted.role == "student"
+        assert lesson.roster.teacher() is None
+        assert lesson.state == "paused"
+        assert lesson.auto_paused is True
+        await wait_for(observer, "session", state="paused")
+        await wait_for(teacher_socket, "session", state="paused")
+
+        replacement, _ = await join(lesson, role="teacher")
+        assert lesson.roster.teacher() is replacement
+        assert lesson.state == "live"
+        assert lesson.auto_paused is False
+        await wait_for(observer, "session", state="live")
 
 
 @run_async

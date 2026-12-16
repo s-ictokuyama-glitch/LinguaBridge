@@ -65,6 +65,10 @@ class Connection:
         client = self._client
         return client if client is not None and self._lesson.roster.contains(client) else None
 
+    @property
+    def is_joined(self) -> bool:
+        return self._current_client() is not None
+
     @staticmethod
     def _is_teacher(client: Client | None) -> bool:
         return client is not None and client.role == "teacher"

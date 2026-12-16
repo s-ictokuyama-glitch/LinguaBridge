@@ -94,14 +94,36 @@ def test_teacher_info_keeps_tls_snapshot_after_certificate_swap(tmp_path):
     assert after["tls"] == publication.tls
 
 
-def test_failure_stays_fixed_after_network_returns(tmp_path, monkeypatch):
+def test_transient_network_drop_recovers_and_positive_check_uses_ttl_cache(tmp_path, monkeypatch):
     addresses = [WIFI]
-    monkeypatch.setattr("server.network.list_addresses", lambda: addresses)
-    publication = Publication(ServerConfig(cert_dir=str(tmp_path)))
+    calls = 0
+
+    def fake_list():
+        nonlocal calls
+        calls += 1
+        return list(addresses)
+
+    now = [100.0]
+    monkeypatch.setattr("server.network.list_addresses", fake_list)
+    publication = Publication(ServerConfig(cert_dir=str(tmp_path)), cache_ttl_s=2.0, clock=lambda: now[0])
+    calls = 0
+
+    assert publication.current().ip == IP
+    assert calls == 1
+
+    # Within TTL, positive check is cached without re-querying OS interfaces
+    now[0] += 1.0
+    assert publication.current().ip == IP
+    assert calls == 1
+
+    # After TTL expires, disappearance raises ValueError
+    now[0] += 1.5
     addresses.clear()
-    with pytest.raises(ValueError) as first:
+    with pytest.raises(ValueError, match="再起動"):
         publication.current()
+    assert calls == 2
+
+    # Negative result is not locked or cached: return recovers immediately
     addresses.append(WIFI)
-    with pytest.raises(ValueError) as second:
-        publication.current()
-    assert str(first.value) == str(second.value)
+    assert publication.current().ip == IP
+    assert calls == 3

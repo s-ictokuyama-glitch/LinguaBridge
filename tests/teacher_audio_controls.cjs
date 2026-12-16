@@ -259,6 +259,7 @@ async function createTeacherHarness({
   };
 
   return {
+    document: sandbox.document,
     elements,
     storage,
     gumConstraints,
@@ -537,4 +538,29 @@ test("manual resume and lesson end clear failed auto-recovery notice and congest
   await h.click("end-btn");
   assert.equal(notice.hidden, true);
   assert.equal(notice.textContent, "");
+});
+
+test("close code 4000 releases mic and AudioContext, transitions page state to disconnected, and does not reconnect", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+
+  const stream = h.streams[0];
+  const ctx = h.contexts[0];
+  const ws = h.sockets[0];
+  assert.equal(stream.track.readyState, "live");
+  assert.equal(ctx.closed, false);
+
+  const timersBefore = h.timers.length;
+  await ws.emit("close", { code: 4000 });
+  await h.flushMicrotasks();
+
+  assert.equal(stream.track.readyState, "ended");
+  assert.equal(ctx.closed, true);
+  assert.equal(h.document.body.dataset.state, "disconnected");
+  assert.equal(h.elements.get("page-error").hidden, false);
+  assert.match(h.elements.get("page-error").textContent, /別のタブ・端末/);
+  assert.match(h.elements.get("session-state").textContent, /別のタブ・端末/);
+  assert.equal(h.elements.get("start-btn").disabled, true);
+  const reconnectTimers = h.timers.slice(timersBefore).filter((t) => t.delay === 2000);
+  assert.equal(reconnectTimers.length, 0);
 });

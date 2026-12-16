@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 import threading
+import time
 from urllib.parse import urlencode
 
 from server import network
 from server.certificates import certificate_ready, inspect_certificate
 from server.config import ServerConfig
+
+_CACHE_TTL_S = 2.0
+_NETWORK_CHANGED_ERROR = (
+    "ネットワークが変更されました。サーバーを再起動し、接続先を再選択してください。"
+)
 
 
 @dataclass(frozen=True, init=False)
@@ -23,10 +30,19 @@ class Publication:
     https_available: bool
     _tls: dict = field(repr=False, compare=False)
     _lock: threading.Lock = field(repr=False, compare=False)
-    _error: str | None = field(default=None, repr=False, compare=False)
+    _cache_ttl_s: float = field(default=_CACHE_TTL_S, repr=False, compare=False)
+    _clock: Callable[[], float] = field(default=time.monotonic, repr=False, compare=False)
+    _verified_at: float | None = field(default=None, repr=False, compare=False)
 
-    def __init__(self, config: ServerConfig, *, requested_ip: str | None = None,
-                 interactive: bool = False):
+    def __init__(
+        self,
+        config: ServerConfig,
+        *,
+        requested_ip: str | None = None,
+        interactive: bool = False,
+        cache_ttl_s: float = _CACHE_TTL_S,
+        clock: Callable[[], float] = time.monotonic,
+    ):
         selected = network.choose_address(
             requested_ip if requested_ip is not None else config.advertise_ip,
             interactive=interactive,
@@ -36,8 +52,9 @@ class Publication:
             ("selected", selected), ("http_port", config.http_port),
             ("https_port", config.https_port), ("cert_path", config.cert_path()),
             ("key_path", config.key_path()), ("_tls", deepcopy(tls)),
-            ("https_available", certificate_ready(tls)), ("_error", None),
-            ("_lock", threading.Lock()),
+            ("https_available", certificate_ready(tls)),
+            ("_lock", threading.Lock()), ("_cache_ttl_s", cache_ttl_s),
+            ("_clock", clock), ("_verified_at", None),
         ):
             object.__setattr__(self, name, value)
 
@@ -69,12 +86,13 @@ class Publication:
 
     def current(self) -> Publication:
         with self._lock:
-            if self._error is None:
-                addresses = network.list_addresses()
-                if not any(item.usable and (item.name, item.ip) ==
-                           (self.selected.name, self.ip) for item in addresses):
-                    object.__setattr__(self, "_error",
-                        "ネットワークが変更されました。サーバーを再起動し、接続先を再選択してください。")
-            if self._error is not None:
-                raise ValueError(self._error)
+            now = self._clock()
+            if self._verified_at is not None and now - self._verified_at < self._cache_ttl_s:
+                return self
+            addresses = network.list_runtime_addresses()
+            if not any(item.usable and (item.name, item.ip) ==
+                       (self.selected.name, self.ip) for item in addresses):
+                object.__setattr__(self, "_verified_at", None)
+                raise ValueError(_NETWORK_CHANGED_ERROR)
+            object.__setattr__(self, "_verified_at", now)
         return self
