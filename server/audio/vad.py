@@ -23,10 +23,13 @@ VoiceSegmenter はフレーム単位のVAD判定から発話セグメントを�
 
 from __future__ import annotations
 
+import inspect
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
 
 import numpy as np
 
@@ -35,6 +38,31 @@ if TYPE_CHECKING:
 
 # 強制分割で切る位置を探す範囲（上限の直前の秒数）。この中で一番静かなフレームで切る
 FORCE_LOOKBACK_S = 2
+_BUNDLED_SILERO_MODEL = Path(__file__).resolve().parent / "assets" / "silero_vad_v6.onnx"
+_SILERO_SESSIONS: dict[Path, Any] = {}
+
+
+def _load_silero_session(model_path: Path | None = None) -> Any:
+    """同梱の Silero VAD ONNX モデルを onnxruntime で直接読み込む。"""
+    resolved = (_BUNDLED_SILERO_MODEL if model_path is None else Path(model_path)).resolve()
+    cached = _SILERO_SESSIONS.get(resolved)
+    if cached is not None:
+        return cached
+    if not resolved.is_file():
+        raise FileNotFoundError(f"Silero VAD ONNX モデルが見つかりません: {resolved}")
+    import onnxruntime as ort  # type: ignore[import-untyped]
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    options.inter_op_num_threads = 1
+    options.log_severity_level = 3
+    session = ort.InferenceSession(
+        str(resolved),
+        providers=["CPUExecutionProvider"],
+        sess_options=options,
+    )
+    _SILERO_SESSIONS[resolved] = session
+    return session
 
 
 class FrameVAD(Protocol):
@@ -50,43 +78,47 @@ class EnergyVAD:
 
     frame_ms = 100
 
-    def __init__(self, threshold: float = 300.0) -> None:
+    def __init__(
+        self, threshold: float = 300.0, *, continue_threshold: float | None = None
+    ) -> None:
         self.threshold = threshold
+        self.continue_threshold = threshold if continue_threshold is None else continue_threshold
 
-    def is_speech(self, frame: np.ndarray) -> bool:
+    def is_speech(self, frame: np.ndarray, *, continuing: bool = False) -> bool:
         if frame.size == 0:
             return False
         rms = float(np.sqrt(np.mean(np.square(frame.astype(np.float64)))))
-        return rms > self.threshold
+        limit = self.continue_threshold if continuing else self.threshold
+        return rms > limit
 
     def reset(self) -> None:
         pass
 
 
 class SileroVAD:
-    """Silero VAD（faster-whisper 同梱の ONNX モデル）のストリーミング利用。
+    """Silero VAD（同梱 ONNX モデル）のストリーミング利用。
 
-    512サンプル（32ms @16kHz）単位で音声確率を返す。同梱の SileroVADModel API は
-    バッチ指向で呼び出しごとにRNN状態がリセットされるため、ONNXセッションを直接呼び、
-    h/c 状態と直前64サンプルの文脈を自前で保持する（faster-whisper 1.2系で動作確認）。
+    512サンプル（32ms @16kHz）単位で音声確率を返す。ONNXセッションを直接呼び、
+    h/c 状態と直前64サンプルの文脈を自前で保持する。
     """
 
     FRAME_SAMPLES = 512
     _CONTEXT_SAMPLES = 64
     frame_ms = 32  # 512サンプル @16kHz
 
-    def __init__(self, threshold: float = 0.5) -> None:
-        from faster_whisper.vad import get_vad_model
-
-        session = getattr(get_vad_model(), "session", None)
-        if session is None:
-            raise RuntimeError(
-                "faster-whisper の Silero VAD 内部API（SileroVADModel.session）が"
-                "見つからない。faster-whisper のバージョン変更が原因の可能性。"
-                "requirements.txt のバージョン指定と本クラスの実装を確認のこと"
-            )
-        self._session = session
+    def __init__(
+        self,
+        threshold: float = 0.5,
+        *,
+        continue_threshold: float | None = None,
+        model_path: Path | None = None,
+        session: Any | None = None,
+    ) -> None:
+        self._session = session if session is not None else _load_silero_session(model_path)
         self.threshold = threshold
+        self.continue_threshold = (
+            min(threshold, 0.35) if continue_threshold is None else continue_threshold
+        )
         self._h = np.zeros((1, 1, 128), dtype=np.float32)
         self._c = np.zeros((1, 1, 128), dtype=np.float32)
         self._context = np.zeros(self._CONTEXT_SAMPLES, dtype=np.float32)
@@ -96,7 +128,7 @@ class SileroVAD:
         self._c = np.zeros((1, 1, 128), dtype=np.float32)
         self._context = np.zeros(self._CONTEXT_SAMPLES, dtype=np.float32)
 
-    def is_speech(self, frame: np.ndarray) -> bool:
+    def speech_probability(self, frame: np.ndarray) -> float:
         audio = frame.astype(np.float32) / 32768.0
         if audio.size != self.FRAME_SAMPLES:  # 防御。VoiceSegmenter は常に固定長を渡す
             padded = np.zeros(self.FRAME_SAMPLES, dtype=np.float32)
@@ -107,13 +139,17 @@ class SileroVAD:
             None, {"input": model_input, "h": self._h, "c": self._c}
         )
         self._context = audio[-self._CONTEXT_SAMPLES:]
-        return float(np.asarray(out).reshape(-1)[0]) > self.threshold
+        return float(np.asarray(out).reshape(-1)[0])
+
+    def is_speech(self, frame: np.ndarray, *, continuing: bool = False) -> bool:
+        limit = self.continue_threshold if continuing else self.threshold
+        return self.speech_probability(frame) > limit
 
 
 def build_frame_vad(vad_config: VadConfig) -> FrameVAD:
     """設定から FrameVAD 実装を作る。フレーム長は各実装の frame_ms 属性が持つ。"""
     if vad_config.engine == "silero":
-        return SileroVAD(vad_config.threshold)
+        return SileroVAD(vad_config.threshold, continue_threshold=vad_config.continue_threshold)
     if vad_config.engine == "energy":
         if vad_config.threshold <= 1.0:
             # silero用の確率閾値のまま energy に切り替えると全フレームが音声判定になる
@@ -121,8 +157,20 @@ def build_frame_vad(vad_config: VadConfig) -> FrameVAD:
                 f"energy VAD の threshold は int16 RMS スケール（例: 300）。"
                 f"現在値 {vad_config.threshold} は silero 用の確率閾値の可能性"
             )
-        return EnergyVAD(vad_config.threshold)
+        cont = (
+            vad_config.continue_threshold
+            if vad_config.continue_threshold is not None and vad_config.continue_threshold > 1.0
+            else None
+        )
+        return EnergyVAD(vad_config.threshold, continue_threshold=cont)
     raise ValueError(f"未知のVADエンジン: {vad_config.engine}")
+
+
+def _make_speech_detector(vad: FrameVAD) -> Callable[[np.ndarray, bool], bool]:
+    if "continuing" in inspect.signature(vad.is_speech).parameters:
+        fn: Callable[..., bool] = vad.is_speech
+        return lambda frame, continuing: fn(frame, continuing=continuing)
+    return lambda frame, _continuing: vad.is_speech(frame)
 
 
 @dataclass
@@ -193,6 +241,7 @@ class VoiceSegmenter:
                 "以上にすること（Segment より先に Turn が確定してしまう）"
             )
         self._vad = vad
+        self._detect_speech = _make_speech_detector(vad)
         self._sample_rate = sample_rate
         self._frame_len = sample_rate * frame_ms // 1000
         # 切り上げ: フレーム長で割り切れない場合も「min_silence_ms 以上の無音」を保証する
@@ -236,8 +285,9 @@ class VoiceSegmenter:
         # VAD判定はフレーム粒度なので、開始フレームだけだと立ち上がりの子音が削れる）。
         # start_speech_ms ぶんのフレームも「開始と判定される前」なのでここに溜まる。
         # その数を足しておかないと、開始待ちのぶんだけプリロールが食われて語頭が削れる
+        self._pre_roll_frames = max(0, pre_roll_ms // frame_ms)
         self._pre_roll: deque[np.ndarray] = deque(
-            maxlen=max(0, pre_roll_ms // frame_ms) + self._speech_frames_to_open
+            maxlen=self._pre_roll_frames + self._speech_frames_to_open
         )
 
     @property
@@ -303,7 +353,7 @@ class VoiceSegmenter:
 
     def _process_frame(self, frame: np.ndarray) -> list[SegmenterEvent]:
         self._offset += frame.size
-        speech = self._vad.is_speech(frame)
+        speech = self._detect_speech(frame, bool(self._frames))
         if speech:
             self.last_speech_at = time.monotonic()
 
@@ -341,9 +391,7 @@ class VoiceSegmenter:
 
         self._speech_run += 1
         if not continuation and self._speech_run < self._speech_frames_to_open:
-            if self._post_silence_run is not None:
-                self._post_silence_run = 0
-            return []  # まだ発話とみなさない（VAD の誤検知1枚で立ち上げない）
+            return []  # まだ発話とみなさない（VAD の誤検知1枚で立ち上げず、無音計数もリセットしない）
 
         self._post_silence_run = None
         opening = list(self._pre_roll)
@@ -426,9 +474,17 @@ class VoiceSegmenter:
         )
 
     def _close(self, forced: bool) -> Segment:
+        handoff_frames: list[np.ndarray] = []
+        if not forced and self._silence_run > 0 and len(self._frames) > self._silence_run:
+            handoff = min(self._silence_run // 2, self._pre_roll_frames)
+            if handoff > 0:
+                handoff_frames = self._frames[-handoff:]
+                self._frames = self._frames[:-handoff]
         segment = self._current_segment(forced)
         # 直前まで数えていた無音を引き継ぐ（無音で閉じた場合は
         # すでに _silence_frames_to_close ぶん経っている）
         self._post_silence_run = self._silence_run
         self._reset_utterance()
+        if handoff_frames:
+            self._pre_roll.extend(handoff_frames)
         return segment

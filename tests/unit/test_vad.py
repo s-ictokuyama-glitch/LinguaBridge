@@ -2,10 +2,29 @@
 
 from __future__ import annotations
 
+import asyncio
+import sys
+import threading
+from pathlib import Path
+from unittest.mock import patch
+
 import numpy as np
 import pytest
 
-from server.audio.vad import EnergyVAD, Segment, SpeechActivity, TurnBoundary, VoiceSegmenter
+from server.asr.fake_engine import FakeASREngine
+from server.audio.vad import (
+    EnergyVAD,
+    Segment,
+    SileroVAD,
+    SpeechActivity,
+    TurnBoundary,
+    VoiceSegmenter,
+    build_frame_vad,
+)
+from server.config import AppConfig, VadConfig, load_config
+from server.mt.fake_engine import FakeTranslationEngine
+from server.pipeline import Pipeline
+from server.roster import Roster
 from tests.helpers import SAMPLE_RATE, chunks, silence_pcm, speech_pcm
 
 
@@ -263,7 +282,7 @@ def test_boundary_arrives_on_the_first_frame_at_its_deadline(check_ms, force_ms)
 
 
 @pytest.mark.parametrize("burst_frames", [1, 2])
-def test_short_sound_restarts_pending_boundary_deadline(burst_frames: int):
+def test_short_sound_does_not_reset_pending_boundary_deadline(burst_frames: int):
     seg = VoiceSegmenter(
         EnergyVAD(300), frame_ms=32, start_speech_ms=96,
         min_silence_ms=500, force_silence_ms=1000,
@@ -273,14 +292,48 @@ def test_short_sound_restarts_pending_boundary_deadline(burst_frames: int):
 
     burst = np.full(burst_frames * 512, 2000, dtype=np.int16)
     assert seg.feed(burst) == []
-    assert seg.feed(np.zeros(31 * 512, dtype=np.int16)) == []
+    # 16フレームの無音にさらに15フレーム足しても31フレーム（期限未満）
+    assert seg.feed(np.zeros(15 * 512, dtype=np.int16)) == []
+    # 16フレーム目（通算32フレーム）で TurnBoundary が発火する（単発ノイズでリセットされない）
     events = seg.feed(np.zeros(512, dtype=np.int16))
     assert [type(e) for e in events] == [TurnBoundary]
-    assert events[0].at == pytest.approx((3 + 16 + burst_frames + 32) * 0.032)
+    assert events[0].at == pytest.approx((3 + 16 + burst_frames + 16) * 0.032)
 
     assert seg.feed(np.zeros(32 * 512, dtype=np.int16)) == []
     assert seg.feed(burst) == []
     assert seg.feed(np.zeros(32 * 512, dtype=np.int16)) == []
+
+
+def test_intermittent_single_frame_noise_does_not_starve_turn_boundary():
+    """start_speech_ms 未満の単発ノイズが断続的に入っても TurnBoundary が飢餓しない。"""
+    seg = VoiceSegmenter(
+        EnergyVAD(300), frame_ms=32, start_speech_ms=96,
+        min_silence_ms=500, force_silence_ms=1000,
+    )
+    seg.feed(np.full(3 * 512, 1000, dtype=np.int16))
+    assert [type(e) for e in seg.feed(np.zeros(16 * 512, dtype=np.int16))] == [Segment]
+
+    noise = np.full(512, 2000, dtype=np.int16)
+    quiet = np.zeros(2 * 512, dtype=np.int16)
+    boundaries: list[TurnBoundary] = []
+    for _ in range(10):
+        boundaries.extend(e for e in seg.feed(noise) if isinstance(e, TurnBoundary))
+        boundaries.extend(e for e in seg.feed(quiet) if isinstance(e, TurnBoundary))
+    assert len(boundaries) == 1
+
+
+def test_real_speech_at_deadline_eve_does_not_emit_premature_boundary():
+    """期限直前（31フレーム無音後）に本物の発話（3フレーム）が始まっても誤って切らない。"""
+    seg = VoiceSegmenter(
+        EnergyVAD(300), frame_ms=32, start_speech_ms=96,
+        min_silence_ms=500, force_silence_ms=1000,
+    )
+    seg.feed(np.full(3 * 512, 1000, dtype=np.int16))
+    assert [type(e) for e in seg.feed(np.zeros(31 * 512, dtype=np.int16))] == [Segment]
+    events = seg.feed(np.full(3 * 512, 2000, dtype=np.int16))
+    assert not any(isinstance(e, TurnBoundary) for e in events)
+    assert any(isinstance(e, SpeechActivity) for e in events)
+    assert seg.is_open
 
 
 def test_short_gap_closes_segment_without_boundary():
@@ -517,3 +570,137 @@ def test_interruption_after_forced_split_still_requires_a_new_onset(interruption
 
     assert seg.feed(speech_pcm(3000, 0.1)) == []
     assert seg.flush() is None
+
+
+# ---- #265: 独立 Silero ロード・ヒステリシス・末尾無音トリム＆プリロール引き継ぎ・イベントループ隔離 ----
+
+
+class _FixedProbSession:
+    def __init__(self, probs: list[float]) -> None:
+        self._probs = list(probs)
+        self._index = 0
+
+    def run(self, _outputs: object, inputs: dict[str, np.ndarray]):
+        prob = self._probs[self._index] if self._index < len(self._probs) else 0.0
+        self._index += 1
+        return np.array([[prob]], dtype=np.float32), inputs["h"], inputs["c"]
+
+
+def test_silero_vad_loads_bundled_onnx_without_faster_whisper():
+    with patch.dict(sys.modules, {"faster_whisper": None, "faster_whisper.vad": None}):
+        vad = SileroVAD(threshold=0.5, continue_threshold=0.35)
+        prob = vad.speech_probability(np.zeros(512, dtype=np.int16))
+        assert 0.0 <= prob <= 1.0
+        assert vad.is_speech(np.zeros(512, dtype=np.int16)) is False
+
+
+def test_silero_hysteresis_opens_above_start_and_continues_above_continue_threshold():
+    # 0.40 は発話開始閾値(0.5)未満なので立ち上がらない。0.60 で開始後は 0.40 (>0.35) が
+    # 発話継続とみなされ、0.30 (<=0.35) が min_silence_ms 分続いて初めて閉じる。
+    probs = [0.40, 0.60, 0.40, 0.40, 0.30, 0.30]
+    vad = SileroVAD(threshold=0.5, continue_threshold=0.35, session=_FixedProbSession(probs))
+    seg = VoiceSegmenter(vad, frame_ms=32, min_silence_ms=64, pre_roll_ms=0, start_speech_ms=0)
+    frame = np.full(512, 1000, dtype=np.int16)
+
+    assert seg.feed(frame) == []  # 0.40: 未開始
+    assert not seg.is_open
+    assert [type(e) for e in seg.feed(frame)] == [SpeechActivity]  # 0.60: 開始
+    assert seg.is_open
+    assert [type(e) for e in seg.feed(frame)] == [SpeechActivity]  # 0.40: 継続
+    assert [type(e) for e in seg.feed(frame)] == [SpeechActivity]  # 0.40: 継続
+    assert seg.feed(frame) == []  # 0.30: 無音1
+    assert seg.is_open
+    closed = [e for e in seg.feed(frame) if isinstance(e, Segment)]  # 0.30: 無音2 → 確定
+    assert len(closed) == 1
+    assert not seg.is_open
+    # 開始フレーム(0.60)と継続2フレーム(0.40 x 2)の計3フレームが発話末尾(t_end)に含まれる
+    assert closed[0].t_end == pytest.approx(4 * 0.032)
+
+
+def test_vad_config_validates_continue_threshold():
+    assert VadConfig(engine="energy", threshold=300).continue_threshold is None
+    assert VadConfig(engine="silero", threshold=0.5, continue_threshold=0.35).continue_threshold == 0.35
+    with pytest.raises(ValueError, match="continue_threshold"):
+        VadConfig(engine="silero", threshold=0.5, continue_threshold=0.6)
+    with pytest.raises(ValueError, match="0..1"):
+        VadConfig(engine="silero", threshold=0.5, continue_threshold=1.2)
+    vad = build_frame_vad(VadConfig(engine="silero", threshold=0.5, continue_threshold=0.35))
+    assert isinstance(vad, SileroVAD)
+    assert vad.continue_threshold == 0.35
+
+
+def test_trailing_silence_trim_and_preroll_handoff_preserves_immediate_next_onset():
+    """自然終了時に末尾無音の後半を削り、直後の次発話のプリロールへ引き継ぐ。"""
+    seg = VoiceSegmenter(
+        EnergyVAD(300),
+        sample_rate=SAMPLE_RATE,
+        frame_ms=100,
+        min_silence_ms=500,  # 5フレーム無音で閉じる → 後半2フレームをプリロールへ引き継ぎ
+        pre_roll_ms=200,     # 2フレーム
+    )
+    # 発話1 (0.5s) + ちょうど500ms無音 + 直後に発話2 (0.5s) + 500ms無音
+    # 無音区間をフレーム単位で識別できるよう 0 値で挟み、位置と長さを直接確認する
+    pcm = np.concatenate([
+        speech_pcm(1000, 0.5),
+        silence_pcm(0.5),
+        speech_pcm(2000, 0.5),
+        silence_pcm(0.5),
+    ])
+    segments = [e for e in feed_all(seg, pcm) if isinstance(e, Segment)]
+    assert len(segments) == 2
+    first, second = segments
+    # 発話1: 0.5s 発話 + 0.3s 末尾無音 = 0.8s（0.5s 全量ではなく0.2s削られている）
+    assert first.pcm.size == int(0.8 * SAMPLE_RATE)
+    assert first.t_end == pytest.approx(0.5)
+    # 発話2: 引き継いだ0.2sプリロール + 0.5s 発話 + 0.3s 末尾無音 = 1.0s
+    # 開始時刻が発話1の末尾(0.8s)とちょうど接続し、語頭の前に0.2sのプリロールがある
+    assert second.t_start == pytest.approx(0.8)
+    assert second.pcm.size == int(1.0 * SAMPLE_RATE)
+    assert np.all(second.pcm[: int(0.2 * SAMPLE_RATE)] == 0)
+    assert int(second.pcm[int(0.2 * SAMPLE_RATE)]) == 2000
+
+
+def test_pipeline_runs_vad_off_the_event_loop_thread_in_fifo_order():
+    """Pipeline の feed_audio / flush_audio は専用 VAD スレッドで直列実行される。"""
+
+    async def scenario() -> None:
+        config = AppConfig(vad=VadConfig(engine="energy", threshold=300))
+        pipeline = Pipeline(
+            Roster(config.limits), config, FakeASREngine(), FakeTranslationEngine(["en"])
+        )
+        loop_thread = threading.get_ident()
+        observed_threads: list[tuple[str, int, str]] = []
+        original_feed = pipeline._segmenter.feed
+        original_flush = pipeline._segmenter.flush
+
+        def traced_feed(pcm: np.ndarray):
+            observed_threads.append(("feed", threading.get_ident(), threading.current_thread().name))
+            return original_feed(pcm)
+
+        def traced_flush():
+            observed_threads.append(("flush", threading.get_ident(), threading.current_thread().name))
+            return original_flush()
+
+        pipeline._segmenter.feed = traced_feed  # type: ignore[method-assign]
+        pipeline._segmenter.flush = traced_flush  # type: ignore[method-assign]
+        await pipeline.set_accepting_audio(True)
+        try:
+            await pipeline.feed_audio(speech_pcm(1000, 0.2).tobytes())
+            await pipeline.feed_audio(speech_pcm(1000, 0.2).tobytes())
+            await pipeline.flush_audio()
+        finally:
+            await pipeline.stop()
+
+        assert [op for op, _, _ in observed_threads] == ["feed", "feed", "flush"]
+        assert all(tid != loop_thread for _, tid, _ in observed_threads)
+        assert len({tid for _, tid, _ in observed_threads}) == 1
+        assert all(name.startswith("vad") for _, _, name in observed_threads)
+
+    asyncio.run(scenario())
+
+
+def test_default_config_aligns_max_utterance_and_asr_queue_capacity():
+    for cfg in (AppConfig(), load_config(Path(__file__).resolve().parents[2] / "config.yaml")):
+        assert 15 <= cfg.vad.max_utterance_s <= 18
+        assert 45.0 <= cfg.limits.asr_queue_seconds <= 60.0
+        assert cfg.limits.asr_queue_seconds >= 3 * cfg.vad.max_utterance_s

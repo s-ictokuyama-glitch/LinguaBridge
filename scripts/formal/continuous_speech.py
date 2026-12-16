@@ -24,8 +24,8 @@ from lesson_liveness import ControlledExecutor, Scenario, Socket, Translation, V
 from silero_contract import ContractSession, model_scope
 
 FRAME = 512
-TRIGGER = 938
-PERIODS = (876, 907, 938)
+TRIGGER = 500
+PERIODS = (438, 469, 500)
 CHUNKS = (511, 512, 1600)
 RELEASES = ("eager", "hold_asr", "hold_mt")
 
@@ -49,17 +49,8 @@ def words(start, end):
     return f"【{start}:{end}】温度が高いので"
 
 
-def turns(parts, *, flush):
-    confirmed, pending, size = [], [], 0
-    for start, end in parts:
-        pending.append(words(start, end))
-        size += end - start
-        if size >= 480000:
-            confirmed.append("".join(pending))
-            pending, size = [], 0
-    if pending and flush:
-        confirmed.append("".join(pending))
-    return confirmed
+def turns(parts):
+    return [words(start, end) for start, end in parts]
 
 
 class Recognition:
@@ -98,7 +89,7 @@ class Classroom(Scenario):
 
         self.frames, self.period, self.clock = frames, period, clock
         self.parts = spans(frames, period)
-        self.expected_turns = turns(self.parts, flush=True)
+        self.expected_turns = turns(self.parts)
         self.trace = [f"frames={frames}, quiet_period={period}"]
         self.input_samples = 0
         self.tail = np.zeros(0, dtype=np.int16)
@@ -211,7 +202,7 @@ async def boundary_case(period, frames, chunk, release):
             await case.release()
         forced = case.parts[:max(0, (frames - TRIGGER) // period + 1)]
         case.require(case.recognition.seen == forced, "pcm_partition", forced, case.recognition.seen)
-        case.compare(turns(forced, flush=False))
+        case.compare(turns(forced))
         await case.finish_and_continue()
         return dict(asr_calls=case.pipeline.asr_calls, captions=len(case.expected_turns))
     finally:
@@ -221,11 +212,10 @@ async def boundary_case(period, frames, chunk, release):
 async def sustained(seconds):
     clock = Clock()
     frames = seconds * 16000 // FRAME
-    case = Classroom(frames, 907, clock=clock)
+    case = Classroom(frames, 469, clock=clock)
     deadlines = deque()
     for index in range(1, len(case.parts)):
-        if index % 2 == 0:
-            deadlines.append(((907 * (index - 1) + TRIGGER) * .032 + 2, index // 2))
+        deadlines.append(((469 * (index - 1) + TRIGGER) * .032 + 2, index))
     peaks = dict(audio_seconds=0, mt_jobs=0, segment_frames=0, pending_parts=0, history=0, cache=0)
     with clock_scope(clock):
         try:
@@ -243,7 +233,7 @@ async def sustained(seconds):
                 sizes = dict(audio_seconds=p.audio_queue_seconds, mt_jobs=p.captions.queue_depth,
                              segment_frames=len(p._segmenter._frames), pending_parts=len(p._assembler._pending.parts),
                              history=len(p.captions.history.since(0)), cache=p.captions.metrics().cache.size)
-                bounds = dict(audio_seconds=30.016, mt_jobs=1, segment_frames=937, pending_parts=1,
+                bounds = dict(audio_seconds=16.032, mt_jobs=1, segment_frames=499, pending_parts=0,
                               history=50, cache=512)
                 case.require(all(sizes[k] <= bounds[k] for k in sizes), "retained_state_bound", bounds, sizes)
                 for key, value in sizes.items():
@@ -275,7 +265,7 @@ async def check(probe=None, seconds=3000):
         count = 0
         failures = []
         for period, chunk, release in itertools.product(PERIODS, CHUNKS, RELEASES):
-            for frames in (937, 938, 939, period + 937, period + 938, period + 939):
+            for frames in (TRIGGER - 1, TRIGGER, TRIGGER + 1, period + TRIGGER - 1, period + TRIGGER, period + TRIGGER + 1):
                 try:
                     await boundary_case(period, frames, chunk, release)
                 except Violation as error:
@@ -289,7 +279,7 @@ async def check(probe=None, seconds=3000):
                                  release_schedules=RELEASES, trigger_frames=TRIGGER)
     try:
         if probe == "witness":
-            report["witness"] = await boundary_case(907, 1846, 511, "hold_mt")
+            report["witness"] = await boundary_case(469, 469 + TRIGGER + 1, 511, "hold_mt")
         if probe in (None, "sustained"):
             report["sustained"] = await sustained(seconds)
     except Violation as error:
@@ -301,11 +291,11 @@ MUTATIONS = (
     ("drop_carry", "pcm_partition", "witness", "server/audio/vad.py", "self._frames = carried", "self._frames = []"),
     ("duplicate_carry", "segment_bound", "witness", "server/audio/vad.py", "carried = self._frames[keep:]", "carried = self._frames[keep - 1:]"),
     ("late_split", "segment_bound", "witness", "server/audio/vad.py", "self._offset - self._utt_start_sample < self._max_samples", "self._offset - self._utt_start_sample < self._max_samples * 2"),
-    ("lose_turn_limit", "turn_progress", "witness", "server/turn/assembler.py", "or self._pending.span_s() >= self._max_turn_s", "or False"),
+    ("lose_turn_limit", "turn_progress", "witness", "server/turn/assembler.py", "if part.forced:", "if False:"),
     ("drop_translation", "bilingual_delivery", "witness", "server/caption_delivery.py", "            await self._enqueue_mt(MTJob(utterance, lang, closed_at, tuple(ids)))", "            pass"),
     ("skip_mt_drain", "drain_completion", "witness", "server/pipeline.py", "        await self.captions.drain(timeout)", "        pass"),
     ("stop_streaming_translation", "sustained_progress", "sustained", "server/caption_delivery.py", "            await self._enqueue_mt(MTJob(utterance, lang, closed_at, tuple(ids)))", "            pass"),
-    ("retain_turn_parts", "retained_state_bound", "sustained", "server/turn/assembler.py", "or self._pending.span_s() >= self._max_turn_s", "or False"),
+    ("retain_turn_parts", "retained_state_bound", "sustained", "server/turn/assembler.py", "if part.forced:", "if False:"),
     ("reject_long_audio", "audio_admission", "sustained", "server/asr_backlog.py", "        total_samples = self._waiting_samples + self._active_samples", "        if samples:\n            self.dropped_segments += 1\n            return Dropped\n        total_samples = self._waiting_samples + self._active_samples"),
 )
 
@@ -344,7 +334,7 @@ def configuration(source_root):
     import yaml
     from server.config import AppConfig
 
-    expected = {"vad.engine": "silero", "vad.threshold": .5, "vad.max_utterance_s": 30,
+    expected = {"vad.engine": "silero", "vad.threshold": .5, "vad.max_utterance_s": 16,
                 "turn.strategy": "morph", "turn.classifier": "surface", "turn.morph.max_turn_s": 30.,
                 "turn.morph.max_segments": 12, "turn.morph.start_speech_ms": 96, "partial.enabled": False}
     sources = {"defaults": AppConfig().model_dump(),

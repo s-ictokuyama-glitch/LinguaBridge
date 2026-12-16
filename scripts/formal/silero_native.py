@@ -10,10 +10,9 @@ import sys
 
 def run_native() -> dict:
     import numpy as np
-    from faster_whisper.vad import get_vad_model
-    from server.audio.vad import SileroVAD
+    from server.audio.vad import SileroVAD, _load_silero_session
 
-    session = get_vad_model().session
+    session = _load_silero_session()
     inputs = [(item.name, item.shape, item.type) for item in session.get_inputs()]
     outputs = [(item.name, item.shape, item.type) for item in session.get_outputs()]
     expected_inputs = [
@@ -84,7 +83,7 @@ def run_native() -> dict:
     return {
         "status": "PASS",
         "versions": {name: importlib.metadata.version(name)
-                     for name in ("numpy", "faster-whisper", "onnxruntime")},
+                     for name in ("numpy", "onnxruntime")},
         "model": model_path.name,
         "model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
         "inputs": inputs,

@@ -4,8 +4,6 @@ from __future__ import annotations
 from collections import deque
 from contextlib import contextmanager
 import itertools
-import sys
-from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -84,12 +82,7 @@ class ContractSession:
 
 @contextmanager
 def model_scope(session):
-    package = ModuleType("faster_whisper")
-    package.__path__ = []
-    vad = ModuleType("faster_whisper.vad")
-    vad.get_vad_model = lambda: SimpleNamespace(session=session)
-    package.vad = vad
-    with patch.dict(sys.modules, {"faster_whisper": package, "faster_whisper.vad": vad}):
+    with patch("server.audio.vad._load_silero_session", return_value=session):
         yield
 
 
@@ -160,8 +153,8 @@ MUTATIONS = (
      "out, discarded_h, self._c = self._session.run("),
     ("drop_cell_update", "silero_state_c", "out, self._h, self._c = self._session.run(",
      "out, self._h, discarded_c = self._session.run("),
-    ("include_threshold", "silero_probability", "> self.threshold\n\n\ndef build_frame_vad",
-     ">= self.threshold\n\n\ndef build_frame_vad"),
+    ("include_threshold", "silero_probability", "> limit\n\n\ndef build_frame_vad",
+     ">= limit\n\n\ndef build_frame_vad"),
     ("drop_hidden_reset", "silero_state_h",
      "def reset(self) -> None:\n        self._h = np.zeros((1, 1, 128), dtype=np.float32)",
      "def reset(self) -> None:\n        self._h = self._h"),

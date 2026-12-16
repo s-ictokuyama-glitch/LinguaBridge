@@ -12,7 +12,14 @@ from server.turn.assembler import TurnAssembler, TurnPart
 from server.turn.boundary import SurfaceBoundaryClassifier
 
 
-def part(text: str, *, t_start: float = 0.0, t_end: float = 1.0, asr_ms: int = 100) -> TurnPart:
+def part(
+    text: str,
+    *,
+    t_start: float = 0.0,
+    t_end: float = 1.0,
+    asr_ms: int = 100,
+    forced: bool = False,
+) -> TurnPart:
     return TurnPart(
         text=text,
         t_start=t_start,
@@ -20,6 +27,7 @@ def part(text: str, *, t_start: float = 0.0, t_end: float = 1.0, asr_ms: int = 1
         asr_ms=asr_ms,
         closed_at=t_end,
         audio_s=t_end - t_start,
+        forced=forced,
     )
 
 
@@ -265,4 +273,33 @@ class TestPlainFormConfirmsImmediately:
         turn = asm.add_segment(part(text))
         assert turn is not None
         assert turn.reason == expected_reason
+        assert not asm.has_pending
+
+
+class TestForcedSplitConfirmsImmediately:
+    """max_utterance_s による強制分割（forced=True）は継続クラス末尾でも即確定する（#265）。"""
+
+    def test_forced_continuation_segment_flushes_immediately(self):
+        asm = make("morph")
+        turn = asm.add_segment(part("温度が高いので、", t_start=0.0, t_end=15.0, forced=True))
+        assert turn is not None
+        assert turn.reason == "forced_split"
+        assert turn.text == "温度が高いので、"
+        assert not asm.has_pending
+
+    def test_forced_segment_flushes_along_with_prior_pending_clause(self):
+        asm = make("morph")
+        assert asm.add_segment(part("まず実験をして、", t_start=0.0, t_end=2.0)) is None
+        turn = asm.add_segment(part("温度が上がるので", t_start=2.5, t_end=18.0, forced=True))
+        assert turn is not None
+        assert turn.reason == "forced_split"
+        assert turn.parts == 2
+        assert turn.text == "まず実験をして、温度が上がるので"
+        assert not asm.has_pending
+
+    def test_forced_sentence_end_keeps_grammatical_reason(self):
+        asm = make("morph")
+        turn = asm.add_segment(part("実験が終わりました。", t_start=0.0, t_end=16.0, forced=True))
+        assert turn is not None
+        assert turn.reason == "strong_end"
         assert not asm.has_pending

@@ -38,6 +38,7 @@ class TurnPart:
     asr_ms: int
     closed_at: float  # time.monotonic()。delay_ms 計測の起点
     audio_s: float
+    forced: bool = False  # max_utterance_s による強制分割由来か
 
 
 @dataclass
@@ -50,7 +51,7 @@ class Turn:
     asr_ms: int  # 構成 Segment の合計（1発話にかかった ASR 時間）
     closed_at: float  # 最後の Segment の確定時刻。ここから配信までが delay_ms
     parts: int  # 連結した Segment 数（1 なら連結なし）
-    reason: str  # "strong_end" | "predicate_end" | "boundary" | "max_turn" | "flush"
+    reason: str  # "strong_end" | "predicate_end" | "forced_split" | "boundary" | "max_turn" | "flush"
     audio_s: float = 0.0
     # この Turn の識別子（#29）。`seq` と違い**確定前から**存在し、partial の宛先になる。
     # 先生UIは同じ turn_id の asr_final が来た時点で partial 行を差し替える
@@ -186,6 +187,9 @@ class TurnAssembler:
         self.last_class = cls
         if cls.ends_turn:
             return self._flush(cls.value)
+
+        if part.forced:
+            return self._flush("forced_split")
 
         # 継続クラス。連結が暴走しないよう上限で強制確定する
         if (

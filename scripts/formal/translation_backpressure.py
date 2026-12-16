@@ -102,7 +102,7 @@ async def classroom(config, mt_capacity, boundary, gaps, *, shipping=False):
 
     async def feed_block(identity, quiet_ticks):
         speech = np.full(1600, 1000 + identity, dtype="<i2").tobytes()
-        voice_ticks = 10 * segment_seconds - 7
+        voice_ticks = 10 * segment_seconds - 5
         for packet in [SILENCE] * 2 + [speech] * voice_ticks + [SILENCE] * quiet_ticks:
             await pipeline.feed_audio(packet)
 
@@ -117,9 +117,10 @@ async def classroom(config, mt_capacity, boundary, gaps, *, shipping=False):
         # the segment size independently of production queue accounting.
         feed = asyncio.create_task(feed_block(identity, quiet_ticks))
         try:
-            await callbacks()
+            await asyncio.wait((feed,), timeout=0.5)
             equal("audio_ingress", "returned", "returned" if feed.done() else "still waiting")
             await feed
+            await callbacks()
         finally:
             if not feed.done():
                 feed.cancel()
@@ -176,7 +177,7 @@ async def classroom(config, mt_capacity, boundary, gaps, *, shipping=False):
 async def check(cases, include_shipping):
     config = load_config(ROOT / "config.yaml")
     if (config.turn.strategy, config.turn.classifier, config.partial.enabled,
-        config.limits.asr_queue_seconds, config.limits.mt_queue_max) != ("morph", "surface", False, 30, 256):
+        config.limits.asr_queue_seconds, config.limits.mt_queue_max) != ("morph", "surface", False, 60, 256):
         raise ValueError("review the bounds and PCM recipe against the shipped configuration")
     passed = with_drops = failed = 0
     findings = {}
