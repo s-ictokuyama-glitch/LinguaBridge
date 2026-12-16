@@ -25,8 +25,12 @@ class Connection:
 
     @contextlib.asynccontextmanager
     async def handling(self) -> AsyncIterator[None]:
+        cancelled = False
         try:
             yield
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
         except Exception as error:
             await self._abort(error)
         finally:
@@ -35,10 +39,22 @@ class Connection:
                 self._client,
             )
             if client is not None:
+                await self._leave_client(client, already_cancelled=cancelled)
+
+    async def _leave_client(self, client: Client, *, already_cancelled: bool) -> None:
+        try:
+            task = asyncio.create_task(self._lesson.leave(client))
+            cancel_exc: asyncio.CancelledError | None = None
+            while not task.done():
                 try:
-                    await self._lesson.leave(client)
-                except Exception as error:
-                    await self._abort(error)
+                    await asyncio.shield(task)
+                except asyncio.CancelledError as exc:
+                    cancel_exc = exc
+            task.result()
+            if cancel_exc is not None and not already_cancelled:
+                raise cancel_exc
+        except Exception as error:
+            await self._abort(error)
 
     async def _abort(self, error: Exception) -> None:
         logger.error("接続の処理で想定外のエラーが発生しました", exc_info=error)

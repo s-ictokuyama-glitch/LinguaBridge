@@ -20,6 +20,7 @@ import logging
 import time
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 from server import ws_protocol as proto
@@ -99,6 +100,7 @@ class Pipeline:
             ),
             **config.turn.segmenter_kwargs(config.vad),
         )
+        self._vad_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="vad")
         self._speaking_signal = SpeakingSignal(config.partial.speaking_indicator)
         # 計測用（#29 の判定材料）。partial の実効回数と stale で捨てた回数
         self.partials_sent = 0
@@ -202,6 +204,7 @@ class Pipeline:
             asyncio.gather(*pending, return_exceptions=True), self.roster.aclose(),
             return_exceptions=True,
         )
+        self._vad_executor.shutdown(wait=True)
         self._tasks = []
         self._warmup_task = None
         self.ready = False
@@ -284,7 +287,10 @@ class Pipeline:
     async def feed_audio(self, data: bytes) -> None:
         if not self._accepting_audio:
             return  # 一時停止・終了中の音声は破棄
-        events = self._segmenter.feed(pcm16_from_bytes(data))
+        pcm = pcm16_from_bytes(data)
+        events = await asyncio.get_running_loop().run_in_executor(
+            self._vad_executor, self._segmenter.feed, pcm
+        )
         for i, event in enumerate(events):
             if isinstance(event, SpeechActivity):
                 await self._broadcast_speaking(self._speaking_signal.on_vad_activity())
@@ -306,7 +312,9 @@ class Pipeline:
         保留中の Turn も打ち切る。ここで打ち切らないと、一時停止の直前に
         「継続」と判定された発話が次の再開まで字幕に出ない。
         """
-        segment = self._segmenter.flush()
+        segment = await asyncio.get_running_loop().run_in_executor(
+            self._vad_executor, self._segmenter.flush
+        )
         if segment is not None:
             await self._enqueue_asr(segment)
         # ASR待ちの後ろに並べる（順序を保つため、直接 assembler を叩かない）
@@ -416,6 +424,7 @@ class Pipeline:
                 asr_ms=asr_ms,
                 closed_at=segment.closed_at,
                 audio_s=segment.pcm.size / self._segmenter.sample_rate,
+                forced=segment.forced,
             )
         )
         if turn is not None:
@@ -484,11 +493,10 @@ class Pipeline:
             langs=dict(Counter(c.lang for c in students if c.lang)),
             queue_depth=self.queue_depth,
             median_delay_ms=captions.median_delay_ms,
-            # 過負荷判定はASR側を秒数へ移した（#25 A-5）。1発話は 0.3〜30秒と幅があるので
-            # 件数では「どれだけ遅れているか」を表現できない。翻訳側は1件あたりの
-            # 処理時間が揃っているので件数のままでよい
+            # 過負荷判定はASR側を純粋な待ち秒数で判定する（処理中の1発話の長さだけでは鳴らさない）。
+            # 翻訳側は1件あたりの処理時間が揃っているので件数のままでよい
             overloaded=(
-                self.audio_queue_seconds >= self._overload_audio_s
+                self.asr_wait_seconds >= self._overload_audio_s
                 or self.captions.queue_depth >= self._overload_queue_depth
             ),
             audio_queue_seconds=round(self.audio_queue_seconds, 2),

@@ -29,7 +29,7 @@ from server.roster import Roster
 
 
 RELEASE = "release"
-SHIPPING = (10, 10, 10, 10, RELEASE, 10, 10)
+SHIPPING = (15, 15, 15, 15, 15, RELEASE, 15, 15)
 SILENCE = bytes(3200)
 
 
@@ -56,7 +56,7 @@ def schedules():
                     steps.append(RELEASE)
                 steps.append(size)
             yield 3, tuple(steps)
-    yield 30, SHIPPING
+    yield 60, SHIPPING
 
 
 async def classroom(config, capacity, steps):
@@ -87,8 +87,8 @@ async def classroom(config, capacity, steps):
         nonlocal dropped_seconds
         identity = len(accepted) + len(dropped) + 1
         trace.append(f"pcm({identity}, {seconds}s)")
-        # 200 ms pre-roll + voice + the 500 ms needed to close the segment.
-        voice_ticks = 10 * seconds - 7
+        # 200 ms pre-roll + voice + 300 ms retained trailing silence (500 ms close trims 200 ms into pre-roll).
+        voice_ticks = 10 * seconds - 5
         close_tick = tick + voice_ticks + 5
         if pending and sum(size for _, size in pending) + seconds > capacity:
             dropped.append(identity)
@@ -161,7 +161,7 @@ async def classroom(config, capacity, steps):
 
 async def check(cases):
     config = load_config(ROOT / "config.yaml")
-    if (config.limits.asr_queue_seconds != 30 or config.turn.strategy != "morph"
+    if (config.limits.asr_queue_seconds != 60 or config.turn.strategy != "morph"
             or config.turn.classifier != "surface" or config.partial.enabled):
         raise ValueError("review input recipes and oracle against the shipping configuration")
     config.vad.engine = "energy"
@@ -179,7 +179,7 @@ async def check(cases):
         else:
             passed += 1
             overload_cases += bool(observation["dropped"])
-            if steps == SHIPPING and capacity == 30:
+            if steps == SHIPPING and capacity == 60:
                 shipping = observation
     return dict(status="FAIL" if failed else "PASS", passed=passed, failed=failed,
                 passing_cases_with_drops=overload_cases, shipping=shipping,
@@ -248,7 +248,7 @@ def main():
     args = parser.parse_args()
     cases = list(schedules())
     if args.shipping:
-        cases = [(30, SHIPPING)]
+        cases = [(60, SHIPPING)]
     if args.case is not None:
         cases = [(cap, steps) for cap, steps in cases
                  if cap == 3 and ",".join(map(str, steps)) == args.case]

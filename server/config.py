@@ -156,9 +156,20 @@ class AsrConfig(BaseModel):
 class VadConfig(BaseModel):
     engine: str = "silero"  # "silero" | "energy"（energyはテスト・フォールバック用）
     threshold: float = 0.5  # silero: 音声確率 0..1 / energy: int16 RMS
+    continue_threshold: float | None = Field(default=None, ge=0.0)
     min_silence_ms: int = 500
-    max_utterance_s: int = 30
+    max_utterance_s: int = 16
     pre_roll_ms: int = 240  # 発話開始前の音声を含める長さ（語頭の欠け防止）
+
+    @model_validator(mode="after")
+    def _validate_continue_threshold(self) -> VadConfig:
+        if self.continue_threshold is None:
+            return self
+        if self.engine == "silero" and self.continue_threshold > 1.0:
+            raise ValueError("silero VAD の continue_threshold は 0..1 にすること")
+        if self.continue_threshold > self.threshold:
+            raise ValueError("vad.continue_threshold は vad.threshold 以下にすること")
+        return self
 
 
 class TurnMorphConfig(BaseModel):
@@ -339,7 +350,7 @@ class LimitsConfig(BaseModel):
 
     # ASR待ち音声の上限（秒）。件数でなく秒数で持つ（Parapper R-6）。
     # 超過分は捨てるが、先生へ通知する（黙って捨てない）
-    asr_queue_seconds: float = 30.0
+    asr_queue_seconds: float = 60.0
     mt_queue_max: int = 256  # 翻訳キューの件数上限（無制限にしない）
     # ライブ翻訳待ち件数と復元待ちの接続数の合計が水位に達したら、新たな復元要求を1013で返す。
     mt_replay_watermark: int = 128

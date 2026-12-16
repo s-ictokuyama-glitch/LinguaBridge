@@ -12,11 +12,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 MUTATIONS = (
     ("forget_pending_boundary", "audio/vad.py",
-     "                self._post_silence_run = 0", "                self._post_silence_run = None",
+     "            return []  # まだ発話とみなさない（VAD の誤検知1枚で立ち上げず、無音計数もリセットしない）",
+     "            self._post_silence_run = None\n            return []",
      ("after_silence", "teacher"), (16, 1)),
-    ("reuse_prior_silence", "audio/vad.py",
-     "                self._post_silence_run = 0", "                pass",
-     ("before_restarted_deadline", "teacher"), (16, 1)),
+    ("reset_prior_silence", "audio/vad.py",
+     "            return []  # まだ発話とみなさない（VAD の誤検知1枚で立ち上げず、無音計数もリセットしない）",
+     "            if self._post_silence_run is not None:\n                self._post_silence_run = 0\n            return []",
+     ("after_silence", "teacher"), (16, 1)),
     ("skip_coincident_boundary", "audio/vad.py",
      "return [closed_segment, *self._silence_boundary(additional_frames=0)]", "return [closed_segment]",
      ("before_burst", "teacher"), (16, 3, 512)),

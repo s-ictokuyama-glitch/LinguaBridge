@@ -99,16 +99,14 @@ async def inspect_case(config, before, burst, force_ms=1000):
         await checkpoint("before_burst", [CLAUSE] if before >= 16 else [], [CLAUSE] if before >= deadline else [])
 
         await feed(2000 if burst == 3 else NOISE, burst)
-        quiet_fed = 0
-        if before >= 16 and burst < 3 and before + burst <= 31:
-            quiet_fed = 31 - before - burst
-            await feed(0, quiet_fed)
+        if 16 <= before < deadline and burst < 3:
+            quiet_fed = deadline - before - 1
+            if quiet_fed > 0:
+                await feed(0, quiet_fed)
             await checkpoint("before_deadline", [CLAUSE], [])
-        if before < deadline and burst in (1, 2):
-            await feed(0, 31 - quiet_fed)
-            quiet_fed = 31
-            await checkpoint("before_restarted_deadline", [CLAUSE], [])
-        await feed(0, 32 - quiet_fed)
+            await feed(0, 1)
+        else:
+            await feed(0, 32)
         calls = [CLAUSE]
         turns = [CLAUSE]
         if burst == 3:

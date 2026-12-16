@@ -11,11 +11,13 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 import numpy as np
 import pytest
 
+from server.asr.base import ASRResult
 from server.asr.fake_engine import FakeASREngine
 from server.asr_backlog import AsrBacklog
 from server.audio.vad import Segment
@@ -157,5 +159,52 @@ class TestOverloadSignal:
             stats = pipeline.stats_snapshot()
             assert stats.queue_depth == 4
             assert stats.overloaded is False
+
+        asyncio.run(scenario())
+
+    def test_single_long_active_utterance_does_not_trigger_overload(self):
+        """処理中の1発話が長いだけで待ち秒数が0なら過負荷にしない（#265）。"""
+
+        class GatedASR(FakeASREngine):
+            def __init__(self) -> None:
+                super().__init__()
+                self.entered = threading.Event()
+                self.release = threading.Event()
+
+            def transcribe(self, pcm16: np.ndarray, sample_rate: int) -> ASRResult:
+                self.entered.set()
+                self.release.wait(timeout=5)
+                return super().transcribe(pcm16, sample_rate)
+
+        async def scenario() -> None:
+            config = make_ws_test_config()
+            config.limits.asr_queue_seconds = 60.0
+            config.monitoring.overload_audio_seconds = 10.0
+            asr = GatedASR()
+            pipeline = Pipeline(Roster(config.limits), config, asr, FakeTranslationEngine(["en"]))
+            await pipeline.set_accepting_audio(True)
+            await pipeline.feed_audio(
+                np.concatenate([speech_pcm(2000, 15.0), silence_pcm(0.5)]).tobytes()
+            )
+            await pipeline.start()
+            try:
+                async with asyncio.timeout(5):
+                    while not asr.entered.is_set():
+                        await asyncio.sleep(0.01)
+                stats = pipeline.stats_snapshot()
+                assert stats.asr_active_seconds >= 15.0
+                assert stats.asr_wait_seconds == 0.0
+                assert stats.overloaded is False
+
+                # 待機側に閾値以上の音声が積まれたら過負荷になる
+                await pipeline.feed_audio(
+                    np.concatenate([speech_pcm(1000, 10.5), silence_pcm(0.5)]).tobytes()
+                )
+                queued_stats = pipeline.stats_snapshot()
+                assert queued_stats.asr_wait_seconds >= 10.0
+                assert queued_stats.overloaded is True
+            finally:
+                asr.release.set()
+                await pipeline.stop()
 
         asyncio.run(scenario())

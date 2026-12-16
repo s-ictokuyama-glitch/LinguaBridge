@@ -189,8 +189,13 @@ async def search(cases):
 
 
 MUTATIONS = (
-    ("drop_flushed_audio", "pipeline.py", "segment = self._segmenter.flush()",
-     "self._segmenter.flush()\n        segment = None", Case("end", 1, 3, 3), "before", "asr"),
+    ("drop_flushed_audio", "pipeline.py",
+     "        segment = await asyncio.get_running_loop().run_in_executor(\n"
+     "            self._vad_executor, self._segmenter.flush\n"
+     "        )",
+     "        await asyncio.get_running_loop().run_in_executor(\n"
+     "            self._vad_executor, self._segmenter.flush\n"
+     "        )\n        segment = None", Case("end", 1, 3, 3), "before", "asr"),
     ("reuse_opening_audio", "audio/vad.py", "segment = self._current_segment(forced=False) if self._frames else None",
      "if not self._frames:\n            self._pending = np.zeros(0, dtype=np.int16)\n"
      "            self._continue_after_force = False\n            return None\n"
