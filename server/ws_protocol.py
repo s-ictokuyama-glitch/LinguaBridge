@@ -38,6 +38,7 @@ class JoinMessage(BaseModel):
     code: str
     lang: str | None = None  # 生徒のみ
     last_seq: int | None = None  # 再接続時のみ（F-11）
+    lesson_id: str | None = None  # 再接続時の時限整合用（#267）
 
 
 class SetLangMessage(BaseModel):

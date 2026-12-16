@@ -126,7 +126,7 @@ def verified_model_paths(
             fingerprints[name] = _file_fingerprint(path)
     except FileNotFoundError as exc:
         raise FileNotFoundError(f"Haas-ja の必須ファイルが見つかりません: {exc.filename}") from exc
-    paths = {key: model_dir / name for key, name in files.items()}
+    paths = {key: resolved_dir / name for key, name in files.items()}
     _VERIFIED_CACHE[cache_key] = VerifiedSnapshot(
         model_dir=resolved_dir,
         quantization=quantization,

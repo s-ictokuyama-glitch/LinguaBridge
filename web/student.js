@@ -244,7 +244,10 @@ function connect(lastSeq) {
   ws.addEventListener("open", () => {
     if (state.ws !== ws) return;
     const msg = { type: "join", role: "student", code: state.code, lang: state.lang };
-    if (lastSeq !== null && lastSeq !== undefined) msg.last_seq = lastSeq;
+    if (lastSeq !== null && lastSeq !== undefined) {
+      msg.last_seq = lastSeq;
+      if (state.lessonId) msg.lesson_id = state.lessonId;
+    }
     ws.send(JSON.stringify(msg));
   });
 

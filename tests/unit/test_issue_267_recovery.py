@@ -350,6 +350,74 @@ def test_end_to_start_rotates_lesson_id_and_clears_history_and_cache():
             replayed = wait_for(reconnected, Caption)
             assert (replayed.seq, replayed.text) == (1, f"[zh] {PHRASE_2000}")
 
+        # Bug 1 regression: student disconnected mid-Period-1 at last_seq=1 (or higher)
+        # reconnects after Period 2 starts with old lesson_id -> receives Period 2 from seq=1
+        with client.websocket_connect("/ws") as stale_reconn:
+            stale_reconn.send_json({
+                "type": "join", "role": "student", "code": JOIN_CODE,
+                "lang": "en", "last_seq": 1, "lesson_id": lesson1_id,
+            })
+            joined_p2 = wait_for(stale_reconn, Joined)
+            assert joined_p2.lesson_id == lesson2_id
+            replayed_p2 = wait_for(stale_reconn, Caption)
+            assert (replayed_p2.seq, replayed_p2.text) == (1, f"[en] {PHRASE_2000}")
+
+
+def test_inflight_period1_replay_does_not_leak_into_period2():
+    """Bug 2 regression: an in-flight Period-1 replay translation finishing after end->start must be dropped."""
+    entered = threading.Event()
+    release = threading.Event()
+
+    class GatedReplayMT(FakeTranslationEngine):
+        def translate(self, text_ja: str, target_lang: str) -> str:
+            if text_ja == PHRASE_1000 and target_lang == "zh":
+                entered.set()
+                assert release.wait(5.0)
+            return super().translate(text_ja, target_lang)
+
+    config = make_ws_test_config()
+    app = create_app(
+        config,
+        Publication(config.server),
+        asr_engine=FakeASREngine(),
+        mt_engine=GatedReplayMT(["en", "zh"]),
+        join_code=JOIN_CODE,
+        teacher_code=TEACHER_CODE,
+    )
+    with (
+        TestClient(app) as client,
+        client.websocket_connect("/ws") as teacher,
+        client.websocket_connect("/ws") as student_en,
+    ):
+        join_teacher(teacher)
+        join_student(student_en, "en")
+        start_session(teacher)
+        send_utterance(teacher, key=1000)
+        assert wait_for(student_en, Caption).seq == 1
+
+        # End Period 1 cleanly
+        teacher.send_json({"type": "control", "action": "end"})
+        wait_for(student_en, SessionStateMsg, state="ended")
+
+        # While ended, a Chinese student reconnects with last_seq=0 -> starts replay MT for Period 1 seq=1
+        with client.websocket_connect("/ws") as student_zh:
+            student_zh.send_json({"type": "join", "role": "student", "code": JOIN_CODE, "lang": "zh", "last_seq": 0})
+            wait_for(student_zh, Joined)
+            try:
+                assert entered.wait(3.0)
+                # Start Period 2 while Period-1 replay translation is still in-flight!
+                teacher.send_json({"type": "control", "action": "start"})
+                wait_for(student_zh, SessionStateMsg, state="live")
+            finally:
+                release.set()
+
+            # Period 2 utterance -> student_zh MUST receive Period 2's seq=1, NOT Period 1's stale replay!
+            send_utterance(teacher, key=2000)
+            cap = wait_for(student_zh, Caption)
+            assert (cap.seq, cap.ja, cap.text) == (1, PHRASE_2000, f"[zh] {PHRASE_2000}")
+            # Period 1 translation must NOT have been re-inserted into Period 2's cache
+            assert app.state.pipeline.captions.metrics().cache.size == 2  # en + zh of PHRASE_2000 only
+
 
 def test_issue_267_frontend_node_suite():
     node = shutil.which("node")

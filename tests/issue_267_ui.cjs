@@ -127,7 +127,7 @@ test("student.js renders untranslated fallback tag, toggles inference_status ban
     addEventListener(name, fn) {
       this._listeners.set(name, [...(this._listeners.get(name) || []), fn]);
     }
-    send() {}
+    send(payload) { this.sent = [...(this.sent || []), JSON.parse(payload)]; }
     close() {}
     emit(name, ev) {
       for (const fn of this._listeners.get(name) || []) fn(ev);
@@ -184,6 +184,13 @@ test("student.js renders untranslated fallback tag, toggles inference_status ban
   assert.equal(getEl("cards").children.length, 1);
   assert.equal(getEl("cards").children[0].querySelector(".text").textContent, "Test");
   assert.equal(getEl("cards").children[0].querySelector(".untranslated-tag"), null);
+
+  // Reconnect includes last_seq and lesson_id so server detects cross-period reconnects
+  vm.runInContext("state.ws = null; connect(state.captionRecovery.lastSeq);", sandbox);
+  sockets.at(-1).emit("open", {});
+  assert.deepEqual(sockets.at(-1).sent[0], {
+    type: "join", role: "student", code: "1234", lang: "en", last_seq: 1, lesson_id: "lesson-1",
+  });
 
   // Lesson ID rotation clears previous period cards & resets lastSeq
   vm.runInContext('handleMessage({ type: "session", state: "live", lesson_id: "lesson-2" })', sandbox);

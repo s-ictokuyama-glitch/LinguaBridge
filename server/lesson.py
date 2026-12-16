@@ -244,7 +244,13 @@ class Lesson:
         if was_teacher and msg.role != "teacher":
             await self._auto_pause_if_teacher_missing()
         if msg.role == "student" and msg.last_seq is not None:
-            await self.pipeline.captions.replay_history(client, msg.last_seq)
+            replay_from = (
+                0
+                if (msg.lesson_id is not None and msg.lesson_id != self.lesson_id)
+                or msg.last_seq > self.pipeline.captions.history.seq_head
+                else msg.last_seq
+            )
+            await self.pipeline.captions.replay_history(client, replay_from)
         if (self._shutdown_task is None and msg.role == "teacher"
                 and self.roster.contains(client)):
             self.pipeline.on_teacher_joined()

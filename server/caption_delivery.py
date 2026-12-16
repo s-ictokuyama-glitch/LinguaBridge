@@ -34,6 +34,7 @@ class MTJob:
     closed_at: float  # 発話確定時刻（monotonic）。delay_ms の起点
     recipient_ids: tuple[str, ...] = ()
     replay: bool = False
+    lesson_epoch: int = 0
 
 
 @dataclass
@@ -94,6 +95,7 @@ class CaptionDelivery:
         self._mt_idle.set()
         self._history_refreshes: dict[str, HistoryRefresh] = {}
         self._caption_receipt_limit = 2 * config.history_resend
+        self._lesson_epoch = 0
 
     def start(self) -> None:
         self._worker_task = asyncio.create_task(self._mt_worker(), name="mt-worker")
@@ -127,6 +129,7 @@ class CaptionDelivery:
         self._mt_ms_samples.clear()
 
     def reset_lesson(self) -> None:
+        self._lesson_epoch += 1
         self.history.clear()
         self._mt_cache.clear()
         self._replays.clear()
@@ -156,8 +159,9 @@ class CaptionDelivery:
         for client in self.roster.students():
             if client.lang is not None:
                 recipients.setdefault(client.lang, []).append(client.id)
+        epoch = self._lesson_epoch
         for lang, ids in sorted(recipients.items()):
-            await self._enqueue_mt(MTJob(utterance, lang, closed_at, tuple(ids)))
+            await self._enqueue_mt(MTJob(utterance, lang, closed_at, tuple(ids), lesson_epoch=epoch))
 
     async def _enqueue_mt(self, job: MTJob) -> None:
         try:
@@ -191,6 +195,7 @@ class CaptionDelivery:
                         self._replays[client_id] = remaining
                     await self._process_mt_job(MTJob(
                         utterance, client.lang, 0, (client_id,), replay=True,
+                        lesson_epoch=self._lesson_epoch,
                     ))
                 await asyncio.sleep(0)
             elif self._history_refreshes:
@@ -227,7 +232,12 @@ class CaptionDelivery:
         utterance.translations[lang] = translation
         return translation
 
-    async def _translate(self, utterance: Utterance, lang: str) -> Translation | None:
+    async def _translate(
+        self, utterance: Utterance, lang: str, *, expected_epoch: int | None = None
+    ) -> Translation | None:
+        epoch = self._lesson_epoch if expected_epoch is None else expected_epoch
+        if epoch != self._lesson_epoch:
+            return None
         translation = utterance.translations.get(lang)
         if translation is None:  # 再接続復元ジョブは翻訳済みのことがある
             translation = self._translation_from_cache(utterance, lang)
@@ -270,17 +280,25 @@ class CaptionDelivery:
                 engine=self._mt_engine_name,
                 mt_ms=mt_ms,
             )
+            if epoch != self._lesson_epoch:
+                return None
             self._mt_cache.put(self._cache_key(utterance.text_ja, lang), text)
             utterance.translations[lang] = translation
         return translation
 
     async def _process_mt_job(self, job: MTJob) -> None:
+        if job.lesson_epoch != self._lesson_epoch:
+            return
         pending = list(job.recipient_ids)
         lang = job.lang
         attempted: set[str] = set()
         while True:
+            if job.lesson_epoch != self._lesson_epoch:
+                return
             attempted.add(lang)
-            translation = await self._translate(job.utterance, lang)
+            translation = await self._translate(job.utterance, lang, expected_epoch=job.lesson_epoch)
+            if job.lesson_epoch != self._lesson_epoch:
+                return
             delay_ms = 0 if job.replay else max(0, int((time.monotonic() - job.closed_at) * 1000))
             if translation is not None and lang == job.lang and not job.replay:
                 self._delay_samples.append(delay_ms)
@@ -348,10 +366,11 @@ class CaptionDelivery:
             del self._history_refreshes[client_id]
             return
 
+        epoch = self._lesson_epoch
         utterance = refresh.utterances.popleft()
         if client.caption_languages.get(utterance.seq) != refresh.lang:
-            translation = await self._translate(utterance, refresh.lang)
-            if self._history_refreshes.get(client_id) is not refresh:
+            translation = await self._translate(utterance, refresh.lang, expected_epoch=epoch)
+            if epoch != self._lesson_epoch or self._history_refreshes.get(client_id) is not refresh:
                 return
             if self.roster.contains(client):
                 if translation is not None:
