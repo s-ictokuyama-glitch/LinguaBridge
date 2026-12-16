@@ -97,7 +97,9 @@ def _require_language_coverage(config: AppConfig, supported: set[str]) -> None:
         )
 
 
-def build_mt_engine(config: AppConfig) -> TranslationEngine:
+def build_mt_engine(
+    config: AppConfig, *, hymt_glossary: tuple[str, ...] | None = None,
+) -> TranslationEngine:
     # 言語カバレッジ検証 → モデルファイル検証 → 構築、の順（設定ミスを先に報告する）
     if config.mt.engine == "fake":
         return FakeTranslationEngine(config.language_codes)
@@ -114,16 +116,30 @@ def build_mt_engine(config: AppConfig) -> TranslationEngine:
                             translation_models_dir=config.models.resolved_dir)
         return NllbEngine(model_dir, tokenizer_dir, beam_size=config.mt.nllb.beam_size)
     if config.mt.engine == "hy-mt2":
+        from server.mt.glossary import load_glossary
         from server.mt.hymt_engine import HYMT_LANG_LABELS, HyMt2Engine
 
         _require_language_coverage(config, set(HYMT_LANG_LABELS))
         gguf_path = config.models.resolve(config.mt.hy_mt2.gguf_path)
         require_model_files(gguf_path, 500_000_000, "翻訳モデル",
                             translation_models_dir=config.models.resolved_dir)
+        glossary = (
+            hymt_glossary
+            if hymt_glossary is not None
+            else load_glossary(config.mt.resolved_glossary_file())
+        )
         return HyMt2Engine(
             gguf_path,
             threads=config.mt.hy_mt2.threads,
             temperature=config.mt.hy_mt2.temperature,
             max_tokens_cap=config.mt.hy_mt2.max_tokens_cap,
+            glossary=glossary,
         )
     raise ValueError("未知の翻訳エンジンです。設定を確認してください")
+
+
+def mt_engine_factory(config: AppConfig, engine: TranslationEngine) -> Callable[[], TranslationEngine]:
+    glossary = getattr(engine, "glossary", None)
+    if glossary is not None:
+        return partial(build_mt_engine, config, hymt_glossary=glossary)
+    return partial(build_mt_engine, config)

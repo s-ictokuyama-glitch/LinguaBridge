@@ -1,0 +1,316 @@
+"""文脈保持翻訳・任意教科用語ヒント・正規化キャッシュキー（#270）のユニットテスト。"""
+
+from __future__ import annotations
+
+import asyncio
+from functools import partial
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+from pydantic import ValidationError
+
+from server.config import AppConfig, MtConfig
+from server.caption_delivery import CaptionDelivery
+from server.inference_process import ProcessInferenceRunner
+from server.mt.base import TranslationEngine
+from server.mt.cache import (
+    CacheKey,
+    TranslationCache,
+    hash_context,
+    normalize_source_for_cache,
+)
+from server.mt.glossary import glossary_digest, load_glossary
+from server.mt.hymt_engine import HyMt2Engine, build_prompt, max_tokens_for
+from server.roster import Roster
+from tests.helpers import RecordingSocket
+
+
+class RecordingContextEngine(TranslationEngine):
+    def __init__(self, glossary_hash: str = "") -> None:
+        self.calls: list[tuple[str, str, tuple[str, ...]]] = []
+        self._glossary_hash = glossary_hash
+
+    @property
+    def glossary_hash(self) -> str:
+        return self._glossary_hash
+
+    @property
+    def model_version(self) -> str:
+        return f"ctx-v1#{self._glossary_hash}" if self._glossary_hash else "ctx-v1"
+
+    def translate(
+        self, text_ja: str, target_lang: str, context: tuple[str, ...] = ()
+    ) -> str:
+        self.calls.append((text_ja, target_lang, context))
+        return f"[{target_lang}|ctx={len(context)}] {text_ja}"
+
+    def supported_languages(self) -> list[str]:
+        return ["en", "zh"]
+
+
+def test_load_glossary_skips_blank_and_comments(tmp_path: Path) -> None:
+    path = tmp_path / "science.txt"
+    path.write_text(
+        "\n# comment line\n  光合成: photosynthesis / 光合作用  \n\n水半球=water hemisphere\n",
+        encoding="utf-8",
+    )
+    entries = load_glossary(path)
+    assert entries == ("光合成: photosynthesis / 光合作用", "水半球=water hemisphere")
+    assert glossary_digest(entries) == glossary_digest(entries)
+    assert len(glossary_digest(entries)) == 16
+    assert load_glossary(None) == ()
+    assert glossary_digest(()) == ""
+
+
+def test_load_glossary_missing_file_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_glossary(tmp_path / "missing.txt")
+
+
+def test_mt_config_validates_context_range_and_resolves_glossary(tmp_path: Path) -> None:
+    assert MtConfig().context_utterances == 2
+    assert MtConfig().filler_removal is True
+    assert MtConfig().glossary_file is None
+    assert MtConfig().resolved_glossary_file() is None
+
+    abs_path = tmp_path / "terms.txt"
+    assert MtConfig(glossary_file=str(abs_path)).resolved_glossary_file() == abs_path
+    rel = MtConfig(glossary_file="terms.txt").resolved_glossary_file()
+    assert rel is not None and rel.is_absolute() and rel.name == "terms.txt"
+
+    with pytest.raises(ValidationError):
+        MtConfig(context_utterances=-1)
+    with pytest.raises(ValidationError):
+        MtConfig(context_utterances=6)
+
+
+def test_build_prompt_fixed_glossary_prefix_and_readonly_context() -> None:
+    plain = build_prompt("水は液体です。", "English")
+    assert "Glossary" not in plain
+    assert "Previous utterances" not in plain
+    assert plain.endswith("水は液体です。")
+
+    glossary = ("光合成: photosynthesis / 光合作用", "葉緑体: chloroplast / 叶绿体")
+    context = ("今日は植物の仕組みを学びます。", "葉の中には葉緑体があります。")
+    prompt = build_prompt("そこで光合成が行われます。", "English", context=context, glossary=glossary)
+
+    idx_glossary = prompt.index("Glossary")
+    idx_context = prompt.index("Previous utterances (context only, do not translate):")
+    idx_target = prompt.index("Translate ONLY the following text into English")
+    assert idx_glossary == 0
+    assert idx_glossary < idx_context < idx_target
+    assert prompt.endswith("そこで光合成が行われます。")
+    assert "- 光合成: photosynthesis / 光合作用" in prompt
+    assert "葉の中には葉緑体があります。" in prompt
+
+
+def test_hymt_engine_uses_target_only_token_budget_and_positional_context(tmp_path: Path) -> None:
+    gguf = tmp_path / "Hy-MT2-1.8B-Q4_K_M.gguf"
+    gguf.write_bytes(b"stub")
+    glossary = ("光合成: photosynthesis / 光合作用",) * 20
+    context = ("これはとても長い前の発話の文脈です。" * 10, "さらに二番目の長い文脈です。" * 10)
+
+    engine_plain = HyMt2Engine(gguf)
+    engine_gloss = HyMt2Engine(gguf, glossary=glossary)
+    assert engine_plain.model_version != engine_gloss.model_version
+    assert engine_gloss.glossary_hash == glossary_digest(glossary)
+
+    llm = Mock()
+    llm.tokenize.side_effect = lambda data, **kwargs: list(data)
+    llm.create_chat_completion.return_value = {"choices": [{"message": {"content": "Photosynthesis."}}]}
+    engine_gloss._llm = llm
+
+    result = engine_gloss.translate("光合成です。", "en", context)
+    assert result == "Photosynthesis."
+
+    # トークン数カウントは対象発話のみ（文脈・用語ヒントで max_tokens を膨らませない）
+    tokenized_payload = llm.tokenize.call_args.args[0]
+    assert tokenized_payload == "光合成です。".encode("utf-8")
+    expected_max_tokens = max_tokens_for(len("光合成です。".encode("utf-8")), 512)
+    assert llm.create_chat_completion.call_args.kwargs["max_tokens"] == expected_max_tokens
+
+    sent_prompt = llm.create_chat_completion.call_args.kwargs["messages"][0]["content"]
+    assert sent_prompt.startswith("Glossary")
+    assert sent_prompt.endswith("光合成です。")
+
+
+def test_process_inference_runner_accepts_positional_context_arg(tmp_path: Path) -> None:
+    gguf = tmp_path / "Hy-MT2-1.8B-Q4_K_M.gguf"
+    gguf.write_bytes(b"stub")
+    engine = HyMt2Engine(gguf)
+    runner = ProcessInferenceRunner(engine, lambda: engine, startup_timeout_s=5.0, name="mt")
+
+    method, args = runner._operation(partial(engine.translate, "次へ進みます。", "en", ("前の発話です。",)))
+    assert method == "translate"
+    assert args == ("次へ進みます。", "en", ("前の発話です。",))
+
+
+def test_cache_normalization_and_context_glossary_separation() -> None:
+    assert normalize_source_for_cache("  ＨＴＴＰ　２００  ") == "HTTP 200"
+    assert normalize_source_for_cache("光合成　\t 実験") == "光合成 実験"
+    assert hash_context(()) == ""
+    assert hash_context(("　Ａ　",)) == hash_context(("A",))
+    assert hash_context(("A",)) != hash_context(("B",))
+
+    cache = TranslationCache(maxsize=10)
+    k_base = CacheKey("同じ文です。", "ja", "en", "hy-mt2", "v1", context_hash="aaa", glossary_hash="g1")
+    cache.put(k_base, "Same sentence.")
+
+    assert cache.get(CacheKey("同じ文です。", "ja", "en", "hy-mt2", "v1", context_hash="bbb", glossary_hash="g1")) is None
+    assert cache.get(CacheKey("同じ文です。", "ja", "en", "hy-mt2", "v1", context_hash="aaa", glossary_hash="g2")) is None
+    assert cache.get(k_base) == "Same sentence."
+
+
+def test_caption_delivery_context_window_replay_and_cache_isolation() -> None:
+    async def noop_overload(_code, _msg) -> None:
+        pass
+
+    async def scenario() -> None:
+        config = AppConfig(mt=MtConfig(engine="hy-mt2", context_utterances=2, cache_size=32))
+        roster = Roster()
+        en_sock = RecordingSocket()
+        await roster.add(en_sock, "student", "en")
+
+        mt = RecordingContextEngine(glossary_hash="abcd1234abcd1234")
+        delivery = CaptionDelivery(roster, config, mt, noop_overload)
+        delivery.start()
+        try:
+            u1 = delivery.history.append(t_start=0, t_end=1, text_ja="一文目です。", asr_ms=10)
+            await delivery.publish(u1, closed_at=0.0)
+            await delivery.drain(timeout=5)
+
+            u2 = delivery.history.append(t_start=2, t_end=3, text_ja="えーと、二文目です。", asr_ms=10)
+            await delivery.publish(u2, closed_at=0.0)
+            await delivery.drain(timeout=5)
+
+            u3 = delivery.history.append(t_start=4, t_end=5, text_ja="三文目です。", asr_ms=10)
+            await delivery.publish(u3, closed_at=0.0)
+            await delivery.drain(timeout=5)
+
+            # 4文目は3文目と同一原文だが、直前文脈が異なるためキャッシュは別扱いになる
+            u4 = delivery.history.append(t_start=6, t_end=7, text_ja="三文目です。", asr_ms=10)
+            await delivery.publish(u4, closed_at=0.0)
+            await delivery.drain(timeout=5)
+
+            assert mt.calls == [
+                ("一文目です。", "en", ()),
+                ("二文目です。", "en", ("一文目です。",)),
+                ("三文目です。", "en", ("一文目です。", "二文目です。")),
+                ("三文目です。", "en", ("二文目です。", "三文目です。")),
+            ]
+
+            # 言語切替/復元時は各発話の seq より前の履歴だけを使う（未来の発話を文脈に混ぜない）
+            zh_sock = RecordingSocket()
+            zh_student = await roster.add(zh_sock, "student", "zh")
+            await delivery.replay_history(zh_student, last_seq=0)
+            await delivery.drain(timeout=5)
+
+            zh_calls = [call for call in mt.calls if call[1] == "zh"]
+            assert zh_calls == [
+                ("一文目です。", "zh", ()),
+                ("二文目です。", "zh", ("一文目です。",)),
+                ("三文目です。", "zh", ("一文目です。", "二文目です。")),
+                ("三文目です。", "zh", ("二文目です。", "三文目です。")),
+            ]
+
+            # 時限リセット後は履歴とキャッシュが初期化され、前時限の文脈を引き継がない
+            delivery.reset_lesson()
+            u_new = delivery.history.append(t_start=0, t_end=1, text_ja="  三文目です。　", asr_ms=10)
+            await delivery.publish(u_new, closed_at=0.0)
+            await delivery.drain(timeout=5)
+            assert mt.calls[-2:] == [("三文目です。", "en", ()), ("三文目です。", "zh", ())]
+        finally:
+            await delivery.stop()
+
+    asyncio.run(scenario())
+
+
+def test_caption_delivery_normalized_cache_hit_on_identical_context() -> None:
+    async def noop_overload(_code, _msg) -> None:
+        pass
+
+    async def scenario() -> None:
+        config = AppConfig(mt=MtConfig(engine="hy-mt2", context_utterances=0, cache_size=32))
+        roster = Roster()
+        await roster.add(RecordingSocket(), "student", "en")
+        mt = RecordingContextEngine()
+        delivery = CaptionDelivery(roster, config, mt, noop_overload)
+        delivery.start()
+        try:
+            u1 = delivery.history.append(t_start=0, t_end=1, text_ja="ＨＴＴＰ　２００", asr_ms=10)
+            await delivery.publish(u1, closed_at=0.0)
+            await delivery.drain(timeout=5)
+
+            u2 = delivery.history.append(t_start=2, t_end=3, text_ja="  HTTP 200 ", asr_ms=10)
+            await delivery.publish(u2, closed_at=0.0)
+            await delivery.drain(timeout=5)
+
+            assert len(mt.calls) == 1
+            assert delivery.metrics().cache.hits == 1
+        finally:
+            await delivery.stop()
+
+    asyncio.run(scenario())
+
+
+def test_caption_delivery_accepts_minimal_startup_stub_without_translate() -> None:
+    class StartupOnlyStub:
+        model_version = "stub"
+
+        def warmup(self) -> None:
+            pass
+
+    async def noop_overload(_code, _msg) -> None:
+        pass
+
+    config = AppConfig(mt=MtConfig(engine="fake", glossary_file="nonexistent_glossary.txt"))
+    delivery = CaptionDelivery(Roster(), config, StartupOnlyStub(), noop_overload)  # type: ignore[arg-type]
+    assert delivery._mt_accepts_context is False
+    assert delivery._glossary_hash == ""
+
+
+def test_caption_delivery_uses_engine_glossary_hash_even_when_empty(tmp_path: Path) -> None:
+    async def noop_overload(_code, _msg) -> None:
+        pass
+
+    gguf = tmp_path / "model.gguf"
+    gguf.write_bytes(b"x")
+    glossary_file = tmp_path / "terms.txt"
+    glossary_file.write_text("光合成: photosynthesis\n", encoding="utf-8")
+
+    config = AppConfig(mt=MtConfig(engine="hy-mt2", glossary_file=str(glossary_file)))
+    engine = HyMt2Engine(gguf, glossary=())
+    delivery = CaptionDelivery(Roster(), config, engine, noop_overload)
+    assert delivery._glossary_hash == ""
+
+
+def test_mt_engine_factory_snapshots_glossary_for_subprocess_restarts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server import engines
+
+    gguf = tmp_path / "model.gguf"
+    gguf.write_bytes(b"x")
+    glossary_file = tmp_path / "terms.txt"
+    glossary_file.write_text("光合成: photosynthesis\n", encoding="utf-8")
+
+    monkeypatch.setattr(engines, "require_model_files", lambda *args, **kwargs: None)
+    config = AppConfig(
+        models={"dir": str(tmp_path)},
+        mt=MtConfig(
+            engine="hy-mt2",
+            glossary_file=str(glossary_file),
+            hy_mt2={"gguf_path": "model.gguf"},
+        ),
+    )
+    first = engines.build_mt_engine(config)
+    factory = engines.mt_engine_factory(config, first)
+
+    glossary_file.unlink()
+    restarted = factory()
+    assert isinstance(first, HyMt2Engine)
+    assert isinstance(restarted, HyMt2Engine)
+    assert restarted.glossary == ("光合成: photosynthesis",)
+    assert restarted.glossary_hash == first.glossary_hash
+    assert restarted.model_version == first.model_version

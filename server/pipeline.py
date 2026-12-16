@@ -395,7 +395,12 @@ class Pipeline:
             else self._assembler.on_boundary()
         )
         if turn is not None:
-            await self._publish_turn(turn, closed_at=event.closed_at)
+            vad_wait_ms = (
+                max(turn.vad_wait_ms, int(round((event.at - turn.t_end) * 1000)))
+                if isinstance(event, TurnBoundary)
+                else turn.vad_wait_ms
+            )
+            await self._publish_turn(turn, closed_at=event.closed_at, vad_wait_ms=vad_wait_ms)
 
     async def _process_interim(self, interim: InterimSegment) -> None:
         """発話の途中の音声を ASR にかけ、partial を**先生にだけ**送る（#29）。
@@ -483,12 +488,19 @@ class Pipeline:
                 closed_at=segment.closed_at,
                 audio_s=audio_s,
                 forced=segment.forced,
+                vad_wait_ms=segment.vad_wait_ms,
             )
         )
         if turn is not None:
             await self._publish_turn(turn, closed_at=segment.closed_at)
 
-    async def _publish_turn(self, turn: Turn, *, closed_at: float) -> None:
+    async def _publish_turn(
+        self,
+        turn: Turn,
+        *,
+        closed_at: float,
+        vad_wait_ms: int | None = None,
+    ) -> None:
         """確定した Turn を seq採番 → 履歴 → 先生へ asr_final → 翻訳ジョブ展開。
 
         `closed_at` は delay_ms の起点。Turn を確定させた最後の出来事の時刻を使う
@@ -508,7 +520,11 @@ class Pipeline:
                 turn_id=turn.turn_id,
             )
         )
-        await self.captions.publish(utterance, closed_at=closed_at)
+        await self.captions.publish(
+            utterance,
+            closed_at=closed_at,
+            vad_wait_ms=turn.vad_wait_ms if vad_wait_ms is None else vad_wait_ms,
+        )
 
     async def send_to_teacher(
         self, message: proto.AsrFinal | proto.ErrorMsg | proto.Stats | proto.TurnPartial
@@ -554,6 +570,13 @@ class Pipeline:
             langs=dict(Counter(c.lang for c in students if c.lang)),
             queue_depth=self.queue_depth,
             median_delay_ms=captions.median_delay_ms,
+            p95_delay_ms=captions.p95_delay_ms,
+            max_delay_ms=captions.max_delay_ms,
+            median_vad_wait_ms=captions.median_vad_wait_ms,
+            median_e2e_delay_ms=captions.median_e2e_delay_ms,
+            p95_e2e_delay_ms=captions.p95_e2e_delay_ms,
+            max_e2e_delay_ms=captions.max_e2e_delay_ms,
+            delay_by_lang=captions.delay_by_lang,
             # 過負荷判定はASR側を純粋な待ち秒数で判定する（処理中の1発話の長さだけでは鳴らさない）。
             # 翻訳側は1件あたりの処理時間が揃っているので件数のままでよい
             overloaded=(

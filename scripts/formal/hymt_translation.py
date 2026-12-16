@@ -93,8 +93,8 @@ async def feed_word(pipeline, key):
 
 
 def captions(socket):
-    return [(f["seq"], f["ja"], f["lang"], f["text"]) for f in socket.frames
-            if f["type"] == "caption"]
+    return [(f["seq"], f["ja"], f["lang"], f["text"], f.get("untranslated", False))
+            for f in socket.frames if f["type"] == "caption"]
 
 
 async def run_case(case, config, gguf):
@@ -139,9 +139,10 @@ async def run_case(case, config, gguf):
             compare("initial_requests", "model", [("A", "en"), ("A", "zh")], attempted, "A")
             offsets = {}
             for lang, socket in students.items():
-                expected = []
                 if backend.outcomes[lang] == "ok":
-                    expected.append((1, SENTENCES["A"], lang, TRANSLATIONS[lang]["A"]))
+                    expected = [(1, SENTENCES["A"], lang, TRANSLATIONS[lang]["A"], False)]
+                else:
+                    expected = [(1, SENTENCES["A"], lang, SENTENCES["A"], True)]
                 received = captions(socket)
                 compare("first_caption", lang, expected, received, "A")
                 offsets[lang] = len(received)
@@ -154,9 +155,17 @@ async def run_case(case, config, gguf):
             compare("recognized_pcm", "teacher",
                     [(seq, SENTENCES[key]) for seq, key in enumerate(words, 1)], finals, words)
             for lang, socket in students.items():
-                expected = [(seq, SENTENCES[key], lang, TRANSLATIONS[lang][key])
+                expected = [(seq, SENTENCES[key], lang, TRANSLATIONS[lang][key], False)
                             for seq, key in enumerate(words[1:], 2)]
                 compare("after_recovery", lang, expected, captions(socket)[offsets[lang]:], words)
+            for lang in TRANSLATIONS:
+                late_socket = Socket()
+                late_client = await roster.add(late_socket, "student", lang)
+                await pipeline.captions.replay_history(late_client, last_seq=0)
+                await drain()
+                expected_replay = [(seq, SENTENCES[key], lang, TRANSLATIONS[lang][key], False)
+                                   for seq, key in enumerate(words, 1)]
+                compare("after_recovery", f"replay:{lang}", expected_replay, captions(late_socket), words)
         finally:
             await pipeline.stop()
     return findings
@@ -203,7 +212,7 @@ def mutation_check():
         ("cache_error", "server/caption_delivery.py",
          "            if isinstance(outcome, InferenceFailed):",
          '            if isinstance(outcome, InferenceFailed):\n'
-         '                self._mt_cache.put(self._cache_key(utterance.text_ja, lang), "")',
+         '                self._mt_cache.put(self._cache_key(mt_text, lang, context), "")',
          ("after_recovery",)),
         ("wrong_final_seq", "server/pipeline.py",
          "                seq=utterance.seq,", "                seq=utterance.seq + 1,",
