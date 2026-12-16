@@ -153,6 +153,10 @@ class ProcessInferenceRunner:
         return self._repreparing
 
     @property
+    def unloaded(self) -> bool:
+        return self._unloaded
+
+    @property
     def has_live_process(self) -> bool:
         generation = self._generation
         return (

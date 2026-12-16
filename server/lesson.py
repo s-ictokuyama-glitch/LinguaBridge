@@ -299,9 +299,14 @@ class Lesson:
                 join_code=teacher_join_code,
                 join_url=teacher_join_url,
             ).model_dump(
-                exclude={"recording_save_error", "join_code", "join_url"}
-                if msg.role == "student"
-                else set()
+                exclude={
+                    "languages": {"__all__": {"prompt_name"}},
+                    **(
+                        {"recording_save_error": True, "join_code": True, "join_url": True}
+                        if msg.role == "student"
+                        else {}
+                    ),
+                }
             ),
         )
         if was_teacher and msg.role != "teacher":

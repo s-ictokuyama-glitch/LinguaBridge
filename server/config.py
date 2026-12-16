@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Literal
@@ -351,12 +352,20 @@ class Language(BaseModel):
     # 任意の翻訳プロンプト用英語言語名（未指定時は server/mt/languages.py の既定名を使う）
     prompt_name: str | None = None
 
-    @field_validator("code", "label")
+    @field_validator("code")
+    @classmethod
+    def _safe_code(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", cleaned):
+            raise ValueError("language code must contain only ASCII letters, digits, '-' or '_'")
+        return cleaned
+
+    @field_validator("label")
     @classmethod
     def _non_empty(cls, v: str) -> str:
         cleaned = v.strip()
         if not cleaned:
-            raise ValueError("language code/label must not be empty")
+            raise ValueError("language label must not be empty")
         return cleaned
 
     @field_validator("prompt_name")

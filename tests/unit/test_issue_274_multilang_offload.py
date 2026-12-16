@@ -434,3 +434,107 @@ vm.runInContext(studentSrc.replace(/init\(\);\s*$/, ""), sandbox);
         timeout=15,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_language_code_rejects_path_separators_and_joined_excludes_prompt_name():
+    from pydantic import ValidationError
+    from server.lesson import Lesson
+    from server.pipeline import Pipeline
+    from server.asr.fake_engine import FakeASREngine
+    from server.mt.fake_engine import FakeTranslationEngine
+    from server.roster import Roster
+    from server import ws_protocol as proto
+    from tests.helpers import RecordingSocket
+
+    with pytest.raises(ValidationError):
+        Language(code="zh/tw", label="Chinese", prompt_name="Traditional Chinese")
+    with pytest.raises(ValidationError):
+        Language(code="../en", label="English")
+
+    async def scenario() -> None:
+        config = AppConfig(
+            languages=[Language(code="ko", label="한국어", prompt_name="Korean")],
+        )
+        roster = Roster(config.limits)
+        pipeline = Pipeline(
+            roster, config, FakeASREngine(), FakeTranslationEngine(["ko"]),
+        )
+        lesson = Lesson(pipeline, config, join_code="4831", teacher_code="604831")
+        ws = RecordingSocket()
+        await lesson.join(
+            ws, None,
+            proto.JoinMessage(type="join", role="student", code="4831", lang="ko"),
+            "127.0.0.1",
+        )
+        await asyncio.sleep(0.05)
+        joined = next(m for m in ws.sent if m["type"] == "joined")
+        assert joined["languages"] == [{"code": "ko", "label": "한국어"}]
+        assert "prompt_name" not in joined["languages"][0]
+        await roster.aclose()
+
+    asyncio.run(scenario())
+
+
+def test_cancel_idle_unload_mid_unload_still_reprepares_and_awaits_on_stop():
+    from server.asr.fake_engine import FakeASREngine
+    from server.inference import InferenceSucceeded
+    from server.mt.fake_engine import FakeTranslationEngine
+    from server.pipeline import Pipeline
+    from server.roster import Roster
+
+    async def scenario() -> None:
+        unload_started = asyncio.Event()
+        allow_unload_finish = asyncio.Event()
+        warmup_calls = 0
+
+        class SlowUnloadRunner:
+            def __init__(self) -> None:
+                self._unloaded = False
+                self.repreparing = False
+                self.on_state_change = None
+
+            @property
+            def unloaded(self) -> bool:
+                return self._unloaded
+
+            async def run(self, op, *, timeout=None):
+                nonlocal warmup_calls
+                if op.__name__ == "warmup":
+                    warmup_calls += 1
+                    self._unloaded = False
+                return InferenceSucceeded(value=op(), elapsed_ms=1)
+
+            async def unload(self) -> bool:
+                unload_started.set()
+                try:
+                    await asyncio.shield(allow_unload_finish.wait())
+                finally:
+                    self._unloaded = True
+                return True
+
+            async def aclose(self) -> None:
+                pass
+
+        config = AppConfig(limits=LimitsConfig(idle_unload_s=0.01))
+        asr_runner = SlowUnloadRunner()
+        mt_runner = SlowUnloadRunner()
+        pipeline = Pipeline(
+            Roster(config.limits), config,
+            FakeASREngine(), FakeTranslationEngine(["en", "zh"]),
+            asr_runner=asr_runner, mt_runner=mt_runner,  # type: ignore[arg-type]
+        )
+        pipeline.ready = True
+        pipeline.schedule_idle_unload()
+        await asyncio.wait_for(unload_started.wait(), timeout=2.0)
+
+        # Start arrives mid-unload -> cancel_idle_unload cancels task, ensure_ready awaits unload then warms up!
+        reprepare_task = pipeline.ensure_ready()
+        assert reprepare_task is not None
+        allow_unload_finish.set()
+        await asyncio.wait_for(reprepare_task, timeout=2.0)
+        assert warmup_calls == 2
+        assert pipeline.idle_unloaded is False
+        await pipeline.stop()
+        assert not pipeline._cancelling_idle_tasks
+
+    asyncio.run(scenario())

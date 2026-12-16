@@ -208,6 +208,7 @@ class HyMt2Engine(TranslationEngine):
         warmup_lang = self._warmup_lang()
         gpu_layers = select_llama_gpu_layers(self._offload, self._n_gpu_layers)
         if gpu_layers != 0:
+            llm: Any = None
             try:
                 llm = self._load_llama(Llama, gpu_layers=gpu_layers)
                 self._check_chat_template(llm)
@@ -219,6 +220,8 @@ class HyMt2Engine(TranslationEngine):
             except TranslationModelError:
                 self._llm = None
                 self._active_gpu_layers = 0
+                if llm is not None and hasattr(llm, "close"):
+                    llm.close()
                 raise
             except Exception as exc:
                 logger.warning(
@@ -228,6 +231,8 @@ class HyMt2Engine(TranslationEngine):
                 )
                 self._llm = None
                 self._active_gpu_layers = 0
+                if llm is not None and hasattr(llm, "close"):
+                    llm.close()
         try:
             llm = self._load_llama(Llama, gpu_layers=0)
         except ValueError as exc:
