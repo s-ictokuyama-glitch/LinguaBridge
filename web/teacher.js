@@ -341,6 +341,7 @@ async function init() {
 
   el.startBtn.addEventListener("click", async () => {
     if (state.startPending) return;
+    setEndConfirming(false);
     const session = state.sessionState;
     const ws = state.ws;
     state.startPending = true;
@@ -552,12 +553,16 @@ function applyStats(msg) {
 }
 
 function applySessionState(s) {
-  if (s === "live" && state.sessionState !== "live") {
+  const prevState = state.sessionState;
+  if (s === "live" && prevState !== "live") {
     clearAudioQueue();
     microphone.resetCapture();
     microphone.resetRecoveryBudget();
   }
   state.sessionState = s;
+  if (s !== prevState) {
+    setEndConfirming(false);
+  }
   if (s !== "ended") {
     clearRecordingSaveWarning();
     state.recordingSaveError = null;
@@ -682,7 +687,7 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
   }
 
   function resolvePresetKey(value) {
-    return Object.hasOwn(MIC_PRESETS, value) ? value : DEFAULT_MIC_PRESET;
+    return Object.prototype.hasOwnProperty.call(MIC_PRESETS, value) ? value : DEFAULT_MIC_PRESET;
   }
 
   function showMicNotice(text) {

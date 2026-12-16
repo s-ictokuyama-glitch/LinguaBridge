@@ -142,6 +142,38 @@ def test_translation_preview_drops_when_teacher_downlink_full_without_disconnect
     asyncio.run(scenario())
 
 
+def test_live_fallback_sends_untranslated_preview_to_teacher() -> None:
+    class FailingMT(FakeTranslationEngine):
+        def translate(self, text_ja: str, target_lang: str) -> str:
+            raise RuntimeError("mt down")
+
+    async def scenario() -> None:
+        config = AppConfig(mt=MtConfig(engine="fake", cache_size=0))
+        roster = Roster(config.limits)
+        teacher_ws = CapturingSocket()
+        student_ws = CapturingSocket()
+        await roster.add(teacher_ws, "teacher")
+        await roster.add(student_ws, "student", "en")
+
+        delivery = CaptionDelivery(roster, config, FailingMT(["en"]), _noop_overload)
+        delivery.start()
+        try:
+            u1 = delivery.history.append(t_start=0.0, t_end=1.0, text_ja="原文のまま", asr_ms=10)
+            await delivery.publish(u1, closed_at=0.0)
+            await delivery.drain(timeout=5)
+            await asyncio.sleep(0.05)
+
+            previews = [f for f in teacher_ws.frames if f["type"] == "translation_preview"]
+            assert [(p["seq"], p["lang"], p["text"], p["untranslated"]) for p in previews] == [
+                (1, "en", "原文のまま", True),
+            ]
+        finally:
+            await delivery.stop()
+            await roster.aclose()
+
+    asyncio.run(scenario())
+
+
 def test_issue_272_teacher_ui_node_suite() -> None:
     node = shutil.which("node")
     assert node is not None

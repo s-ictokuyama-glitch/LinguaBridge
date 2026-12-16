@@ -839,6 +839,9 @@ def test_pause(page):
 def test_end(page):
     page.locator("#start-btn").click()
     page.locator("#end-btn").click()
+    expect(page.locator("#end-confirm-group")).to_be_visible()
+    expect(page.locator("#session-state")).to_have_text("配信中")
+    page.locator("#end-confirm-btn").click()
     expect(page.locator("#session-state")).to_have_text("終了")
     expect(page.locator("#pause-btn")).to_be_disabled()
     expect(page.locator("#end-btn")).to_be_disabled()
@@ -950,7 +953,7 @@ def test_mic_failure(page):
 @case("MIC-04", "microphone_meter", "teacher")
 def test_meter(page):
     page.evaluate("updateMicMeter(new Int16Array(1600).fill(1500).buffer)")
-    assert page.locator("#mic-meter-bar").evaluate("e=>e.style.width")=="50%"
+    assert page.locator("#mic-meter-bar").evaluate("e=>e.style.transform") in ("scaleX(0.5)", "scaleX(0.500)")
     page.evaluate("updateMicMeter(new Int16Array(1600).buffer)")
     expect(page.locator("#mic-meter-bar")).to_have_class("silent")
 

@@ -273,8 +273,15 @@ test("inline 2-step end confirmation prevents accidental 1-click end during live
   assert.equal(h.getEl("end-confirm-group").hidden, true);
   assert.deepEqual(ws.sent.filter((m) => m.type === "control"), []);
 
-  // Re-open in paused state and cancel via cancel button
+  // Re-open in paused state and cancel via #start-btn ("再開") -> confirmation must close
   h.sendMsg({ type: "session", state: "paused", lesson_id: "L1" });
+  await h.getEl("end-btn").emit("click");
+  assert.equal(h.getEl("end-confirm-group").hidden, false);
+  await h.getEl("start-btn").emit("click");
+  assert.equal(h.getEl("end-confirm-group").hidden, true);
+  assert.equal(h.getEl("end-btn").getAttribute("aria-expanded"), "false");
+
+  // Re-open in paused state and cancel via cancel button
   await h.getEl("end-btn").emit("click");
   assert.equal(h.getEl("end-confirm-group").hidden, false);
   await h.getEl("end-cancel-btn").emit("click");
@@ -284,7 +291,10 @@ test("inline 2-step end confirmation prevents accidental 1-click end during live
   await h.getEl("end-btn").emit("click");
   await h.getEl("end-confirm-btn").emit("click");
   assert.equal(h.getEl("end-confirm-group").hidden, true);
-  assert.deepEqual(ws.sent.filter((m) => m.type === "control"), [{ type: "control", action: "end" }]);
+  assert.deepEqual(ws.sent.filter((m) => m.type === "control"), [
+    { type: "control", action: "start" },
+    { type: "control", action: "end" },
+  ]);
 });
 
 test("collapsible translation preview shows latest 2 items per active language and clears on new lesson", async () => {
@@ -303,13 +313,16 @@ test("collapsible translation preview shows latest 2 items per active language a
   h.sendMsg({ type: "translation_preview", seq: 1, lang: "en", text: "One", untranslated: false });
   h.sendMsg({ type: "translation_preview", seq: 2, lang: "en", text: "Two", untranslated: false });
   h.sendMsg({ type: "translation_preview", seq: 3, lang: "en", text: "Three", untranslated: false });
-  h.sendMsg({ type: "translation_preview", seq: 3, lang: "zh", text: "三", untranslated: false });
+  h.sendMsg({ type: "translation_preview", seq: 3, lang: "zh", text: "三", untranslated: true });
 
   const list = h.getEl("translation-preview-list");
   assert.equal(list.children.length, 2);
   const enBox = list.children.find((c) => c.dataset.lang === "en");
   const enItems = enBox.children[1].children.map((li) => li.textContent);
   assert.deepEqual(enItems, ["#2 Two", "#3 Three"]);
+  const zhBox = list.children.find((c) => c.dataset.lang === "zh");
+  assert.equal(zhBox.children[1].children[0].className, "preview-item untranslated");
+  assert.equal(zhBox.children[1].children[0].lang, "ja");
 
   // When zh students leave, only active en language remains shown
   h.sendMsg({ type: "stats", students: 1, langs: { en: 1 }, queue_depth: 0, median_delay_ms: 100 });
@@ -370,9 +383,15 @@ test("transcript pauses auto-scroll when scrolled up and mic meter uses GPU tran
   assert.equal(h.getEl("mic-meter-bar").style.width, undefined);
 });
 
-test("Safari 15 fallback uses AbortController and clears timeout when AbortSignal.timeout is absent", async () => {
+test("Safari 15 fallback uses AbortController and works without Object.hasOwn or AbortSignal.timeout", async () => {
   const h = createHarness({ withAbortSignalTimeout: false });
-  await h.sandbox.init();
+  const savedHasOwn = Object.hasOwn;
+  Object.hasOwn = undefined;
+  try {
+    await h.sandbox.init();
+  } finally {
+    Object.hasOwn = savedHasOwn;
+  }
   assert.equal(h.fetchCalls.length, 1);
   assert.equal(h.fetchCalls[0].opts.signal.source, "controller");
   assert.ok(h.clearedTimers.length >= 1);
