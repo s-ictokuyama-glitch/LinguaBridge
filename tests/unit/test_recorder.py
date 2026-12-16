@@ -509,3 +509,102 @@ def test_exfat_fallback_never_swallows_permission_error(tmp_path, monkeypatch):
     with pytest.raises(PermissionError, match="access denied on protected file"):
         rec.write()
     assert recording_files(directory) == previous
+
+
+def test_compact_entries_sorts_by_seq_after_transient_live_append_miss(tmp_path):
+    rec = SessionRecorder(tmp_path, ["en"])
+    u1 = make_utterance(1, "一。", {"en": "First."})
+    u2 = make_utterance(2, "二。", {"en": "Second."})
+    # u1 missed live append due to transient OSError; u2 succeeded on disk
+    rec.add(u1)
+    rec.add(u2)
+    rec.append_utterance(u2)
+    directory = rec.write(final=True)
+    assert directory is not None
+    rows = [json.loads(line) for line in (directory / "transcript.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [row["seq"] for row in rows] == [1, 2]
+    ja_lines = (directory / "transcript.ja.md").read_text(encoding="utf-8").splitlines()
+    assert ja_lines[2] == "- **10:30:00** 一。"
+    assert ja_lines[3] == "- **10:30:00** 二。"
+
+
+def test_load_jsonl_entries_recovers_when_crash_truncates_utf8_multibyte_char(tmp_path):
+    from server.recorder import load_jsonl_entries
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    u1 = make_utterance(1, "光合成の説明。", {"en": "Photosynthesis."})
+    u2 = make_utterance(2, "二酸化炭素と水。", {})
+    rec.add(u1)
+    jsonl = rec.append_utterance(u1)
+    assert jsonl is not None
+    directory = jsonl.parent
+    rec.add(u2)
+    rec.append_utterance(u2)
+
+    raw = jsonl.read_bytes()
+    # Cut right inside a 3-byte Japanese UTF-8 sequence on the second line
+    cut = raw.rfind("二酸化炭素".encode("utf-8")) + 2
+    jsonl.write_bytes(raw[:cut])
+
+    entries = load_jsonl_entries(jsonl)
+    assert [entry["seq"] for entry in entries] == [1]
+    assert entries[0]["ja"] == "光合成の説明。"
+
+    # write(final=True) also recovers cleanly without UnicodeDecodeError
+    assert rec.write(final=True) == directory
+    final_rows = [json.loads(line) for line in jsonl.read_text(encoding="utf-8").splitlines()]
+    assert [row["seq"] for row in final_rows] == [1, 2]
+
+
+def test_drain_live_not_blocked_by_language_refresh_behind_reconnect_replay():
+    import asyncio
+    import threading
+    from server.caption_delivery import CaptionDelivery
+    from server.config import AppConfig
+    from server.mt.fake_engine import FakeTranslationEngine
+    from server.roster import Roster
+    from server.turn.assembler import Turn
+
+    async def scenario() -> None:
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockingZhMT(FakeTranslationEngine):
+            def translate(self, text_ja: str, target_lang: str) -> str:
+                if target_lang == "zh":
+                    entered.set()
+                    release.wait(5.0)
+                return super().translate(text_ja, target_lang)
+
+        class DummySocket:
+            async def send_json(self, _data) -> None:
+                pass
+            async def close(self, code: int = 1000) -> None:
+                pass
+
+        config = AppConfig()
+        roster = Roster(config.limits)
+        async def noop_notify(_code, _msg) -> None:
+            pass
+        cd = CaptionDelivery(roster, config, BlockingZhMT(["en", "zh"]), noop_notify)
+        cd.start()
+        try:
+            c1 = await roster.add(DummySocket(), "student", "en")
+            utt = cd.confirm(Turn(text="テスト。", t_start=0.0, t_end=1.0, asr_ms=10, closed_at=0.0, parts=1, reason="strong_end"))
+            await cd.publish(utt, closed_at=0.0)
+            await cd.drain_live(timeout=1.0)
+
+            # Now c2 reconnects in zh (blocked in _replays) and c1 switches to zh (_history_refreshes)
+            c2 = await roster.add(DummySocket(), "student", "zh")
+            await cd.replay_history(c2, 0)
+            cd.set_language(c1, "zh")
+            assert await asyncio.to_thread(entered.wait, 2.0)
+
+            # While replay+refresh are STILL blocked (release unset!), drain_live returns immediately
+            await cd.drain_live(timeout=0.3)
+        finally:
+            release.set()
+            await cd.stop()
+            await roster.aclose()
+
+    asyncio.run(scenario())

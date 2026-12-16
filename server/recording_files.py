@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 # ハードリンク・ACL・置換API に対して返す「機能非対応」エラーのみを対象とする。
 # PermissionError（EACCES / ERROR_ACCESS_DENIED / EFS 暗号化 / ACL 不一致）や
 # 容量不足（ENOSPC / ERROR_DISK_FULL）は決してフォールバックしない。
-_UNSUPPORTED_WINERRORS = frozenset({1, 50, 87, 117, 120, 1336})
+_UNSUPPORTED_WINERRORS = frozenset({1, 50, 87, 117, 120})
 _UNSUPPORTED_ERRNOS = frozenset(
     code
     for name in ("EOPNOTSUPP", "ENOTSUP", "EXDEV")

@@ -37,22 +37,23 @@ def _merge_entry(previous: dict[str, Any] | None, current: dict[str, Any]) -> di
 def load_jsonl_entries(path: Path) -> list[dict[str, Any]]:
     """逐次追記された JSONL を読み込み、seq ごとに最新の1件へ統合する。
 
-    クラッシュ等で末尾行が途中で切れていても、直前までの有効な JSON 行を復元する。
+    クラッシュ等で末尾行が UTF-8 マルチバイト文字の途中で切れていても、
+    直前までの有効な JSON 行を seq 順で復元する。
     """
     by_seq: dict[int, dict[str, Any]] = {}
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line:
+    for raw_bytes in path.read_bytes().splitlines():
+        raw_bytes = raw_bytes.strip()
+        if not raw_bytes:
             continue
         try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
+            entry = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
             continue
         seq = entry.get("seq") if isinstance(entry, dict) else None
         if isinstance(seq, bool) or not isinstance(seq, int):
             continue
         by_seq[seq] = _merge_entry(by_seq.get(seq), entry)
-    return list(by_seq.values())
+    return [by_seq[seq] for seq in sorted(by_seq)]
 
 
 class SessionRecorder:
@@ -183,7 +184,7 @@ class SessionRecorder:
                 )
         for utt in utterances:
             by_seq[utt.seq] = _merge_entry(by_seq.get(utt.seq), self._entry(utt))
-        return list(by_seq.values())
+        return [by_seq[seq] for seq in sorted(by_seq)]
 
     def write(self, *, final: bool = True) -> Path | None:
         """蓄積した発話を書き出す。空なら None（何も書かない）。

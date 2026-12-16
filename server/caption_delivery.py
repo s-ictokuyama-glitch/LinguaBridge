@@ -128,7 +128,7 @@ class CaptionDelivery:
         await asyncio.wait_for(self._live_idle.wait(), timeout=timeout)
 
     def _sync_live_idle(self) -> None:
-        if not self._live_busy and self._mt_queue.empty() and not self._history_refreshes:
+        if not self._live_busy and self._mt_queue.empty():
             self._live_idle.set()
         else:
             self._live_idle.clear()
@@ -222,13 +222,7 @@ class CaptionDelivery:
                     ))
                 await asyncio.sleep(0)
             elif self._history_refreshes:
-                self._live_busy = True
-                self._sync_live_idle()
-                try:
-                    await self._refresh_one_caption()
-                finally:
-                    self._live_busy = False
-                    self._sync_live_idle()
+                await self._refresh_one_caption()
                 await asyncio.sleep(0)
             else:
                 self._mt_work.clear()
@@ -384,15 +378,11 @@ class CaptionDelivery:
         if utterances:
             self._history_refreshes[client.id] = HistoryRefresh(lang, utterances)
             self._mt_idle.clear()
-            self._sync_live_idle()
             self._mt_work.set()
-        else:
-            self._sync_live_idle()
 
     def cancel_history(self, client: Client) -> None:
         self._replays.pop(client.id, None)
         self._history_refreshes.pop(client.id, None)
-        self._sync_live_idle()
 
     async def _refresh_one_caption(self) -> None:
         client_id = next(iter(self._history_refreshes))
