@@ -75,6 +75,7 @@ turn:
     force_silence_ms: 1000   # 文法が継続と言っても無条件に Turn を確定する無音長
     max_turn_s: 30.0         # 1 Turn の音声長の上限
     max_segments: 12         # 1 Turn に連結する Segment 数の上限
+    early_turn_s: 12.0       # 長発話で文末記号（。！？）があれば早期確定する秒数閾値
 
 # partial字幕（先生のみ）と生徒の「発話中」インジケーター（#29）
 partial:

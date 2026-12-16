@@ -19,6 +19,8 @@
 from __future__ import annotations
 
 import itertools
+import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from server.turn.boundary import BoundaryClass, BoundaryClassifier
@@ -26,6 +28,29 @@ from server.turn.boundary import BoundaryClass, BoundaryClassifier
 SIMPLE = "simple"
 MORPH = "morph"
 STRATEGIES = (SIMPLE, MORPH)
+
+# 長発話の早期確定で分割点として認める文末記号（小数点 3.14 等の誤分割を避けるため ASCII '.' は含めない）
+_EARLY_SPLIT_PATTERN = re.compile(r"[。！？!?]+[」』）)］\]】\"'”’]*")
+
+
+def _is_ascii_alnum(ch: str) -> bool:
+    return ch.isascii() and ch.isalnum()
+
+
+def join_turn_texts(parts: Sequence[str]) -> str:
+    """Turn 内のテキスト断片を連結する。
+
+    日本語同士は区切りを入れずに連結し、ASCII 英数字同士が接する境界だけ
+    半角スペースを1つ補う（例: "HTTP" + "200" -> "HTTP 200"）。
+    """
+    out: list[str] = []
+    for piece in parts:
+        if not piece:
+            continue
+        if out and _is_ascii_alnum(out[-1][-1]) and _is_ascii_alnum(piece[0]):
+            out.append(" ")
+        out.append(piece)
+    return "".join(out)
 
 
 @dataclass
@@ -51,7 +76,7 @@ class Turn:
     asr_ms: int  # 構成 Segment の合計（1発話にかかった ASR 時間）
     closed_at: float  # 最後の Segment の確定時刻。ここから配信までが delay_ms
     parts: int  # 連結した Segment 数（1 なら連結なし）
-    reason: str  # "strong_end" | "predicate_end" | "forced_split" | "boundary" | "max_turn" | "flush"
+    reason: str  # "strong_end" | "predicate_end" | "early_sentence" | "forced_split" | "boundary" | "max_turn" | "flush"
     audio_s: float = 0.0
     # この Turn の識別子（#29）。`seq` と違い**確定前から**存在し、partial の宛先になる。
     # 先生UIは同じ turn_id の asr_final が来た時点で partial 行を差し替える
@@ -79,10 +104,10 @@ class _Pending:
         return self.parts[-1].t_end - self.parts[0].t_start
 
     def build(self, reason: str, turn_id: int) -> Turn:
-        # 日本語なので区切り文字は入れずに素直に連結する。末尾の読点は残す
-        # （訳文側の手がかりになるうえ、消すと元テキストが復元できなくなる）
+        # 日本語同士は区切りを入れずに連結し、ASCII 英数字境界だけ半角スペースを補う。
+        # 末尾の読点は残す（訳文側の手がかりになるうえ、消すと元テキストが復元できなくなる）
         return Turn(
-            text="".join(p.text for p in self.parts),
+            text=join_turn_texts([p.text for p in self.parts]),
             t_start=self.parts[0].t_start,
             t_end=self.parts[-1].t_end,
             asr_ms=sum(p.asr_ms for p in self.parts),
@@ -102,6 +127,7 @@ class TurnAssembler:
         strategy: str = SIMPLE,
         max_turn_s: float = 30.0,
         max_segments: int = 12,
+        early_turn_s: float = 12.0,
     ) -> None:
         if strategy not in STRATEGIES:
             raise ValueError(f"未知の turn 戦略: {strategy}（{'/'.join(STRATEGIES)}）")
@@ -109,6 +135,7 @@ class TurnAssembler:
         self._strategy = strategy
         self._max_turn_s = max_turn_s
         self._max_segments = max_segments
+        self._early_turn_s = early_turn_s
         self._pending = _Pending()
         self.last_class: BoundaryClass | None = None  # 直近の分類（ベンチ・デバッグ用）
         # turn_id は Turn の識別子（#29）。`seq` と違い**確定前**に採番される必要がある
@@ -158,7 +185,7 @@ class TurnAssembler:
         """
         turn_id = self.reserve_turn_id()
         self._revision += 1
-        return turn_id, self._revision, "".join(p.text for p in self._pending.parts) + interim_text
+        return turn_id, self._revision, join_turn_texts([*(p.text for p in self._pending.parts), interim_text])
 
     def discard_reserved(self) -> None:
         """保留中の Segment が無いまま Turn を畳む（#29）。
@@ -197,6 +224,59 @@ class TurnAssembler:
             or self._pending.span_s() >= self._max_turn_s
         ):
             return self._flush("max_turn")
+
+        # 長発話の早期確定: 閾値を超え、既に文末記号で完結した文が含まれていればそこまでを確定する
+        if self._early_turn_s > 0 and self._pending.span_s() >= self._early_turn_s:
+            early = self._try_early_sentence_split()
+            if early is not None:
+                return early
+        return None
+
+    def _try_early_sentence_split(self) -> Turn | None:
+        full = join_turn_texts([p.text for p in self._pending.parts])
+        matches = list(_EARLY_SPLIT_PATTERN.finditer(full))
+        for match in reversed(matches):
+            cut = match.end()
+            prefix = full[:cut]
+            remainder = full[cut:].lstrip()
+            if not remainder:
+                continue
+            if not self._classifier.classify(prefix).ends_turn:
+                continue
+            first = self._pending.parts[0]
+            last = self._pending.parts[-1]
+            total_audio_s = sum(p.audio_s for p in self._pending.parts)
+            total_asr_ms = sum(p.asr_ms for p in self._pending.parts)
+            ratio = len(prefix) / len(full)
+            split_t = first.t_start + (last.t_end - first.t_start) * ratio
+            flushed_audio_s = total_audio_s * ratio
+            turn = Turn(
+                text=prefix,
+                t_start=first.t_start,
+                t_end=split_t,
+                asr_ms=total_asr_ms,
+                closed_at=last.closed_at,
+                parts=len(self._pending.parts),
+                reason="early_sentence",
+                audio_s=flushed_audio_s,
+                turn_id=self.reserve_turn_id(),
+            )
+            self._pending = _Pending(
+                parts=[
+                    TurnPart(
+                        text=remainder,
+                        t_start=split_t,
+                        t_end=last.t_end,
+                        asr_ms=0,
+                        closed_at=last.closed_at,
+                        audio_s=total_audio_s - flushed_audio_s,
+                        forced=False,
+                    )
+                ]
+            )
+            self._turn_id = next(self._turn_ids)
+            self._revision = 0
+            return turn
         return None
 
     def on_boundary(self) -> Turn | None:

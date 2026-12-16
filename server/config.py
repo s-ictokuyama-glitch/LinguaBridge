@@ -199,6 +199,7 @@ class TurnMorphConfig(BaseModel):
     force_silence_ms: int = 1000
     max_turn_s: float = 30.0  # 1 Turn の音声長の上限（連結の暴走防止）
     max_segments: int = 12  # 1 Turn に連結する Segment 数の上限
+    early_turn_s: float = Field(default=12.0, gt=0, allow_inf_nan=False)  # 長発話で文末記号があれば早期確定する閾値
 
     @model_validator(mode="after")
     def _force_not_shorter_than_check(self) -> TurnMorphConfig:

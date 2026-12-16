@@ -25,7 +25,7 @@ from functools import partial
 
 from server import ws_protocol as proto
 from server.asr.base import ASREngine
-from server.asr.hallucination import hallucination_reason
+from server.asr.hallucination import hallucination_reason, sanitize_asr_text
 from server.audio.ingest import pcm16_from_bytes
 from server.audio.vad import (
     InterimSegment,
@@ -122,6 +122,7 @@ class Pipeline:
             strategy=config.turn.strategy,
             max_turn_s=config.turn.morph.max_turn_s,
             max_segments=config.turn.morph.max_segments,
+            early_turn_s=config.turn.morph.early_turn_s,
         )
         self._limits = config.limits
         self._asr_backlog = AsrBacklog(
@@ -311,6 +312,7 @@ class Pipeline:
     async def _enqueue_asr(self, event: AsrEvent) -> None:
         outcome = self._asr_backlog.offer(event)
         if outcome is Dropped and isinstance(event, Segment):
+            self._asr_backlog.offer(FlushTurn(closed_at=event.closed_at))
             seconds = event.pcm.size / self._segmenter.sample_rate
             logger.warning("ASR待ちが上限に達したため %.2f 秒の音声を破棄しました", seconds)
             await self._notify_overload(
@@ -426,13 +428,17 @@ class Pipeline:
         if self._assembler.current_turn_id != turn_id:
             self.partials_stale += 1
             return
-        if hallucination_reason(result) is not None:
+        audio_s = interim.pcm.size / self._segmenter.sample_rate
+        if hallucination_reason(result, audio_s=audio_s) is not None:
             return  # 雑音の幻覚を先生に見せない。確定側と同じ基準で弾く
-        if not result.text.strip():
-            return
-        _, revision, text = self._assembler.preview(result.text)
+        _, revision, preview_text = self._assembler.preview(sanitize_asr_text(result.text))
         self.partials_sent += 1
-        await self.send_to_teacher(proto.TurnPartial(turn_id=turn_id, revision=revision, ja=text))
+        await self.send_to_teacher(proto.TurnPartial(turn_id=turn_id, revision=revision, ja=preview_text))
+
+    async def _flush_pending_on_gap(self, closed_at: float) -> None:
+        turn = self._assembler.flush()
+        if turn is not None:
+            await self._publish_turn(turn, closed_at=closed_at)
 
     async def _process_segment(self, segment: Segment) -> None:
         # 呼んだ時点で数える（#32）。タイムアウトしても幻覚で捨てても推論費用は
@@ -447,10 +453,12 @@ class Pipeline:
                 "ASRが %.0f 秒で返らないため、この発話の処理を打ち切ります",
                 self._limits.asr_timeout_s,
             )
+            await self._flush_pending_on_gap(segment.closed_at)
             await self._notify_overload("asr_timeout", "音声認識が応答しません。処理を1件飛ばしました")
             return
         if isinstance(outcome, InferenceFailed):
             logger.error("ASR failed; utterance dropped", exc_info=outcome.error)
+            await self._flush_pending_on_gap(segment.closed_at)
             return
         result = outcome.value
         asr_ms = outcome.elapsed_ms
@@ -458,20 +466,22 @@ class Pipeline:
         # 破棄判定より前に数える（先生に見せるのは「ASRに何ms かかる機械か」）。
         # interim（partial）はここを通らない＝中央値に混ざらない
         self._asr_ms_samples.append(asr_ms)
-        reason = hallucination_reason(result)
+        audio_s = segment.pcm.size / self._segmenter.sample_rate
+        reason = hallucination_reason(result, audio_s=audio_s)
         if reason is not None:
             # 幻覚は Segment 単位で捨てる。保留中の Turn は壊さない
             # （雑音1枚を挟んだだけで前後の発話が分断されないように）
             logger.info("発話を破棄（幻覚フィルタ: %s）", reason)
             return
+        text = sanitize_asr_text(result.text)
         turn = self._assembler.add_segment(
             TurnPart(
-                text=result.text,
+                text=text,
                 t_start=segment.t_start,
                 t_end=segment.t_end,
                 asr_ms=asr_ms,
                 closed_at=segment.closed_at,
-                audio_s=segment.pcm.size / self._segmenter.sample_rate,
+                audio_s=audio_s,
                 forced=segment.forced,
             )
         )
