@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
+SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
 PARTS = {
     "normal": ("教科書", None, .5),
     "weak": ("この部分がですね。", None, .5),

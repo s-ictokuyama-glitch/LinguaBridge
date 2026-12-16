@@ -1,0 +1,143 @@
+{
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "status": "PASS",
+  "scenarios": 129768,
+  "inputs_at_or_above_limit": 3924,
+  "mutations": [
+    {
+      "name": "drop_carry",
+      "frames": "vvsvv",
+      "cuts": [],
+      "detected": true,
+      "violation": {
+        "property": "pcm_partition",
+        "segment": 2,
+        "expected": {
+          "start": 0.75,
+          "pcm": [
+            2006,
+            -2007
+          ]
+        },
+        "actual": {
+          "start": 1.0,
+          "pcm": [
+            2008,
+            -2009
+          ]
+        }
+      }
+    },
+    {
+      "name": "duplicate_carry",
+      "frames": "vvsvv",
+      "cuts": [],
+      "detected": true,
+      "violation": {
+        "property": "pcm_partition",
+        "segment": 2,
+        "expected": {
+          "start": 0.75,
+          "pcm": [
+            2006,
+            -2007,
+            2008,
+            -2009
+          ]
+        },
+        "actual": {
+          "start": 0.75,
+          "pcm": [
+            4,
+            -5,
+            2006,
+            -2007,
+            2008,
+            -2009
+          ]
+        }
+      }
+    },
+    {
+      "name": "drop_chunk_remainder",
+      "frames": "vv",
+      "cuts": [
+        1
+      ],
+      "detected": true,
+      "violation": {
+        "property": "pcm_partition",
+        "segment": 1,
+        "expected": {
+          "start": 0.0,
+          "pcm": [
+            2000,
+            -2001
+          ]
+        },
+        "actual": {
+          "start": 0.0,
+          "pcm": [
+            -2001,
+            2002
+          ]
+        }
+      }
+    },
+    {
+      "name": "drop_pre_roll",
+      "frames": "vvvqsv",
+      "cuts": [],
+      "detected": true,
+      "violation": {
+        "property": "pcm_partition",
+        "segment": 2,
+        "expected": {
+          "start": 1.0,
+          "pcm": [
+            8,
+            -9
+          ]
+        },
+        "actual": {
+          "start": 1.25,
+          "pcm": [
+            2010,
+            -2011
+          ]
+        }
+      }
+    },
+    {
+      "name": "raise_split_limit",
+      "frames": "vvvvv",
+      "cuts": [],
+      "detected": true,
+      "violation": {
+        "property": "segment_size",
+        "segment": 1,
+        "expected": [
+          2,
+          4,
+          6,
+          8
+        ],
+        "actual": 10
+      }
+    },
+    {
+      "name": "drop_flush_output",
+      "frames": "v",
+      "cuts": [],
+      "detected": true,
+      "violation": {
+        "property": "pcm_partition",
+        "expected": [
+          2000,
+          -2001
+        ],
+        "actual": []
+      }
+    }
+  ]
+}

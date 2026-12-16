@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
+SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
 
 
 @dataclass(frozen=True)
@@ -19,14 +20,22 @@ class FormalCheck:
     targets: tuple[str, ...]
     requirements: str = "scripts/formal/requirements.txt"
     runner: str = "python"  # "python" | "node"
+    baseline_files: tuple[str, ...] = ()
 
     def matches(self, changed_path: str) -> bool:
         norm = changed_path.replace("\\", "/").lstrip("./")
+        if norm == self.script or norm in self.baselines():
+            return True
         for target in self.targets:
             t = target.rstrip("/")
             if norm == t or norm.startswith(t + "/"):
                 return True
         return False
+
+    def baselines(self) -> tuple[str, ...]:
+        script = Path(self.script)
+        names = self.baseline_files or (f"{script.stem}_baseline.json",)
+        return tuple(script.with_name(name).as_posix() for name in names)
 
     def command(self, python_exe: str | None = None) -> list[str]:
         if self.runner == "node":
@@ -138,6 +147,7 @@ CHECKS: tuple[FormalCheck, ...] = (
         script="scripts/formal/inference_startup.py",
         targets=(
             "server/inference_process.py",
+            "tests/unit/test_inference_process.py",
             "server/inference.py",
             "server/pipeline.py",
             "server/caption_delivery.py",
@@ -202,6 +212,7 @@ CHECKS: tuple[FormalCheck, ...] = (
     FormalCheck(
         name="lesson-recording",
         script="scripts/formal/lesson_recording.py",
+        baseline_files=("baseline.json",),
         targets=(
             "server/lesson.py",
             "server/pipeline.py",
@@ -267,6 +278,7 @@ CHECKS: tuple[FormalCheck, ...] = (
     FormalCheck(
         name="silero-lesson",
         script="scripts/formal/silero_lesson.py",
+        baseline_files=("silero_lesson_baseline.json", "silero_native_baseline.json"),
         targets=(
             "server",
             "config.yaml",
@@ -301,6 +313,7 @@ CHECKS: tuple[FormalCheck, ...] = (
     FormalCheck(
         name="teacher-audio",
         script="scripts/formal/teacher_audio.py",
+        baseline_files=("teacher_audio_baseline.json", "teacher_audio_browser_baseline.json"),
         targets=(
             "web/teacher.js",
             "web/audio-worklet.js",
@@ -353,7 +366,7 @@ CHECKS: tuple[FormalCheck, ...] = (
     FormalCheck(
         name="teacher-page-rejoin",
         script="scripts/formal/teacher_page_rejoin.py",
-        targets=("config.yaml", "web", "server"),
+        targets=("config.yaml", "web", "server", "tests/integration/test_serving.py"),
         requirements="scripts/formal/teacher_page_rejoin_requirements.txt",
     ),
     FormalCheck(
@@ -399,6 +412,7 @@ CHECKS: tuple[FormalCheck, ...] = (
     FormalCheck(
         name="ws-teacher-ingress",
         script="scripts/formal/ws_teacher_ingress.py",
+        baseline_files=("ws_teacher_ingress_school_access_baseline.json",),
         targets=(
             "server/connection.py",
             "server/lesson.py",
@@ -464,6 +478,18 @@ def registry_violations(root: Path = ROOT, checks: tuple[FormalCheck, ...] = CHE
                 f"{check.name}: SYNC_COMMIT mismatch ({match.group(1)} != {SYNC_COMMIT}); "
                 f"update scripts/formal/run.py SYNC_COMMIT or re-sync {check.script}"
             )
+
+        for filename in check.baselines():
+            path = root / filename
+            try:
+                baseline = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                errors.append(f"{check.name}: cannot read {filename}: {exc}")
+                continue
+            if not isinstance(baseline, dict) or baseline.get("sync_commit") != SYNC_COMMIT:
+                errors.append(f"{check.name}: {filename} must match SYNC_COMMIT {SYNC_COMMIT}")
+            elif baseline.get("status") != "PASS":
+                errors.append(f"{check.name}: {filename} does not record a passing run")
     return errors
 
 
@@ -487,7 +513,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.list:
         for c in CHECKS:
-            print(f"{c.name:28s} {c.script:42s} targets={len(c.targets)}")
+            print(f"{c.name:28s} {c.script:42s} targets={len(c.targets)} baselines={','.join(c.baselines())}")
         return 0
 
     selected: list[FormalCheck] = []

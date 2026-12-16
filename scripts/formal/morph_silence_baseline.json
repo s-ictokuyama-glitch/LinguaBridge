@@ -1,0 +1,151 @@
+{
+  "status": "PASS",
+  "cases": 74,
+  "passed": 74,
+  "failed": 0,
+  "failed_cases": [],
+  "first_counterexample": null,
+  "mutations": {
+    "forget_pending_boundary": {
+      "detected": true,
+      "case": [
+        16,
+        1
+      ],
+      "difference": {
+        "phase": "after_silence",
+        "field": "teacher",
+        "expected": [
+          [
+            1,
+            "温度が高いので"
+          ]
+        ],
+        "actual": []
+      }
+    },
+    "reuse_prior_silence": {
+      "detected": true,
+      "case": [
+        16,
+        1
+      ],
+      "difference": {
+        "phase": "before_restarted_deadline",
+        "field": "teacher",
+        "expected": [],
+        "actual": [
+          [
+            1,
+            "温度が高いので"
+          ]
+        ]
+      }
+    },
+    "skip_coincident_boundary": {
+      "detected": true,
+      "case": [
+        16,
+        3,
+        512
+      ],
+      "difference": {
+        "phase": "before_burst",
+        "field": "teacher",
+        "expected": [
+          [
+            1,
+            "温度が高いので"
+          ]
+        ],
+        "actual": []
+      }
+    },
+    "late_asr_segment": {
+      "detected": true,
+      "case": [
+        16,
+        0
+      ],
+      "difference": {
+        "phase": "before_burst",
+        "field": "asr",
+        "expected": [
+          "温度が高いので"
+        ],
+        "actual": []
+      }
+    },
+    "early_boundary": {
+      "detected": true,
+      "case": [
+        16,
+        0
+      ],
+      "difference": {
+        "phase": "before_deadline",
+        "field": "teacher",
+        "expected": [],
+        "actual": [
+          [
+            1,
+            "温度が高いので"
+          ]
+        ]
+      }
+    },
+    "ignore_boundary": {
+      "detected": true,
+      "case": [
+        16,
+        0
+      ],
+      "difference": {
+        "phase": "after_silence",
+        "field": "teacher",
+        "expected": [
+          [
+            1,
+            "温度が高いので"
+          ]
+        ],
+        "actual": []
+      }
+    },
+    "drop_following_chinese": {
+      "detected": true,
+      "case": [
+        16,
+        0
+      ],
+      "difference": {
+        "phase": "following",
+        "field": "zh",
+        "expected": [
+          [
+            1,
+            "温度が高いので",
+            "zh",
+            "zh:温度が高いので"
+          ],
+          [
+            2,
+            "次は実験です。",
+            "zh",
+            "zh:次は実験です。"
+          ]
+        ],
+        "actual": [
+          [
+            1,
+            "温度が高いので",
+            "zh",
+            "zh:温度が高いので"
+          ]
+        ]
+      }
+    }
+  },
+  "restored_matches": true,
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+}

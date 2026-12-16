@@ -1,56 +1,12 @@
 {
-  "status": "FAIL",
+  "status": "PASS",
   "counts": {
     "cases": 160,
     "delivered_notification": 80,
-    "passed": 80,
-    "lost_notification": 80,
-    "failed": 80
+    "passed": 160,
+    "lost_notification": 80
   },
-  "violations": [
-    {
-      "property": "retry_available",
-      "trace": [
-        "failure=before_write",
-        "start",
-        "confirmed_turn",
-        "click_end",
-        "save_failure_notification_lost_at_disconnect",
-        "disconnect",
-        "reconnect_joined_ended"
-      ],
-      "expected": "enabled end button",
-      "actual": {
-        "end_disabled": true,
-        "start_disabled": false,
-        "warning": "マイク取得済み。",
-        "page_state": "ended",
-        "outgoing": []
-      },
-      "candidate_count": 40
-    },
-    {
-      "property": "retry_available",
-      "trace": [
-        "failure=after_jsonl",
-        "start",
-        "confirmed_turn",
-        "click_end",
-        "save_failure_notification_lost_at_disconnect",
-        "disconnect",
-        "reconnect_joined_ended"
-      ],
-      "expected": "enabled end button",
-      "actual": {
-        "end_disabled": true,
-        "start_disabled": false,
-        "warning": "マイク取得済み。",
-        "page_state": "ended",
-        "outgoing": []
-      },
-      "candidate_count": 40
-    }
-  ],
+  "violations": [],
   "mutations": {
     "control": "PASS",
     "results": [
@@ -99,7 +55,7 @@
         }
       },
       {
-        "mutation": "forget_retry_on_disconnect",
+        "mutation": "ignore_recording_snapshot",
         "property": "retry_available",
         "exit_code": 1,
         "detected": true,
@@ -110,7 +66,7 @@
             "start",
             "confirmed_turn",
             "click_end",
-            "disconnect",
+            "save_failure_notification_lost_at_disconnect",
             "disconnect",
             "reconnect_joined_ended"
           ],
@@ -118,11 +74,38 @@
           "actual": {
             "end_disabled": true,
             "start_disabled": false,
-            "warning": "サーバーからの警告: 授業記録を保存できませんでした。保存先を確認し、もう一度「終了」を押してください。",
+            "warning": "マイク取得済み。",
             "page_state": "ended",
             "outgoing": []
           },
-          "candidate_count": 13
+          "candidate_count": 40
+        }
+      },
+      {
+        "mutation": "omit_recording_snapshot",
+        "property": "retry_available",
+        "exit_code": 1,
+        "detected": true,
+        "counterexample": {
+          "property": "retry_available",
+          "trace": [
+            "failure=before_write",
+            "start",
+            "confirmed_turn",
+            "click_end",
+            "save_failure_notification_lost_at_disconnect",
+            "disconnect",
+            "reconnect_joined_ended"
+          ],
+          "expected": "enabled end button",
+          "actual": {
+            "end_disabled": true,
+            "start_disabled": false,
+            "warning": "マイク取得済み。",
+            "page_state": "ended",
+            "outgoing": []
+          },
+          "candidate_count": 40
         }
       },
       {
@@ -165,7 +148,7 @@
             }
           ],
           "actual": [],
-          "candidate_count": 40
+          "candidate_count": 80
         }
       },
       {
@@ -304,8 +287,8 @@
             "attempt_start_while_save_fails",
             "repair_disk_then_click_end"
           ],
-          "expected": "C:\\Users\\esesm\\AppData\\Local\\Temp\\teacher-recording-retry-3v5e_nnc\\tmpo9hokosw\\2026-11-14_0900_1",
-          "actual": "C:\\Users\\esesm\\AppData\\Local\\Temp\\teacher-recording-retry-3v5e_nnc\\tmpo9hokosw\\2026-11-14_0900_2",
+          "expected": "2026-11-14_0900_1",
+          "actual": "2026-11-14_0900_2",
           "candidate_count": 1
         }
       },
@@ -359,19 +342,19 @@
               "message": "授業記録を保存できませんでした。保存先を確認し、もう一度「終了」を押してください。"
             }
           ],
-          "candidate_count": 40
+          "candidate_count": 80
         }
       }
     ],
-    "restored": "FAIL",
+    "restored": "PASS",
     "restored_matches": true
   },
-  "sync_commit": "df2dd6e93f83fd85a5186898071392599b7e2875",
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
   "scope": {
     "depth": 3,
     "suite": "all",
     "python": "3.12.10",
-    "node": "v24.22.1",
+    "node": "v24.22.3",
     "operations": [
       "retry",
       "disconnect",
@@ -385,6 +368,6 @@
       "delivered",
       "lost_at_disconnect"
     ],
-    "source_root": "C:\\Users\\esesm\\OneDrive\\ドキュメント\\GitHub\\LinguaBridge"
+    "source_root": "."
   }
 }

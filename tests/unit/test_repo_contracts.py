@@ -1,6 +1,7 @@
 """リポジトリ契約（UI用語・ローカル完結・校内サイン・DOM/i18n・形式検証レジストリ）とその失敗検出を固定する。"""
 from __future__ import annotations
 
+import json
 import shutil
 import tempfile
 import unittest
@@ -16,7 +17,7 @@ from scripts.check_repo_contracts import (
     check_web_terminology,
     check_web_xss_safety,
 )
-from scripts.formal.run import CHECKS, FormalCheck, checks_for_paths, registry_violations
+from scripts.formal.run import CHECKS, SYNC_COMMIT, FormalCheck, checks_for_paths, registry_violations
 
 
 def _copy_web(dst: Path) -> Path:
@@ -131,9 +132,30 @@ class RepositoryContracts(unittest.TestCase):
         names = {c.name for c in checks_for_paths(["web/teacher.js"])}
         self.assertIn("teacher-microphone", names)
         self.assertIn("teacher-recording-retry", names)
+        for path, name in (
+            ("tests/unit/test_inference_process.py", "inference-startup"),
+            ("tests/integration/test_serving.py", "teacher-page-rejoin"),
+            ("scripts/formal/inference_startup_baseline.json", "inference-startup"),
+            ("scripts/formal/teacher_page_rejoin.py", "teacher-page-rejoin"),
+        ):
+            self.assertIn(name, {c.name for c in checks_for_paths([path])})
         bad = (FormalCheck(name="broken", script="scripts/formal/does_not_exist.py", targets=("server/nope.py",)),)
         errs = registry_violations(ROOT, bad)
         self.assertTrue(any("missing script" in e for e in errs), errs)
+
+    def test_formal_baseline_requires_a_passing_run_at_the_sync_commit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            check = FormalCheck("sample", "check.py", ("source.py",), requirements="")
+            (root / check.script).touch()
+            (root / "source.py").touch()
+            baseline = root / "check_baseline.json"
+            self.assertTrue(registry_violations(root, (check,)))
+            for revision, status in (("0" * 40, "PASS"), (SYNC_COMMIT, "FAIL"), (SYNC_COMMIT, "PASS")):
+                with self.subTest(revision=revision, status=status):
+                    baseline.write_text(json.dumps(dict(sync_commit=revision, status=status)), encoding="utf-8")
+                    valid = not registry_violations(root, (check,))
+                    self.assertEqual(valid, revision == SYNC_COMMIT and status == "PASS")
 
 
 if __name__ == "__main__":

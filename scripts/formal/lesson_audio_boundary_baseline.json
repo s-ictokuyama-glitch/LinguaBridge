@@ -1,0 +1,95 @@
+{
+  "status": "PASS",
+  "cases": 256,
+  "passed": 256,
+  "failed": 0,
+  "continuation_ok": 256,
+  "failed_cases": [],
+  "first_counterexamples": {},
+  "mutations": {
+    "status": "PASS",
+    "results": {
+      "drop_flushed_audio": {
+        "phase": "before",
+        "field": "asr",
+        "expected": [
+          [
+            [
+              1000,
+              1536
+            ]
+          ]
+        ],
+        "actual": []
+      },
+      "reuse_opening_audio": {
+        "phase": "after",
+        "field": "asr",
+        "expected": [],
+        "actual": [
+          [
+            [
+              1000,
+              1024
+            ],
+            [
+              2000,
+              512
+            ]
+          ]
+        ]
+      },
+      "reset_flush_offset": {
+        "phase": "after",
+        "field": "timestamps",
+        "expected": [
+          [
+            0.096,
+            0.192
+          ]
+        ],
+        "actual": [
+          [
+            0.0,
+            0.096
+          ]
+        ]
+      },
+      "skip_final_chinese": {
+        "phase": "continuation",
+        "field": "zh",
+        "expected": [
+          [
+            "次の説明です。",
+            "zh",
+            "zh:次の説明です。"
+          ]
+        ],
+        "actual": []
+      },
+      "skip_sequence": {
+        "phase": "lesson",
+        "field": "sequence",
+        "expected": [
+          1,
+          2,
+          3
+        ],
+        "actual": [
+          2,
+          4,
+          6
+        ]
+      },
+      "pause_instead_of_end": {
+        "phase": "boundary",
+        "field": "state",
+        "expected": "ended",
+        "actual": "paused"
+      }
+    },
+    "restored_control": true
+  },
+  "restored_matches": true,
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+}

@@ -1,6 +1,6 @@
 {
-  "status": "FAIL",
-  "sync_commit": "f4f77289ca4a69b1c401cb39b4f93e5e70cb51a4",
+  "status": "PASS",
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
   "scope": {
     "depth": 4,
     "operations": [
@@ -21,68 +21,10 @@
     "schedules": 1562,
     "admission": 2,
     "witnesses": 4,
-    "violating_scenarios": 194
+    "violating_scenarios": 0,
+    "screens": 1568
   },
-  "violations": [
-    {
-      "property": "replay_recoverable",
-      "missing": [
-        1
-      ],
-      "expected": {
-        "received": [
-          1
-        ],
-        "or_close_code": 1013
-      },
-      "actual": {
-        "received": [
-          2
-        ],
-        "close_code": null,
-        "client_present_before_cleanup": true
-      },
-      "trace": [
-        "retained_history(1)",
-        "rejoin(last_seq=0,en)",
-        "MT_started(seq=1,en)",
-        "set_zh",
-        "live_turn",
-        "MT_complete_then_drain"
-      ],
-      "watermark": 1,
-      "occurrences": 97
-    },
-    {
-      "property": "replay_recoverable",
-      "missing": [
-        1
-      ],
-      "expected": {
-        "received": [
-          1
-        ],
-        "or_close_code": 1013
-      },
-      "actual": {
-        "received": [
-          2
-        ],
-        "close_code": null,
-        "client_present_before_cleanup": true
-      },
-      "trace": [
-        "retained_history(1)",
-        "rejoin(last_seq=0,en)",
-        "MT_started(seq=1,en)",
-        "set_zh",
-        "live_turn",
-        "MT_complete_then_drain"
-      ],
-      "watermark": 2,
-      "occurrences": 97
-    }
-  ],
+  "violations": [],
   "witnesses": {
     "retarget": "PASS",
     "isolation": "PASS",
@@ -106,7 +48,9 @@
           "or_close_code": 1013
         },
         "actual": {
-          "received": [],
+          "received": [
+            2
+          ],
           "close_code": null,
           "client_present_before_cleanup": true
         },
@@ -115,6 +59,7 @@
           "rejoin(last_seq=0,en)",
           "MT_started(seq=1,en)",
           "set_zh",
+          "live_turn",
           "MT_complete_then_drain"
         ],
         "watermark": 1,
@@ -177,12 +122,36 @@
       }
     },
     {
+      "mutation": "duplicate_caption",
+      "baseline_status": "PASS",
+      "detected": true,
+      "counterexample": {
+        "property": "replay_duplicate",
+        "expected": [
+          1
+        ],
+        "actual": [
+          1,
+          1
+        ],
+        "trace": [
+          "retained_history(1)",
+          "rejoin(last_seq=0,en)",
+          "MT_started(seq=1,en)",
+          "MT_complete_then_drain"
+        ],
+        "watermark": 1,
+        "occurrences": 1
+      }
+    },
+    {
       "mutation": "skip_admission_retry",
       "baseline_status": "PASS",
       "detected": true,
       "counterexample": {
         "property": "replay_recoverable",
         "missing": [
+          1,
           2
         ],
         "expected": {
@@ -193,9 +162,7 @@
           "or_close_code": 1013
         },
         "actual": {
-          "received": [
-            1
-          ],
+          "received": [],
           "close_code": null,
           "client_present_before_cleanup": true
         },
@@ -236,6 +203,51 @@
           "drain_after_admission"
         ],
         "watermark": 1,
+        "occurrences": 1
+      }
+    },
+    {
+      "mutation": "leave_cursor_behind",
+      "baseline_status": "PASS",
+      "detected": true,
+      "counterexample": {
+        "property": "screen_recovery",
+        "trace": [
+          "retained_history(1)",
+          "rejoin(last_seq=0,en)",
+          "MT_started(seq=1,en)",
+          "MT_complete_then_drain"
+        ],
+        "watermark": 1,
+        "expected": {
+          "cards": [
+            {
+              "type": "caption",
+              "seq": 1,
+              "ja": "turn-1",
+              "text": "[en] turn-1",
+              "lang": "en",
+              "delay_ms": 0
+            }
+          ],
+          "last_seq": 1
+        },
+        "required_replay": [
+          1
+        ],
+        "actual": {
+          "last_seq": 0,
+          "cards": [
+            {
+              "type": "caption",
+              "seq": 1,
+              "ja": "turn-1",
+              "text": "[en] turn-1",
+              "lang": "en",
+              "delay_ms": 0
+            }
+          ]
+        },
         "occurrences": 1
       }
     }

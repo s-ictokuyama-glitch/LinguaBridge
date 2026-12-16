@@ -1,29 +1,14 @@
 {
-  "status": "FAIL",
-  "sync_commit": "2a1c1f68ae2c372e03b0bc1a50820cf793f73586",
+  "status": "PASS",
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
   "depth": 4,
   "case": null,
   "counts": {
     "attempted": 4356,
-    "legal": 673,
-    "violating_scenarios": 17
+    "legal": 668,
+    "violating_scenarios": 0
   },
-  "violations": [
-    {
-      "property": "session_state",
-      "trace": [
-        "join_A",
-        "start",
-        "begin_join_B_at_close_A",
-        "join_C",
-        "leave_C",
-        "release_A_at_tail"
-      ],
-      "expected": "paused",
-      "actual": "live",
-      "suite": "overlap"
-    }
-  ],
+  "violations": [],
   "mutations": [
     {
       "name": "keep_old_teacher",
@@ -138,23 +123,6 @@
           ],
           "expected": "live",
           "actual": "paused",
-          "suite": "serial"
-        }
-      ]
-    },
-    {
-      "name": "pipeline_ignores_state",
-      "healthy": "PASS",
-      "detected": true,
-      "violations": [
-        {
-          "property": "pipeline_state",
-          "trace": [
-            "join_A",
-            "start"
-          ],
-          "expected": "live",
-          "actual": "idle",
           "suite": "serial"
         }
       ]

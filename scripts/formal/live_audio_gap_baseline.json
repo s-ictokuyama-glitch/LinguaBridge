@@ -1,0 +1,277 @@
+{
+  "status": "PASS",
+  "cases": 384,
+  "failed": 0,
+  "first_counterexamples": {},
+  "passed_by_warning_count": {
+    "0": 210,
+    "1": 148,
+    "2": 26
+  },
+  "lesson": {
+    "virtual_seconds": 3000.0,
+    "packets": 27200,
+    "captions": {
+      "en": 850,
+      "zh": 850
+    },
+    "warnings": 8
+  },
+  "mutations": {
+    "forget_audio": {
+      "detected": true,
+      "case": [
+        4,
+        340,
+        340
+      ],
+      "property": "voiced_pcm",
+      "expected": [
+        "e7f9f5fd154d3d92db66cc2ddacd4d3367e785200a569bb994c7762541d20dfe",
+        "446c9bb468af2e723af315b7864c058f5b2ad33497c809b7a3297b9a05fb567d",
+        "0a655dec233a7d36d5e577be1734e5e1f42d1461c372a1550b582597d2abf9dd"
+      ],
+      "actual": [
+        "6cb17760f1132fe6acbc6a2d5d3a1d5b30176f53d1e19941cb5ad4819f1478bd",
+        "446c9bb468af2e723af315b7864c058f5b2ad33497c809b7a3297b9a05fb567d",
+        "a1ecf9ab2b0df503927110dca76914ea976f6de2c257122f5b7423c0c101dc79"
+      ],
+      "trace": [
+        "cycle 1",
+        "after packet 4 omit 340 ticks",
+        "after packet 44 omit 340 ticks"
+      ]
+    },
+    "invent_quiet_pcm": {
+      "detected": true,
+      "case": [
+        4,
+        340,
+        340
+      ],
+      "property": "asr_pcm",
+      "expected": [
+        "4e0fcc1c529c053d973334ff0899275d77101204dfb8f100c80b87a28bbbdc17",
+        "181b9e310fb75420870d6428a75c716279d4c3c4ba72e89256c3b2a1d2c3b271",
+        "bc55ae29bd18f8152fba2d827343a445592107888d3ce5a469a7dc621e1bab3e"
+      ],
+      "actual": [
+        "fafb1ba76e90d25176f06e78f6b64202fc6e5dd97ea10f8dd91f10928ca0971a",
+        "181b9e310fb75420870d6428a75c716279d4c3c4ba72e89256c3b2a1d2c3b271",
+        "4bcf406c3c9b4239cc1c73000b643b77b3cab8302400f6d86a0bffa905505b46"
+      ],
+      "trace": [
+        "cycle 1",
+        "after packet 4 omit 340 ticks",
+        "after packet 44 omit 340 ticks"
+      ]
+    },
+    "forget_pending_clause": {
+      "detected": true,
+      "case": [
+        16,
+        340,
+        340
+      ],
+      "property": "teacher_finals",
+      "expected": [
+        [
+          1,
+          "温度が高いので体積が増えます。"
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          "体積が増えます。"
+        ]
+      ],
+      "trace": [
+        "cycle 1",
+        "after packet 16 omit 340 ticks",
+        "after packet 44 omit 340 ticks",
+        "packet 40"
+      ]
+    },
+    "repeat_warning": {
+      "detected": true,
+      "case": [
+        4,
+        340,
+        340
+      ],
+      "property": "warnings",
+      "expected": [
+        [
+          320,
+          "mic_silent"
+        ],
+        [
+          700,
+          "mic_silent"
+        ]
+      ],
+      "actual": [
+        [
+          320,
+          "mic_silent"
+        ],
+        [
+          340,
+          "mic_silent"
+        ],
+        [
+          700,
+          "mic_silent"
+        ],
+        [
+          720,
+          "mic_silent"
+        ]
+      ],
+      "trace": [
+        "cycle 1",
+        "after packet 4 omit 340 ticks",
+        "after packet 44 omit 340 ticks"
+      ]
+    },
+    "warn_only_once_per_lesson": {
+      "detected": true,
+      "case": [
+        4,
+        340,
+        340
+      ],
+      "property": "warnings",
+      "expected": [
+        [
+          320,
+          "mic_silent"
+        ],
+        [
+          700,
+          "mic_silent"
+        ]
+      ],
+      "actual": [
+        [
+          320,
+          "mic_silent"
+        ]
+      ],
+      "trace": [
+        "cycle 1",
+        "after packet 4 omit 340 ticks",
+        "after packet 44 omit 340 ticks"
+      ]
+    },
+    "ignore_returning_voice": {
+      "detected": true,
+      "case": [
+        4,
+        340,
+        340
+      ],
+      "property": "speaking_en",
+      "expected": [
+        [
+          1,
+          true
+        ],
+        [
+          320,
+          false
+        ],
+        [
+          345,
+          true
+        ],
+        [
+          370,
+          false
+        ],
+        [
+          381,
+          true
+        ],
+        [
+          700,
+          false
+        ],
+        [
+          725,
+          true
+        ],
+        [
+          734,
+          false
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          true
+        ],
+        [
+          320,
+          false
+        ],
+        [
+          361,
+          true
+        ],
+        [
+          370,
+          false
+        ],
+        [
+          381,
+          true
+        ],
+        [
+          700,
+          false
+        ]
+      ],
+      "trace": [
+        "cycle 1",
+        "after packet 4 omit 340 ticks",
+        "after packet 44 omit 340 ticks"
+      ]
+    },
+    "omit_following_chinese": {
+      "detected": true,
+      "property": "captions_zh",
+      "expected": [
+        [
+          1,
+          "温度が高いので体積が増えます。",
+          "zh",
+          "zh:温度が高いので体積が増えます。"
+        ],
+        [
+          2,
+          "次は実験です。",
+          "zh",
+          "zh:次は実験です。"
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          "温度が高いので体積が増えます。",
+          "zh",
+          "zh:温度が高いので体積が増えます。"
+        ]
+      ],
+      "trace": [
+        "cycle 1",
+        "after packet 1 omit 0 ticks",
+        "after packet 44 omit 0 ticks",
+        "packet 64"
+      ]
+    }
+  },
+  "restored_matches": true,
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+}

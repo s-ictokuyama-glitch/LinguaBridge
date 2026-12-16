@@ -16,7 +16,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
+SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
 SERIAL = ("join_A", "join_B", "leave_A", "leave_B", "start", "pause", "end")
 OVERLAP = ("join_C", "leave_C", "start", "pause", "end", "release_A")
 PREFIX = ("join_A", "start", "begin_join_B_at_close_A")
