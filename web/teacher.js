@@ -50,6 +50,7 @@ const state = {
 const el = {
   pageError: document.getElementById("page-error"),
   networkError: document.getElementById("network-error"),
+  certWarning: document.getElementById("cert-warning"),
   localTeacherCodePanel: document.getElementById("local-teacher-code-panel"),
   localTeacherCode: document.getElementById("local-teacher-code"),
   toggleLocalTeacherCode: document.getElementById("toggle-local-teacher-code"),
@@ -262,6 +263,30 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
   return fetch(url, options);
 }
 
+function applyCertWarning(message) {
+  if (!el.certWarning) return;
+  const text = typeof message === "string" ? message.trim() : "";
+  el.certWarning.textContent = text;
+  el.certWarning.hidden = !text;
+}
+
+function applyJoinInfo(code, joinUrl) {
+  if (typeof joinUrl === "string" && joinUrl) {
+    if (el.joinUrl.textContent !== joinUrl) {
+      el.qr.textContent = "";
+      new QRCode(el.qr, { text: joinUrl, width: 200, height: 200 });
+    }
+    el.joinUrl.textContent = joinUrl;
+  }
+  if (typeof code === "string" && code) {
+    el.joinCode.textContent = code;
+    el.joinCodeLive.textContent = code; // 開始後に遅れて来る生徒のため
+  }
+  if ((typeof code === "string" && code) || (typeof joinUrl === "string" && joinUrl)) {
+    state.hasJoinInfo = true;
+  }
+}
+
 async function refreshJoinInfo() {
   try {
     const res = await fetchWithTimeout("/api/teacher-info", { cache: "no-store" }, 12000);
@@ -270,15 +295,11 @@ async function refreshJoinInfo() {
       throw new Error(res.status === 503 ? info.detail :
         "先生ページはサーバーPCの起動案内にあるURLで開いてください。");
     }
-    if (el.joinUrl.textContent !== info.join_url) {
-      el.qr.textContent = "";
-      new QRCode(el.qr, { text: info.join_url, width: 200, height: 200 });
+    applyCertWarning(info.cert_warning);
+    if (info.code || info.join_url) {
+      applyJoinInfo(info.code, info.join_url);
     }
-    el.joinCode.textContent = info.code;
-    el.joinCodeLive.textContent = info.code; // 開始後に遅れて来る生徒のため
-    el.joinUrl.textContent = info.join_url;
     setLocalTeacherCode(info.teacher_code);
-    state.hasJoinInfo = true;
     el.networkError.hidden = true;
     return info;
   } catch (err) {
@@ -456,6 +477,9 @@ function handleMessage(msg, ws, code) {
       state.joined = true;
       el.teacherCode.value = "";
       el.teacherJoinForm.hidden = true;
+      if (msg.join_code || msg.join_url) {
+        applyJoinInfo(msg.join_code, msg.join_url);
+      }
       if (Array.isArray(msg.languages)) {
         state.languageLabels.clear();
         for (const item of msg.languages) {

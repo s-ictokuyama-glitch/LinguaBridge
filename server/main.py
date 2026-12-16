@@ -103,7 +103,8 @@ def create_app(
 
     lesson = Lesson(pipeline, config, join_code=join_code or generate_join_code(),
                     teacher_code=teacher_code,
-                    limiter=join_limiter, recording_wait_s=recording_wait_s)
+                    limiter=join_limiter, recording_wait_s=recording_wait_s,
+                    join_url_provider=publication.join_url)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -134,11 +135,18 @@ def create_app(
     @app.get("/connection-help", response_class=HTMLResponse)
     def connection_help() -> HTMLResponse:
         page = (WEB_DIR / "connection-help.html").read_text(encoding="utf-8")
+        return HTMLResponse(page, status_code=200, headers={"Cache-Control": "no-store"})
+
+    @app.get("/diagnostics-help", response_class=HTMLResponse)
+    def diagnostics_help(request: Request) -> HTMLResponse:
+        page = (WEB_DIR / "diagnostics-help.html").read_text(encoding="utf-8")
         values: dict[str, object] = {
             "http_port": publication.http_port, "https_port": publication.https_port,
             "record_template": record_template(),
         }
-        if diagnostics_command is None:
+        peer = socket_ip(request.scope.get("client"))
+        is_local = peer is not None and (peer.is_loopback or peer == socket_ip(request.scope.get("server")))
+        if diagnostics_command is None or not is_local:
             page = re.sub(
                 r"<!-- diagnostics-command -->.*?<!-- /diagnostics-command -->\s*",
                 "", page, flags=re.S,
@@ -187,15 +195,16 @@ def create_app(
             logger.warning("公開接続先を利用できません: %s", exc)
             return JSONResponse({"detail": str(exc)}, status_code=503,
                                 headers={"Cache-Control": "no-store"})
-        info = {
-            "code": lesson.join_code,
-            "join_url": publication.join_url(lesson.join_code),
+        info: dict[str, object] = {
             "teacher_url": publication.teacher_url,
             "tls": publication.tls,
             "languages": [lang.model_dump() for lang in config.languages],
+            "cert_warning": publication.cert_warning,
         }
         peer = socket_ip(request.scope.get("client"))
         if peer is not None and (peer.is_loopback or peer == socket_ip(request.scope.get("server"))):
+            info["code"] = lesson.join_code
+            info["join_url"] = publication.join_url(lesson.join_code)
             info["teacher_code"] = lesson.teacher_code
         return JSONResponse(info, headers={"Cache-Control": "no-store"})
 

@@ -88,6 +88,8 @@ class Joined(BaseModel):
     speaking: bool = False
     inference_state: InferenceState = "ready"
     lesson_id: str = ""
+    join_code: str | None = None
+    join_url: str | None = None
 
 
 class RecordingState(BaseModel):

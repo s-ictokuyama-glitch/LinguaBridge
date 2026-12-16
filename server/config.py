@@ -26,6 +26,7 @@ class ServerConfig(BaseModel):
     cert_dir: str = "certs/"
     cert_file: str = "cert.pem"  # cert_dir 配下
     key_file: str = "key.pem"
+    auto_cert: bool = False  # True=起動時・IP変化時に自己署名証明書を自動生成・更新
 
     @field_validator("advertise_ip")
     @classmethod

@@ -72,7 +72,7 @@ class TestTeacherInfoAccess:
         assert res.json()["teacher_code"] == TEACHER_CODE
 
     @pytest.mark.parametrize("scheme", ["http", "https"])
-    def test_other_device_receives_only_student_join_info(self, app, scheme):
+    def test_other_device_does_not_receive_unauthenticated_join_or_teacher_codes(self, app, scheme):
         with TestClient(
             app, base_url=f"{scheme}://192.168.1.50", client=("192.168.1.51", 55000)
         ) as client:
@@ -81,9 +81,12 @@ class TestTeacherInfoAccess:
             })
         assert res.status_code == 200
         info = res.json()
-        assert set(info) == {"code", "join_url", "teacher_url", "tls", "languages"}
-        assert info["code"] == JOIN_CODE
-        assert info["join_url"].endswith(f"/?code={JOIN_CODE}")
+        assert set(info) == {"teacher_url", "tls", "languages", "cert_warning"}
+        assert "code" not in info
+        assert "join_url" not in info
+        assert "teacher_code" not in info
+        assert JOIN_CODE not in res.text
+        assert TEACHER_CODE not in res.text
 
     def test_each_app_generates_a_six_digit_teacher_code(self):
         codes = []
@@ -161,7 +164,7 @@ class TestConnectionDiagnostics:
         app = create_app(config, Publication(config.server), asr_engine=FakeASREngine(),
                          mt_engine=FakeTranslationEngine(["en", "zh"]), join_code=JOIN_CODE)
         with TestClient(app) as client:
-            response = client.get("/connection-help")
+            response = client.get("/diagnostics-help")
             assert response.status_code == 200
             assert "http://192.168.5.25:18081/healthz" in response.text
             assert "https://192.168.5.25:18444/healthz" in response.text
@@ -176,7 +179,7 @@ class TestConnectionDiagnostics:
             assert JOIN_CODE not in response.text
             assert "?code=" not in response.text
             assert 'href="/connection-help"' in client.get("/").text
-            assert 'href="/connection-help"' in client.get("/teacher").text
+            assert 'href="/diagnostics-help"' in client.get("/teacher").text
 
     def test_unavailable_observations_are_unknown_and_report_has_no_secrets(
         self, tmp_path, monkeypatch, capsys
@@ -445,7 +448,7 @@ class TestConnectionDiagnostics:
         app = create_app(config, Publication(config.server), asr_engine=FakeASREngine(),
                          mt_engine=FakeTranslationEngine(["en", "zh"]), join_code=JOIN_CODE)
         with TestClient(app) as client:
-            assert f"<pre>{escape(template)}</pre>" in client.get("/connection-help").text
+            assert f"<pre>{escape(template)}</pre>" in client.get("/diagnostics-help").text
         monkeypatch.setattr("server.network.list_addresses", lambda: [])
         monkeypatch.setattr("server.diagnostics.probe_http", lambda *a: {"status": "unknown", "detail": ""})
         monkeypatch.setattr("server.diagnostics.inspect_windows", lambda config: {
@@ -463,7 +466,7 @@ class TestConnectionDiagnostics:
                          mt_engine=FakeTranslationEngine(["en", "zh"]), join_code=JOIN_CODE)
         monkeypatch.setattr("server.network.list_addresses", lambda: [])
         with TestClient(app) as client:
-            response = client.get("/connection-help")
+            response = client.get("/diagnostics-help")
         assert response.status_code == 503
         assert response.headers["cache-control"] == "no-store"
         assert "先生から案内されたURLを開き直してください" in response.text

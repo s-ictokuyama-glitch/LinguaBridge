@@ -1,16 +1,63 @@
-"""接続先確定後に行う証明書の読み取り検証。通信・書き換えはしない。"""
+"""接続先確定後に行う証明書の読み取り検証と、自己署名証明書の自動生成・更新。"""
 
 from __future__ import annotations
 
+import hashlib
+import ipaddress
+import json
+import os
+import re
+import socket
 import ssl
-from datetime import datetime, timezone
+import tempfile
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from server.config import ServerConfig
 
+DEFAULT_CERT_VALIDITY_DAYS = 365
+DEFAULT_CERT_WARN_DAYS = 30
 
-def inspect_certificate(config: ServerConfig, ip: str | None) -> dict:
+
+def sanitize_local_hostname(hostname: str | None = None) -> str:
+    """mDNS `.local` SAN 向けに安全なホスト名ラベルへ正規化する。"""
+    raw = (hostname if hostname is not None else socket.gethostname()).strip().lower()
+    if raw.endswith("."):
+        raw = raw.rstrip(".")
+    if raw.endswith(".local"):
+        raw = raw[:-6]
+    cleaned = re.sub(r"[^a-z0-9-]+", "-", raw).strip("-")
+    cleaned = re.sub(r"-{2,}", "-", cleaned)[:63].strip("-")
+    return cleaned or "live-translation"
+
+
+def build_san_entries(ip: str, *, hostname: str | None = None) -> list:
+    """自己署名証明書へ埋め込む SAN（IPv4 + 127.0.0.1 + localhost + <host>.local）を組み立てる。"""
+    from cryptography import x509
+
+    safe_host = sanitize_local_hostname(hostname)
+    names: list = [x509.DNSName("localhost"), x509.DNSName(f"{safe_host}.local")]
+
+    loopback = ipaddress.ip_address("127.0.0.1")
+    names.append(x509.IPAddress(loopback))
+    try:
+        lan_ip = ipaddress.ip_address(ip)
+        if lan_ip != loopback:
+            names.append(x509.IPAddress(lan_ip))
+    except ValueError:
+        pass
+    return names
+
+
+def inspect_certificate(
+    config: ServerConfig,
+    ip: str | None,
+    *,
+    warn_days: int = DEFAULT_CERT_WARN_DAYS,
+) -> dict:
     result: dict = {
         "certificate": {"status": "unknown", "detail": "接続先未確定のため証明書未確認"},
         "key_pair": {"status": "unknown", "detail": "接続先未確定のため鍵未確認"},
@@ -26,8 +73,10 @@ def inspect_certificate(config: ServerConfig, ip: str | None) -> dict:
         try:
             san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
             addresses = [str(value) for value in san.get_values_for_type(x509.IPAddress)]
+            dns_names = list(san.get_values_for_type(x509.DNSName))
         except x509.ExtensionNotFound:
             addresses = []
+            dns_names = []
         now = datetime.now(timezone.utc)
         issues = []
         if ip not in addresses:
@@ -36,13 +85,17 @@ def inspect_certificate(config: ServerConfig, ip: str | None) -> dict:
             issues.append("有効期間前")
         if now >= cert.not_valid_after_utc:
             issues.append("期限切れ")
+        days_remaining = (cert.not_valid_after_utc - now).days
+        expiring_soon = now < cert.not_valid_after_utc and 0 <= days_remaining <= warn_days
         result["certificate"] = {
             "status": "failed" if issues else "ok",
             "detail": " / ".join(issues) if issues else "採用IPとSAN一致・有効期間内",
             "ip_addresses": addresses,
+            "dns_names": dns_names,
             "not_before": cert.not_valid_before_utc.isoformat(),
             "expires": cert.not_valid_after_utc.isoformat(),
-            "days_remaining": (cert.not_valid_after_utc - now).days,
+            "days_remaining": days_remaining,
+            "expiring_soon": expiring_soon,
             "sha256": cert.fingerprint(hashes.SHA256()).hex(),
             "checked_at": now.isoformat(),
         }
@@ -69,6 +122,143 @@ def certificate_ready(report: dict) -> bool:
     return all(report[name]["status"] == "ok" for name in ("certificate", "key_pair"))
 
 
+def certificate_warning(
+    report: dict,
+    *,
+    warn_days: int = DEFAULT_CERT_WARN_DAYS,
+) -> str | None:
+    """証明書の状態から先生画面へ出す簡潔な日本語警告文を返す。正常なら None。"""
+    cert = report.get("certificate", {})
+    key_pair = report.get("key_pair", {})
+    if cert.get("status") == "failed":
+        detail = str(cert.get("detail") or "要確認")
+        if "期限切れ" in detail:
+            return "証明書の有効期限が切れています。サーバーを再起動して証明書を再生成してください。"
+        return f"証明書に問題があります（{detail}）。サーバーを再起動して再確認してください。"
+    if key_pair.get("status") == "failed":
+        detail = str(key_pair.get("detail") or "要確認")
+        return f"証明書の秘密鍵に問題があります（{detail}）。サーバーを再起動して再確認してください。"
+    days = cert.get("days_remaining")
+    if isinstance(days, int) and 0 <= days <= warn_days:
+        return f"証明書の有効期限が近づいています（残り{days}日）。必要に応じてサーバーを再起動して証明書を更新してください。"
+    return None
+
+
+def _read_existing_pair(paths: tuple[Path, Path]) -> list[bytes | None]:
+    values: list[bytes | None] = []
+    for path in paths:
+        try:
+            values.append(path.read_bytes())
+        except FileNotFoundError:
+            values.append(None)
+    return values
+
+
+def _backup_existing_pair(paths: tuple[Path, Path], values: list[bytes | None]) -> Path | None:
+    if all(value is None for value in values):
+        return None
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    backup = paths[0].parent / "backups" / f"{stamp}-{uuid.uuid4().hex[:8]}"
+    backup.mkdir(parents=True, mode=0o700)
+    entries = []
+    for name, path, value in zip(("cert.pem", "key.pem"), paths, values):
+        if value is not None:
+            target = backup / name
+            target.write_bytes(value)
+            target.chmod(0o600)
+        entries.append({
+            "target": str(path.resolve()),
+            "sha256": hashlib.sha256(value).hexdigest() if value is not None else None,
+        })
+    (backup / "manifest.json").write_text(json.dumps(entries), encoding="utf-8")
+    return backup
+
+
+def _atomic_write_pair(paths: tuple[Path, Path], values: list[bytes | None]) -> None:
+    for path, value in zip(paths, values):
+        if value is None:
+            path.unlink(missing_ok=True)
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, filename = tempfile.mkstemp(prefix=".cert-", dir=path.parent)
+        temporary = Path(filename)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(value)
+                stream.flush()
+                os.fsync(stream.fileno())
+            temporary.chmod(0o600)
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def ensure_self_signed_certificate(
+    config: ServerConfig,
+    ip: str,
+    *,
+    hostname: str | None = None,
+    validity_days: int = DEFAULT_CERT_VALIDITY_DAYS,
+    warn_days: int = DEFAULT_CERT_WARN_DAYS,
+) -> dict:
+    """完全オフラインで自己署名証明書を検証し、欠損・期限切れ・不整合・SAN不一致なら自動生成する。"""
+    report = inspect_certificate(config, ip, warn_days=warn_days)
+    if certificate_ready(report):
+        return {**report, "regenerated": False, "backup_path": None}
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    cert_path = config.cert_path()
+    key_path = config.key_path()
+    if cert_path.resolve() == key_path.resolve():
+        raise ValueError("証明書と鍵には別のファイルを指定してください")
+    cert_path.parent.mkdir(parents=True, exist_ok=True)
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Live Translation")])
+    now = datetime.now(timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=validity_days))
+        .add_extension(x509.SubjectAlternativeName(build_san_entries(ip, hostname=hostname)), critical=False)
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    cert_bytes = cert.public_bytes(serialization.Encoding.PEM)
+    key_bytes = key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+
+    paths = (cert_path, key_path)
+    original = _read_existing_pair(paths)
+    backup = _backup_existing_pair(paths, original)
+    try:
+        _atomic_write_pair(paths, [cert_bytes, key_bytes])
+    except BaseException:
+        try:
+            _atomic_write_pair(paths, original)
+        except OSError:
+            pass
+        raise
+
+    updated = inspect_certificate(config, ip, warn_days=warn_days)
+    return {
+        **updated,
+        "regenerated": True,
+        "backup_path": str(backup) if backup is not None else None,
+    }
+
+
 def print_certificate_report(report: dict) -> None:
     for label, name in (("証明書", "certificate"), ("鍵", "key_pair")):
         item = report[name]
@@ -76,6 +266,8 @@ def print_certificate_report(report: dict) -> None:
     cert = report["certificate"]
     if "sha256" in cert:
         print(f"  SAN IP: {', '.join(cert['ip_addresses'])}")
+        if cert.get("dns_names"):
+            print(f"  SAN DNS: {', '.join(cert['dns_names'])}")
         print(f"  有効期間: {cert['not_before']} ～ {cert['expires']}")
         print(f"  検証時刻: {cert['checked_at']} / SHA256: {cert['sha256']}")
     print(f"  {report['remote_trust']['detail']}（警告承認と授業機能の成功は別判定）")

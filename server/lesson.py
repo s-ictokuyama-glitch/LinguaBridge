@@ -40,7 +40,8 @@ class Lesson:
                  teacher_code: str | None = None,
                  limiter: JoinRateLimiter | None = None,
                  clock: Callable[[], float] = time.monotonic,
-                 recording_wait_s: float = 30) -> None:
+                 recording_wait_s: float = 30,
+                 join_url_provider: Callable[[str], str] | None = None) -> None:
         self.pipeline = pipeline
         self.roster = pipeline.roster
         self.join_code = join_code
@@ -49,6 +50,7 @@ class Lesson:
         )
         self._config = config
         self._limiter = limiter or JoinRateLimiter(clock=clock)
+        self._join_url_provider = join_url_provider
         self.state: proto.SessionState = "idle"
         self.lesson_id = uuid.uuid4().hex[:12]
         self.auto_paused = False
@@ -240,7 +242,7 @@ class Lesson:
             return current
         reason: proto.JoinRejectReason | None = None
         expected_code = self.teacher_code if msg.role == "teacher" else self.join_code
-        if self._limiter.is_blocked(client_ip):
+        if self._limiter.is_blocked(client_ip, role=msg.role):
             reason = "rate_limited"
         elif not msg.code.isascii() or not secrets.compare_digest(msg.code, expected_code):
             self._limiter.record_failure(client_ip, role=msg.role)
@@ -267,6 +269,12 @@ class Lesson:
         )
         if current is not None:
             self.pipeline.captions.cancel_history(current)
+        teacher_join_code = self.join_code if msg.role == "teacher" else None
+        teacher_join_url = (
+            self._join_url_provider(self.join_code)
+            if msg.role == "teacher" and self._join_url_provider is not None
+            else None
+        )
         client = await self.roster.add(
             socket, msg.role, msg.lang, current=current,
             initial=proto.Joined(
@@ -279,7 +287,13 @@ class Lesson:
                 ),
                 lesson_id=self.lesson_id,
                 recording_save_error=self._failed_recording_message(),
-            ).model_dump(exclude={"recording_save_error"} if msg.role == "student" else set()),
+                join_code=teacher_join_code,
+                join_url=teacher_join_url,
+            ).model_dump(
+                exclude={"recording_save_error", "join_code", "join_url"}
+                if msg.role == "student"
+                else set()
+            ),
         )
         if was_teacher and msg.role != "teacher":
             await self._auto_pause_if_teacher_missing()
