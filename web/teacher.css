@@ -51,8 +51,9 @@ body:not([data-state="idle"]) #join-panel { display: none; }
 .plate.hang { margin: 0; border: 2px solid var(--ink); border-top: 0; border-radius: 0 0 4px 4px; }
 
 .settings-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-top: 12px; font-size: 0.9rem; color: var(--ink-2); }
-#mic-select { flex: 0 1 280px; min-width: 0; padding: 7px 8px; font-size: 0.9rem; border: 1px solid var(--ink-3); border-radius: 6px; background: var(--paper); color: var(--ink); }
-#mic-select:disabled { background: var(--paper-2); color: var(--ink-3); }
+#mic-select, #mic-preset { flex: 0 1 280px; min-width: 0; padding: 7px 8px; font-size: 0.9rem; border: 1px solid var(--ink-3); border-radius: 6px; background: var(--paper); color: var(--ink); }
+#mic-preset { flex: 0 1 auto; }
+#mic-select:disabled, #mic-preset:disabled { background: var(--paper-2); color: var(--ink-3); }
 .record-toggle { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .record-toggle input { width: 18px; height: 18px; accent-color: var(--ink); }
 .hint { color: var(--ink-2); font-size: 0.85rem; }

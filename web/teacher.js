@@ -6,6 +6,27 @@
 const MIC_LEVEL_FULL_SCALE = 3000; // このRMS(int16)でメーター満杯とみなす
 const DELAY_NOTICE_MS = 5000; // 生徒側 student.js の DELAY_NOTICE_MS と揃える。これ以上で遅延欄を黄にする
 const TEACHER_CODE_MASK = "••••••";
+const DEFAULT_MIC_PRESET = "classroom";
+const MIC_PRESETS = {
+  classroom: {
+    label: "教室内蔵マイク",
+    echoCancellation: false,
+    noiseSuppression: true,
+    autoGainControl: true,
+  },
+  lavalier: {
+    label: "ピンマイク",
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+  },
+};
+const WS_BUFFERED_LIMIT_BYTES = 32000; // 1.0秒分のPCM16
+const WS_SEND_QUEUE_MAX = 8; // 0.8秒分を上限とし、超過時は古いチャンクから間引く
+const WS_DRAIN_INTERVAL_MS = 50;
+const WS_CONGESTION_WARNING = "通信の遅延により古い音声を間引いています。回線状況を確認してください。";
+const AUTO_RECOVER_MAX_ATTEMPTS = 3;
+const AUTO_RECOVER_COOLDOWN_MS = 1000;
 
 const state = {
   ws: null,
@@ -37,6 +58,7 @@ const el = {
   endBtn: document.getElementById("end-btn"),
   micStatus: document.getElementById("mic-status"),
   micSelect: document.getElementById("mic-select"),
+  micPreset: document.getElementById("mic-preset"),
   micNotice: document.getElementById("mic-notice"),
   recordToggle: document.getElementById("record-toggle"),
   recordIndicator: document.getElementById("record-indicator"),
@@ -223,6 +245,7 @@ function connect(code) {
   });
   ws.addEventListener("close", (ev) => {
     if (state.ws !== ws) return;
+    clearAudioQueue();
     state.ws = null;
     state.joined = false;
     setButtons();
@@ -330,7 +353,9 @@ function applyStats(msg) {
 
 function applySessionState(s) {
   if (s === "live" && state.sessionState !== "live") {
+    clearAudioQueue();
     microphone.resetCapture();
+    microphone.resetRecoveryBudget();
   }
   state.sessionState = s;
   if (s !== "ended") {
@@ -339,10 +364,14 @@ function applySessionState(s) {
   }
   setPageState(s);
   if (s !== "live") {
+    clearAudioQueue();
     el.silenceWarning.hidden = true;
     el.overloadWarning.hidden = true;
     el.delayCell.classList.remove("slow");
     clearPartial(); // 一時停止・終了で暫定行を残さない（#29）
+  }
+  if (s === "ended") {
+    microphone.release();
   }
   setButtons();
 }
@@ -381,6 +410,11 @@ function sendControl(action) {
   }
 }
 
+function resetMicMeter() {
+  el.micMeterBar.style.width = "0%";
+  el.micMeterBar.classList.toggle("silent", true);
+}
+
 function updateMicMeter(buffer) {
   const samples = new Int16Array(buffer);
   let sumSq = 0;
@@ -391,8 +425,18 @@ function updateMicMeter(buffer) {
   el.micMeterBar.classList.toggle("silent", level < 0.02);
 }
 
-function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange, onPcm) {
+const micNoticeSlots = { live: "", congestion: "", device: "" };
+
+function setMicNoticeSlot(slot, text) {
+  micNoticeSlots[slot] = text;
+  const message = micNoticeSlots.live || micNoticeSlots.congestion || micNoticeSlots.device;
+  el.micNotice.textContent = message;
+  el.micNotice.hidden = !message;
+}
+
+function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onReadinessChange, onPcm, isLive) {
   const STORAGE_MIC_DEVICE = "lb_mic_device_id";
+  const STORAGE_MIC_PRESET = "lb_mic_preset";
   let micReady = false;
   let audioCtx = null;
   let audioMute = null;
@@ -400,7 +444,13 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
   let micSource = null;
   let micStream = null;
   let micDeviceId = ""; // 空文字 = 既定のマイク
+  let micPresetKey = DEFAULT_MIC_PRESET;
   let micRequest = null;
+  let autoRecoverPromise = null;
+  let autoRecoverAttempts = 0;
+  let lastAutoRecoverAt = 0;
+  let lastAutoRecoverFailed = false;
+  let trackMuted = false;
 
   // ---- マイク選択（#30。再読み込み後も保持する: 生徒側 F-06 と同じ作法） ----
   // localStorage はプライベートブラウズ等で例外を投げるため保護する
@@ -422,9 +472,30 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
     }
   }
 
+  function resolvePresetKey(value) {
+    return Object.hasOwn(MIC_PRESETS, value) ? value : DEFAULT_MIC_PRESET;
+  }
+
   function showMicNotice(text) {
-    micNotice.textContent = text;
-    micNotice.hidden = !text;
+    setMicNoticeSlot("device", text);
+  }
+
+  function showLiveNotice(text) {
+    setMicNoticeSlot("live", text);
+  }
+
+  function resetRecoveryBudget() {
+    autoRecoverAttempts = 0;
+    lastAutoRecoverAt = 0;
+    lastAutoRecoverFailed = false;
+  }
+
+  function detachTrackListeners(stream) {
+    for (const track of stream.getTracks()) {
+      track.onended = null;
+      track.onmute = null;
+      track.onunmute = null;
+    }
   }
 
   /** 入力デバイスを列挙して select を埋める。
@@ -468,16 +539,125 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
 
   /** 指定デバイスのマイクストリームを取る（グラフには触らない）。 */
   function getMicStream(deviceId) {
+    const preset = MIC_PRESETS[micPresetKey] || MIC_PRESETS[DEFAULT_MIC_PRESET];
     const audio = {
       channelCount: 1,
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
+      echoCancellation: preset.echoCancellation,
+      noiseSuppression: preset.noiseSuppression,
+      autoGainControl: preset.autoGainControl,
     };
     // exact にするのは、開けなかったときに例外にしたいから。制約を緩めると
     // ブラウザが黙って別のマイクを選び、先生は気付けない
     if (deviceId) audio.deviceId = { exact: deviceId };
     return navigator.mediaDevices.getUserMedia({ audio });
+  }
+
+  function createAudioContext() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    try {
+      return new AudioCtx({ sampleRate: 16000 });
+    } catch {
+      return new AudioCtx();
+    }
+  }
+
+  function handleTrackEnded() {
+    onReadinessChange();
+    if (!isLive() || !micReady) return;
+    showLiveNotice("マイクが切断されました。自動再開を試行しています…");
+    void attemptAutoRecover();
+  }
+
+  function handleTrackMute() {
+    trackMuted = true;
+    onReadinessChange();
+    if (!isLive() || !micReady) return;
+    showLiveNotice("マイクがミュートになりました。端末やマイクのミュート設定を確認してください。");
+    if (!hasLiveMic() || (audioCtx && audioCtx.state !== "running")) {
+      void attemptAutoRecover();
+    }
+  }
+
+  function handleTrackUnmute() {
+    trackMuted = false;
+    onReadinessChange();
+    if (isReady()) {
+      showLiveNotice("");
+    }
+  }
+
+  function handleContextStateChange(ctx) {
+    onReadinessChange();
+    if (ctx !== audioCtx || !isLive() || !micReady) return;
+    if (ctx.state !== "running") {
+      showLiveNotice("音声入力が停止しました。自動再開を試行しています…");
+      void attemptAutoRecover();
+    } else if (hasLiveMic() && !trackMuted) {
+      resetRecoveryBudget();
+      showLiveNotice("");
+    }
+  }
+
+  function handleVisibilityChange() {
+    if (document.visibilityState !== "visible") return;
+    onReadinessChange();
+    if (!isLive() || !micReady || isReady()) return;
+    showLiveNotice("音声入力が停止しました。自動再開を試行しています…");
+    void attemptAutoRecover();
+  }
+
+  async function attemptAutoRecover() {
+    if (!isLive() || !micReady) return false;
+    if (autoRecoverPromise) return autoRecoverPromise;
+    const now = Date.now();
+    if (lastAutoRecoverAt > 0 && now - lastAutoRecoverAt >= AUTO_RECOVER_COOLDOWN_MS * 5) {
+      resetRecoveryBudget();
+    }
+    if (
+      autoRecoverAttempts >= AUTO_RECOVER_MAX_ATTEMPTS ||
+      (lastAutoRecoverFailed && now - lastAutoRecoverAt < AUTO_RECOVER_COOLDOWN_MS)
+    ) {
+      showLiveNotice("マイクの自動再開に失敗しました。「マイクを再開」を押してください。");
+      onReadinessChange();
+      return false;
+    }
+    autoRecoverAttempts++;
+    lastAutoRecoverAt = now;
+    autoRecoverPromise = (async () => {
+      try {
+        const targetCtx = audioCtx;
+        if (targetCtx && targetCtx.state !== "running") {
+          await targetCtx.resume();
+        }
+        if (!isLive() || !micReady) return false;
+        if (!hasLiveMic()) {
+          const pending = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");
+          const outcome = await pending.done;
+          if (outcome.status !== "ready") {
+            throw outcome.error || new Error("microphone recover failed");
+          }
+        }
+        if (!isReady()) {
+          throw new Error("microphone still not ready");
+        }
+        lastAutoRecoverFailed = false;
+        if (!trackMuted) {
+          showLiveNotice("");
+        }
+        onReadinessChange();
+        return true;
+      } catch {
+        lastAutoRecoverFailed = true;
+        if (isLive()) {
+          showLiveNotice("マイクの自動再開に失敗しました。「マイクを再開」を押してください。");
+        }
+        onReadinessChange();
+        return false;
+      } finally {
+        autoRecoverPromise = null;
+      }
+    })();
+    return autoRecoverPromise;
   }
 
   /** 取得済みのストリームをワークレットへつなぎ替える。
@@ -491,11 +671,19 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
     const source = audioCtx.createMediaStreamSource(stream);
     source.connect(workletNode);
     if (micSource) micSource.disconnect();
-    if (micStream) micStream.getTracks().forEach((t) => t.stop());
+    if (micStream) {
+      detachTrackListeners(micStream);
+      micStream.getTracks().forEach((t) => t.stop());
+    }
     micSource = source;
     micStream = stream;
     micDeviceId = deviceId;
-    for (const track of stream.getAudioTracks()) track.onended = onReadinessChange;
+    trackMuted = false;
+    for (const track of stream.getAudioTracks()) {
+      track.onended = handleTrackEnded;
+      track.onmute = handleTrackMute;
+      track.onunmute = handleTrackUnmute;
+    }
     onReadinessChange();
     storageSet(STORAGE_MIC_DEVICE, deviceId);
   }
@@ -508,8 +696,24 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
     await requestMic("select", wanted).done;
   }
 
+  async function onMicPresetChanged() {
+    const previous = micPresetKey;
+    const wanted = resolvePresetKey(micPreset.value);
+    if (wanted === previous) return;
+    micPresetKey = wanted;
+    micPreset.value = wanted;
+    storageSet(STORAGE_MIC_PRESET, wanted);
+    if (!micReady) return;
+    const outcome = await requestMic("preset", micDeviceId).done;
+    if (outcome.status === "failed") {
+      micPresetKey = previous;
+      micPreset.value = previous;
+      storageSet(STORAGE_MIC_PRESET, previous);
+    }
+  }
+
   function hasLiveMic() {
-    return micStream.getAudioTracks().some((track) => track.readyState === "live");
+    return Boolean(micStream) && micStream.getAudioTracks().some((track) => track.readyState === "live");
   }
 
   function requestMic(intent, deviceId) {
@@ -547,7 +751,10 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
         micSelect.value = acquiredId;
         showMicNotice(notice);
         micStatus.textContent = intent === "select"
-          ? "マイクを切り替えました。" : "マイク取得済み。";
+          ? "マイクを切り替えました。"
+          : intent === "preset"
+            ? "集音モードを切り替えました。"
+            : "マイク取得済み。";
         request.settle({ status: "ready" });
       } catch (error) {
         if (stream && stream !== micStream) {
@@ -557,6 +764,8 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
         micSelect.value = micDeviceId;
         if (intent === "select") {
           showMicNotice(`このマイクを使えませんでした（${error.name}）。前のマイクのままです。`);
+        } else if (intent === "preset") {
+          showMicNotice(`集音モードを切り替えられませんでした（${error.name}）。前の設定のままです。`);
         }
         request.settle({ status: "failed", error });
       }
@@ -586,6 +795,54 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
     }
   }
 
+  function release() {
+    micRequest?.settle({ status: "superseded" });
+    micRequest = null;
+    micReady = false;
+    autoRecoverPromise = null;
+    resetRecoveryBudget();
+    trackMuted = false;
+    showLiveNotice("");
+    if (micSource) {
+      micSource.disconnect();
+      micSource = null;
+    }
+    if (workletNode) {
+      const node = workletNode;
+      workletNode = null;
+      node.port.onmessage = null;
+      node.port.postMessage("stop");
+      node.port.close?.();
+      node.disconnect();
+    }
+    if (micStream) {
+      const stream = micStream;
+      micStream = null;
+      detachTrackListeners(stream);
+      stream.getTracks().forEach((track) => track.stop());
+    }
+    if (audioCtx) {
+      const ctx = audioCtx;
+      audioCtx = null;
+      audioMute = null;
+      ctx.onstatechange = null;
+      const closing = ctx.close?.();
+      if (closing?.catch) closing.catch(() => {});
+    }
+    resetMicMeter();
+    onReadinessChange();
+  }
+
+  function recycleBuffer(buffer) {
+    if (!workletNode || !micReady) return;
+    if (!(buffer instanceof ArrayBuffer) || buffer.byteLength === 0) return;
+    try {
+      workletNode.port.postMessage(buffer, [buffer]);
+    } catch {
+      /* ワークレット切替・解放後は返却不要 */
+    }
+  }
+
   async function ensureReady() {
     const initialRequest = micRequest;
     const wasPending = initialRequest?.result === null;
@@ -609,6 +866,8 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
       if (!isReady()) {
         throw new Error("音声入力を再開できませんでした。もう一度お試しください。");
       }
+      resetRecoveryBudget();
+      if (!trackMuted) showLiveNotice("");
       micStatus.textContent = "マイク取得済み。";
       return;
     }
@@ -629,30 +888,38 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
       showMicNotice("前回選んだマイクを使えませんでした。既定のマイクを使います。");
     }
     if (audioCtx === null) {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = createAudioContext();
       await ctx.resume();
       await ctx.audioWorklet.addModule("/static/audio-worklet.js");
       const mute = ctx.createGain();
       mute.gain.value = 0; // ワークレットをグラフに保持しつつスピーカーには出さない
       mute.connect(ctx.destination);
       audioCtx = ctx;
-      ctx.onstatechange = onReadinessChange;
+      ctx.onstatechange = () => handleContextStateChange(ctx);
       audioMute = mute;
       replaceAudioWorklet();
     }
     attachStream(stream, deviceId);
     micReady = true;
+    resetRecoveryBudget();
+    showLiveNotice("");
     micStatus.textContent = "マイク取得済み。";
     await refreshMicList(); // 許可が下りたのでラベル付きの一覧が取れる
   }
 
   function isReady() {
-    return micReady && audioCtx.state === "running" && hasLiveMic();
+    return micReady && Boolean(audioCtx) && audioCtx.state === "running" && hasLiveMic();
   }
 
   function watchDevices() {
     // マイク選択（#30）。許可済みなら再読み込み直後から一覧が出る
+    micPresetKey = resolvePresetKey(storageGet(STORAGE_MIC_PRESET));
+    if (micPreset) {
+      micPreset.value = micPresetKey;
+      micPreset.addEventListener("change", onMicPresetChanged);
+    }
     micSelect.addEventListener("change", onMicSelected);
+    document.addEventListener?.("visibilitychange", handleVisibilityChange);
     if (navigator.mediaDevices) {
       navigator.mediaDevices.addEventListener?.("devicechange", refreshMicList);
       refreshMicList();
@@ -663,13 +930,88 @@ function createMicrophone({ micSelect, micNotice, micStatus }, onReadinessChange
     watchDevices,
     ensureReady,
     isReady,
+    release,
+    recycleBuffer,
+    resetRecoveryBudget,
     resetCapture() {
       if (workletNode) replaceAudioWorklet();
     },
   };
 }
 
-const microphone = createMicrophone(el, setButtons, handlePcm);
+const microphone = createMicrophone(el, setButtons, handlePcm, () => state.sessionState === "live");
+
+const pendingAudioQueue = [];
+let audioDrainTimer = null;
+let audioDrainScheduled = false;
+let congestionWarned = false;
+
+function clearCongestionWarning() {
+  if (!congestionWarned) return;
+  congestionWarned = false;
+  setMicNoticeSlot("congestion", "");
+}
+
+function clearAudioQueue() {
+  if (audioDrainScheduled) {
+    if (typeof clearTimeout === "function") clearTimeout(audioDrainTimer);
+    audioDrainTimer = null;
+    audioDrainScheduled = false;
+  }
+  while (pendingAudioQueue.length > 0) {
+    microphone.recycleBuffer(pendingAudioQueue.shift());
+  }
+  clearCongestionWarning();
+}
+
+function scheduleAudioDrain() {
+  if (audioDrainScheduled) return;
+  audioDrainScheduled = true;
+  audioDrainTimer = setTimeout(() => {
+    audioDrainTimer = null;
+    audioDrainScheduled = false;
+    flushAudioQueue();
+  }, WS_DRAIN_INTERVAL_MS);
+}
+
+function flushAudioQueue() {
+  if (
+    state.sessionState !== "live" ||
+    !state.joined ||
+    !state.ws ||
+    state.ws.readyState !== WebSocket.OPEN
+  ) {
+    clearAudioQueue();
+    return;
+  }
+  while (
+    pendingAudioQueue.length > 0 &&
+    (state.ws.bufferedAmount || 0) <= WS_BUFFERED_LIMIT_BYTES
+  ) {
+    const chunk = pendingAudioQueue.shift();
+    state.ws.send(chunk);
+    microphone.recycleBuffer(chunk);
+  }
+  if (pendingAudioQueue.length > 0) {
+    scheduleAudioDrain();
+  } else {
+    clearCongestionWarning();
+  }
+}
+
+function enqueueAudioChunk(buffer) {
+  pendingAudioQueue.push(buffer);
+  let dropped = false;
+  while (pendingAudioQueue.length > WS_SEND_QUEUE_MAX) {
+    microphone.recycleBuffer(pendingAudioQueue.shift());
+    dropped = true;
+  }
+  if (dropped) {
+    congestionWarned = true;
+    setMicNoticeSlot("congestion", WS_CONGESTION_WARNING);
+  }
+  flushAudioQueue();
+}
 
 function handlePcm(buffer) {
   updateMicMeter(buffer);
@@ -678,8 +1020,15 @@ function handlePcm(buffer) {
     state.joined &&
     state.ws.readyState === WebSocket.OPEN
   ) {
+    if (pendingAudioQueue.length > 0 || (state.ws.bufferedAmount || 0) > WS_BUFFERED_LIMIT_BYTES) {
+      enqueueAudioChunk(buffer);
+      return;
+    }
     state.ws.send(buffer);
+    microphone.recycleBuffer(buffer);
+    return;
   }
+  microphone.recycleBuffer(buffer);
 }
 
 init();

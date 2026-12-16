@@ -37,12 +37,22 @@ def run_capture(source_root, directory, seconds, case=None):
 async def replay(path, seconds):
     import numpy as np
     from lesson_endurance import Clock, TimedExecutor, clock_scope
-    from lesson_liveness import Scenario, Violation, callbacks
+    from lesson_liveness import Scenario, Violation, callbacks, japanese
+    from server.asr.base import ASRResult
     from server.connection import Connection
     from server.inference import InferenceRunner
     from server.lesson import Lesson
 
+    class SteadyRecognition:
+        def warmup(self):
+            pass
+
+        def transcribe(self, pcm, sample_rate):
+            nonzero = pcm[pcm != 0]
+            return ASRResult(japanese(int(np.median(nonzero)) - 1000))
+
     scenario = Scenario(defaults=True)
+    scenario.pipeline._asr = SteadyRecognition()
     clock = Clock()
     scenario.asr = TimedExecutor(clock, 1)
     scenario.mt = TimedExecutor(clock, 2)
@@ -82,8 +92,17 @@ async def replay(path, seconds):
                         identity = tick // 50 + 1
                         expected_sample = 1000 + identity if tick % 50 < 40 else 0
                         samples = np.frombuffer(frame, dtype="<i2")
-                        scenario.require(bool(np.all(samples == expected_sample)), "pcm_samples",
-                                         expected_sample, np.unique(samples).tolist()[:8])
+                        if tick % 50 in (0, 40):
+                            # Causal anti-aliasing FIR settles within 12 output samples at a step edge.
+                            steady = samples[12:]
+                            step = 1000 + identity
+                            margin = max(128, step // 10)
+                            transition_ok = bool(np.all((samples[:12] >= -margin) & (samples[:12] <= step + margin)))
+                            scenario.require(bool(np.all(steady == expected_sample)) and transition_ok,
+                                             "pcm_samples", expected_sample, np.unique(samples).tolist()[:8])
+                        else:
+                            scenario.require(bool(np.all(samples == expected_sample)), "pcm_samples",
+                                             expected_sample, np.unique(samples).tolist()[:8])
                         await teacher.receive(frame)
                         packets += 1
                         await callbacks()

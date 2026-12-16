@@ -78,6 +78,7 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
     }
     async resume() { this.state = "running"; }
     async suspend() { this.state = "suspended"; }
+    async close() { this.state = "closed"; }
     createGain() {
       return { gain: { value: 1 }, destination: null,
         connect(destination) { this.destination = destination; } };
@@ -115,6 +116,7 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
     constructor() {
       super();
       this.readyState = Socket.OPEN;
+      this.bufferedAmount = 0;
       sockets.push(this);
     }
     send(data) {
@@ -152,6 +154,8 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
   const sandbox = {
     document: {
       body: { dataset: {} },
+      visibilityState: "visible",
+      addEventListener() {},
       getElementById(id) {
         if (!elements.has(id)) elements.set(id, element());
         return elements.get(id);
