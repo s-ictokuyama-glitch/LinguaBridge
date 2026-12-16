@@ -275,6 +275,7 @@ class TurnAssembler:
                         closed_at=last.closed_at,
                         audio_s=total_audio_s - flushed_audio_s,
                         forced=False,
+                        vad_wait_ms=last.vad_wait_ms,
                     )
                 ]
             )

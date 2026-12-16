@@ -87,8 +87,9 @@ def create_app(
         asr_runner = ProcessInferenceRunner(
             asr_engine, asr_factory, startup_timeout_s=config.limits.inference_startup_timeout_s, name="asr")
     if mt_engine is None:
-        mt_factory = partial(engines.build_mt_engine, config.model_copy(deep=True))
-        mt_engine = mt_factory()
+        mt_config = config.model_copy(deep=True)
+        mt_engine = engines.build_mt_engine(mt_config)
+        mt_factory = engines.mt_engine_factory(mt_config, mt_engine)
         mt_runner = ProcessInferenceRunner(
             mt_engine, mt_factory, startup_timeout_s=config.limits.inference_startup_timeout_s, name="mt")
     pipeline = Pipeline(

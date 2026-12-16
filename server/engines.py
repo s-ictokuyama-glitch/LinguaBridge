@@ -97,7 +97,9 @@ def _require_language_coverage(config: AppConfig, supported: set[str]) -> None:
         )
 
 
-def build_mt_engine(config: AppConfig) -> TranslationEngine:
+def build_mt_engine(
+    config: AppConfig, *, hymt_glossary: tuple[str, ...] | None = None,
+) -> TranslationEngine:
     # 言語カバレッジ検証 → モデルファイル検証 → 構築、の順（設定ミスを先に報告する）
     if config.mt.engine == "fake":
         return FakeTranslationEngine(config.language_codes)
@@ -121,7 +123,11 @@ def build_mt_engine(config: AppConfig) -> TranslationEngine:
         gguf_path = config.models.resolve(config.mt.hy_mt2.gguf_path)
         require_model_files(gguf_path, 500_000_000, "翻訳モデル",
                             translation_models_dir=config.models.resolved_dir)
-        glossary = load_glossary(config.mt.resolved_glossary_file())
+        glossary = (
+            hymt_glossary
+            if hymt_glossary is not None
+            else load_glossary(config.mt.resolved_glossary_file())
+        )
         return HyMt2Engine(
             gguf_path,
             threads=config.mt.hy_mt2.threads,
@@ -130,3 +136,10 @@ def build_mt_engine(config: AppConfig) -> TranslationEngine:
             glossary=glossary,
         )
     raise ValueError("未知の翻訳エンジンです。設定を確認してください")
+
+
+def mt_engine_factory(config: AppConfig, engine: TranslationEngine) -> Callable[[], TranslationEngine]:
+    glossary = getattr(engine, "glossary", None)
+    if glossary is not None:
+        return partial(build_mt_engine, config, hymt_glossary=glossary)
+    return partial(build_mt_engine, config)

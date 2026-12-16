@@ -142,3 +142,8 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         assert spoken in md_text
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("text", ["えーと、あのー", "えーと、えーと", "えーと、あのー。"])
+def test_filler_only_utterances_preserve_original_without_punctuation_drift(text: str) -> None:
+    assert strip_fillers_for_mt(text) == text

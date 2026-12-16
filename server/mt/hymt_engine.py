@@ -136,6 +136,10 @@ class HyMt2Engine(TranslationEngine):
         self._llm: Any = None
 
     @property
+    def glossary(self) -> tuple[str, ...]:
+        return self._glossary
+
+    @property
     def glossary_hash(self) -> str:
         return self._glossary_hash
 

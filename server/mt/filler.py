@@ -80,6 +80,6 @@ def strip_fillers_for_mt(text_ja: str) -> str:
         cleaned = updated
 
     cleaned = cleaned.strip()
-    if not cleaned or _PUNCT_ONLY_RE.match(cleaned):
+    if not cleaned or _PUNCT_ONLY_RE.match(cleaned) or cleaned in FILLERS:
         return text_ja
     return cleaned

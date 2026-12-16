@@ -27,7 +27,6 @@ from server.mt.cache import (
     normalize_source_for_cache,
 )
 from server.mt.filler import strip_fillers_for_mt
-from server.mt.glossary import glossary_digest, load_glossary
 from server.roster import Client, Roster
 from server.turn.assembler import Turn
 
@@ -70,8 +69,11 @@ class CaptionMetrics:
 
 def _accepts_context(engine: TranslationEngine) -> bool:
     """translate(text_ja, target_lang, context) の第3位置引数を受け取れるか判定する。"""
+    translate = getattr(engine, "translate", None)
+    if translate is None:
+        return False
     try:
-        params = list(inspect.signature(engine.translate).parameters.values())
+        params = list(inspect.signature(translate).parameters.values())
     except (TypeError, ValueError):
         return False
     if any(p.kind is inspect.Parameter.VAR_POSITIONAL for p in params):
@@ -122,11 +124,7 @@ class CaptionDelivery:
         self._filler_removal = config.mt.filler_removal
         self._mt_accepts_context = _accepts_context(mt_engine)
         engine_glossary_hash = getattr(mt_engine, "glossary_hash", "")
-        self._glossary_hash = (
-            engine_glossary_hash
-            if isinstance(engine_glossary_hash, str) and engine_glossary_hash
-            else glossary_digest(load_glossary(config.mt.resolved_glossary_file()))
-        )
+        self._glossary_hash = engine_glossary_hash if isinstance(engine_glossary_hash, str) else ""
         # 発話をまたぐ翻訳キャッシュ（#26 B-4）。「はい」「もう一度言います」のような
         # 繰り返しで Hy-MT2 を叩かない。**有界**（config で 0 にすると無効）
         self._mt_cache = TranslationCache(config.mt.cache_size)
@@ -358,10 +356,11 @@ class CaptionDelivery:
         if epoch != self._lesson_epoch:
             return None
         translation = utterance.translations.get(lang)
+        if translation is not None:  # 再接続復元ジョブは翻訳済みのことがある
+            return translation
         mt_text = self._prepare_mt_text(utterance.text_ja)
         context = self._context_for(utterance)
-        if translation is None:  # 再接続復元ジョブは翻訳済みのことがある
-            translation = self._translation_from_cache(utterance, lang, mt_text, context)
+        translation = self._translation_from_cache(utterance, lang, mt_text, context)
         if translation is None:
             # 呼んだ時点で数える（#32）。キャッシュヒットも復元済みの再送もここへ
             # 来ないので、これが「Hy-MT2 を叩いた回数」そのものになる

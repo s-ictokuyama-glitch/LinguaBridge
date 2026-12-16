@@ -252,3 +252,65 @@ def test_caption_delivery_normalized_cache_hit_on_identical_context() -> None:
             await delivery.stop()
 
     asyncio.run(scenario())
+
+
+def test_caption_delivery_accepts_minimal_startup_stub_without_translate() -> None:
+    class StartupOnlyStub:
+        model_version = "stub"
+
+        def warmup(self) -> None:
+            pass
+
+    async def noop_overload(_code, _msg) -> None:
+        pass
+
+    config = AppConfig(mt=MtConfig(engine="fake", glossary_file="nonexistent_glossary.txt"))
+    delivery = CaptionDelivery(Roster(), config, StartupOnlyStub(), noop_overload)  # type: ignore[arg-type]
+    assert delivery._mt_accepts_context is False
+    assert delivery._glossary_hash == ""
+
+
+def test_caption_delivery_uses_engine_glossary_hash_even_when_empty(tmp_path: Path) -> None:
+    async def noop_overload(_code, _msg) -> None:
+        pass
+
+    gguf = tmp_path / "model.gguf"
+    gguf.write_bytes(b"x")
+    glossary_file = tmp_path / "terms.txt"
+    glossary_file.write_text("光合成: photosynthesis\n", encoding="utf-8")
+
+    config = AppConfig(mt=MtConfig(engine="hy-mt2", glossary_file=str(glossary_file)))
+    engine = HyMt2Engine(gguf, glossary=())
+    delivery = CaptionDelivery(Roster(), config, engine, noop_overload)
+    assert delivery._glossary_hash == ""
+
+
+def test_mt_engine_factory_snapshots_glossary_for_subprocess_restarts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from server import engines
+
+    gguf = tmp_path / "model.gguf"
+    gguf.write_bytes(b"x")
+    glossary_file = tmp_path / "terms.txt"
+    glossary_file.write_text("光合成: photosynthesis\n", encoding="utf-8")
+
+    monkeypatch.setattr(engines, "require_model_files", lambda *args, **kwargs: None)
+    config = AppConfig(
+        models={"dir": str(tmp_path)},
+        mt=MtConfig(
+            engine="hy-mt2",
+            glossary_file=str(glossary_file),
+            hy_mt2={"gguf_path": "model.gguf"},
+        ),
+    )
+    first = engines.build_mt_engine(config)
+    factory = engines.mt_engine_factory(config, first)
+
+    glossary_file.unlink()
+    restarted = factory()
+    assert isinstance(first, HyMt2Engine)
+    assert isinstance(restarted, HyMt2Engine)
+    assert restarted.glossary == ("光合成: photosynthesis",)
+    assert restarted.glossary_hash == first.glossary_hash
+    assert restarted.model_version == first.model_version
