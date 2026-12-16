@@ -32,7 +32,7 @@ from scripts.bench import build_segmenter, segment_clip  # noqa: E402
 from scripts.text_metrics import EditCounts, cer_counts  # noqa: E402
 from server.asr.base import ASREngine  # noqa: E402
 from server.audio.vad import Segment  # noqa: E402
-from server.config import AppConfig, SherpaConfig, load_config  # noqa: E402
+from server.config import AppConfig, HaasOnnxConfig, SherpaConfig, load_config  # noqa: E402
 from server.engines import build_asr_engine  # noqa: E402
 
 SAMPLE_RATE = 16000
@@ -114,18 +114,30 @@ def evaluate(
 def build_evaluation_engine(
     config: AppConfig, args: argparse.Namespace, stack: ExitStack
 ) -> ASREngine:
-    sherpa_options = {
-        "hotwords_score": args.hotwords_score,
+    sherpa_only = {
         "blank_penalty": args.blank_penalty,
         "refill_gap_s": args.refill_gap,
     }
-    overrides = {key: value for key, value in sherpa_options.items() if value is not None}
+    hotwords_overrides: dict[str, object] = {}
+    if args.hotwords_score is not None:
+        hotwords_overrides["hotwords_score"] = args.hotwords_score
     if args.hotwords is not None:
-        overrides["hotwords_file"] = None if args.hotwords == "none" else args.hotwords
-    if overrides:
-        if config.asr.engine != "sherpa":
-            raise ValueError("--hotwords 等の ReazonSpeech 用引数には asr.engine: sherpa が必要です")
-        config.asr.sherpa = SherpaConfig.model_validate(config.asr.sherpa.model_dump() | overrides)
+        hotwords_overrides["hotwords_file"] = None if args.hotwords == "none" else args.hotwords
+    sherpa_overrides = {
+        **hotwords_overrides,
+        **{key: value for key, value in sherpa_only.items() if value is not None},
+    }
+    if sherpa_overrides:
+        if config.asr.engine == "sherpa":
+            config.asr.sherpa = SherpaConfig.model_validate(
+                config.asr.sherpa.model_dump() | sherpa_overrides
+            )
+        elif config.asr.engine == "haas-onnx" and not any(v is not None for v in sherpa_only.values()):
+            config.asr.haas_onnx = HaasOnnxConfig.model_validate(
+                config.asr.haas_onnx.model_dump() | hotwords_overrides
+            )
+        else:
+            raise ValueError("--hotwords 等の引数に対応する asr.engine が設定されていません")
     if config.asr.engine == "speech-cpp":
         from scripts.speech_cpp import SpeechCppEngine
 

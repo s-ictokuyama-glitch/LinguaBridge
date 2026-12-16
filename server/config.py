@@ -130,6 +130,11 @@ class HaasOnnxConfig(BaseModel):
     quantization: Literal["int4", "int8"] = "int4"
     cpu_threads: int | None = Field(default=None, ge=0)
     device: Literal["cpu", "auto", "dml", "openvino"] = "cpu"
+    hotwords_file: str | None = None
+    hotwords_score: float = Field(default=3.0, ge=0.0, allow_inf_nan=False)
+
+    def resolved_hotwords_file(self) -> Path | None:
+        return _under_root(Path(self.hotwords_file)) if self.hotwords_file else None
 
 
 class AsrConfig(BaseModel):
