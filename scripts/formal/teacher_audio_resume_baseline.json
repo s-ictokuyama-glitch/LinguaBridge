@@ -1,0 +1,42 @@
+{
+  "status": "PASS",
+  "cases": 608,
+  "failed": 0,
+  "passed": 608,
+  "following_ok": 608,
+  "failures_by_property": {},
+  "first_counterexamples": {},
+  "mutations": {
+    "send_while_stopped": [
+      "stopped_packets"
+    ],
+    "resend_stopped_packet": [
+      "first_asr",
+      "first_en",
+      "first_old_pcm",
+      "first_teacher",
+      "first_zh",
+      "following_asr",
+      "following_en",
+      "following_old_pcm",
+      "following_teacher",
+      "following_zh"
+    ],
+    "drop_following_audio": [
+      "following_asr",
+      "following_en",
+      "following_new_samples",
+      "following_teacher",
+      "following_zh"
+    ],
+    "mute_packet_onset": [
+      "first_new_samples",
+      "following_new_samples"
+    ],
+    "drop_following_chinese": [
+      "following_zh"
+    ]
+  },
+  "restored_matches": true,
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+}

@@ -1,0 +1,1050 @@
+{
+  "status": "PASS",
+  "passed": 10,
+  "failed": 0,
+  "cases": [
+    {
+      "case": [
+        "socket",
+        "live",
+        "running"
+      ],
+      "rejoined": {
+        "ui": "live",
+        "joined": true,
+        "context": "running",
+        "track": "live",
+        "startEnabled": false,
+        "voiced": 5,
+        "packets": 23
+      },
+      "phases": [
+        {
+          "packets": 21,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ]
+            ]
+          }
+        },
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "en",
+                "[en] 次は実験です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "zh",
+                "[zh] 次は実験です。"
+              ]
+            ]
+          }
+        }
+      ],
+      "violations": []
+    },
+    {
+      "case": [
+        "socket",
+        "live",
+        "suspended"
+      ],
+      "rejoined": {
+        "ui": "live",
+        "joined": true,
+        "context": "suspended",
+        "track": "live",
+        "startEnabled": true,
+        "voiced": 5,
+        "packets": 23
+      },
+      "phases": [
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ]
+            ]
+          }
+        },
+        {
+          "packets": 21,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "en",
+                "[en] 次は実験です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "zh",
+                "[zh] 次は実験です。"
+              ]
+            ]
+          }
+        }
+      ],
+      "violations": []
+    },
+    {
+      "case": [
+        "socket",
+        "live",
+        "ended"
+      ],
+      "rejoined": {
+        "ui": "live",
+        "joined": true,
+        "context": "running",
+        "track": "ended",
+        "startEnabled": true,
+        "voiced": 5,
+        "packets": 24
+      },
+      "phases": [
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ]
+            ]
+          }
+        },
+        {
+          "packets": 21,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "en",
+                "[en] 次は実験です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "zh",
+                "[zh] 次は実験です。"
+              ]
+            ]
+          }
+        }
+      ],
+      "violations": []
+    },
+    {
+      "case": [
+        "socket",
+        "paused",
+        "running"
+      ],
+      "rejoined": {
+        "ui": "paused",
+        "joined": true,
+        "context": "running",
+        "track": "live",
+        "startEnabled": true,
+        "voiced": 5,
+        "packets": 24
+      },
+      "phases": [
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ]
+            ]
+          }
+        },
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "en",
+                "[en] 次は実験です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "zh",
+                "[zh] 次は実験です。"
+              ]
+            ]
+          }
+        }
+      ],
+      "violations": []
+    },
+    {
+      "case": [
+        "socket",
+        "paused",
+        "suspended"
+      ],
+      "rejoined": {
+        "ui": "paused",
+        "joined": true,
+        "context": "suspended",
+        "track": "live",
+        "startEnabled": true,
+        "voiced": 5,
+        "packets": 23
+      },
+      "phases": [
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ]
+            ]
+          }
+        },
+        {
+          "packets": 21,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "en",
+                "[en] 次は実験です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "zh",
+                "[zh] 次は実験です。"
+              ]
+            ]
+          }
+        }
+      ],
+      "violations": []
+    },
+    {
+      "case": [
+        "socket",
+        "paused",
+        "ended"
+      ],
+      "rejoined": {
+        "ui": "paused",
+        "joined": true,
+        "context": "running",
+        "track": "ended",
+        "startEnabled": true,
+        "voiced": 5,
+        "packets": 23
+      },
+      "phases": [
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ]
+            ]
+          }
+        },
+        {
+          "packets": 21,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "en",
+                "[en] 次は実験です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "zh",
+                "[zh] 次は実験です。"
+              ]
+            ]
+          }
+        }
+      ],
+      "violations": []
+    },
+    {
+      "case": [
+        "reload",
+        "live",
+        "running"
+      ],
+      "rejoined": {
+        "ui": "live",
+        "joined": true,
+        "context": null,
+        "track": null,
+        "startEnabled": true,
+        "voiced": 0,
+        "packets": 0
+      },
+      "phases": [
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ]
+            ]
+          }
+        },
+        {
+          "packets": 21,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "en",
+                "[en] 次は実験です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "zh",
+                "[zh] 次は実験です。"
+              ]
+            ]
+          }
+        }
+      ],
+      "violations": []
+    },
+    {
+      "case": [
+        "reload",
+        "paused",
+        "running"
+      ],
+      "rejoined": {
+        "ui": "paused",
+        "joined": true,
+        "context": null,
+        "track": null,
+        "startEnabled": true,
+        "voiced": 0,
+        "packets": 0
+      },
+      "phases": [
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ]
+            ]
+          }
+        },
+        {
+          "packets": 21,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "en",
+                "[en] 次は実験です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "zh",
+                "[zh] 次は実験です。"
+              ]
+            ]
+          }
+        }
+      ],
+      "violations": []
+    },
+    {
+      "case": [
+        "takeover",
+        "live",
+        "running"
+      ],
+      "rejoined": {
+        "ui": "live",
+        "joined": true,
+        "context": null,
+        "track": null,
+        "startEnabled": true,
+        "voiced": 0,
+        "packets": 0
+      },
+      "phases": [
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ]
+            ]
+          }
+        },
+        {
+          "packets": 21,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "en",
+                "[en] 次は実験です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "zh",
+                "[zh] 次は実験です。"
+              ]
+            ]
+          }
+        }
+      ],
+      "violations": []
+    },
+    {
+      "case": [
+        "takeover",
+        "paused",
+        "running"
+      ],
+      "rejoined": {
+        "ui": "paused",
+        "joined": true,
+        "context": null,
+        "track": null,
+        "startEnabled": true,
+        "voiced": 0,
+        "packets": 0
+      },
+      "phases": [
+        {
+          "packets": 20,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ]
+            ]
+          }
+        },
+        {
+          "packets": 21,
+          "voiced": 5,
+          "cards": {
+            "en": [
+              [
+                1,
+                "水は液体です。",
+                "en",
+                "[en] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "en",
+                "[en] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "en",
+                "[en] 次は実験です。"
+              ]
+            ],
+            "zh": [
+              [
+                1,
+                "水は液体です。",
+                "zh",
+                "[zh] 水は液体です。"
+              ],
+              [
+                2,
+                "氷は固体です。",
+                "zh",
+                "[zh] 氷は固体です。"
+              ],
+              [
+                3,
+                "次は実験です。",
+                "zh",
+                "[zh] 次は実験です。"
+              ]
+            ]
+          }
+        }
+      ],
+      "violations": []
+    }
+  ],
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "browser": "159.0.4402.55",
+  "playwright": "1.64.1",
+  "real_models": false,
+  "mutations": [
+    {
+      "name": "paused_start_disabled",
+      "case": [
+        "reload",
+        "paused",
+        "running"
+      ],
+      "violations": [
+        "first_captions",
+        "following_captions",
+        "resume_state"
+      ]
+    },
+    {
+      "name": "lost_third_card",
+      "case": [
+        "socket",
+        "live",
+        "running"
+      ],
+      "violations": [
+        "following_captions"
+      ]
+    },
+    {
+      "name": "resume_manual_pause",
+      "case": [
+        "reload",
+        "paused",
+        "running"
+      ],
+      "violations": [
+        "rejoin_state"
+      ]
+    },
+    {
+      "name": "send_while_paused",
+      "case": [
+        "socket",
+        "paused",
+        "running"
+      ],
+      "violations": [
+        "paused_quiet"
+      ]
+    }
+  ],
+  "restored_matches": true
+}

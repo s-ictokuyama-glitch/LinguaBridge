@@ -42,7 +42,7 @@
         "lesson": "live",
         "pcm": {
           "frames": 15,
-          "nonzero_frames": 15,
+          "nonzero_frames": 12,
           "peak": 32139
         },
         "captions": {
@@ -60,7 +60,7 @@
         "lesson": "paused",
         "pcm": {
           "frames": 15,
-          "nonzero_frames": 15,
+          "nonzero_frames": 12,
           "peak": 32139
         },
         "captions": {
@@ -115,8 +115,8 @@
         "lesson": "live",
         "pcm": {
           "frames": 15,
-          "nonzero_frames": 12,
-          "peak": 32139
+          "nonzero_frames": 15,
+          "peak": 32118
         },
         "captions": {
           "en": 1,
@@ -133,8 +133,8 @@
         "lesson": "paused",
         "pcm": {
           "frames": 15,
-          "nonzero_frames": 12,
-          "peak": 32139
+          "nonzero_frames": 15,
+          "peak": 32118
         },
         "captions": {
           "en": 2,
@@ -179,7 +179,7 @@
         }
       },
       "resumed": {
-        "binary": 30,
+        "binary": 29,
         "audio": "running",
         "tracks": [
           "live"
@@ -187,7 +187,7 @@
         "micReady": true,
         "lesson": "live",
         "pcm": {
-          "frames": 15,
+          "frames": 14,
           "nonzero_frames": 8,
           "peak": 32767
         },
@@ -230,5 +230,6 @@
     "server/pipeline.py": "51c20a1b6d36c5759efa57a608380dd5f7883e0b454ccd5a423db5539cc0e2bc",
     "scripts/qa_native_browser.py": "9faee2fe150448632e27537f9e0cd28b984f5f1f1439ac95a315213c74077d3b",
     "scripts/qa_teacher_capture.js": "dae21ceda2ca29d30f14993c30815bec740550bc08aa0aaf7db84d041a3a4f17"
-  }
+  },
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
 }

@@ -1,0 +1,205 @@
+{
+  "status": "PASS",
+  "passed": 290,
+  "failed": 0,
+  "by_cut": {
+    "asr": 129,
+    "mt0": 112,
+    "mt1": 49
+  },
+  "full_class": [
+    {
+      "cut": "asr",
+      "asr_calls": 4,
+      "mt_calls": 4,
+      "captions": 128,
+      "texts": [
+        "授業の発話1です。",
+        "授業の発話2です。",
+        "授業の発話3です。",
+        "授業の発話4です。"
+      ]
+    },
+    {
+      "cut": "mt1",
+      "asr_calls": 4,
+      "mt_calls": 8,
+      "captions": 256,
+      "texts": [
+        "授業の発話1です。",
+        "授業の発話2です。",
+        "授業の発話3です。",
+        "授業の発話4です。"
+      ]
+    }
+  ],
+  "first_counterexamples": {},
+  "lesson": {
+    "minutes": 50,
+    "packets": 30000,
+    "asr_calls": 600,
+    "mt_calls": 720,
+    "captions": 23040
+  },
+  "mutations": {
+    "skip_empty_class": {
+      "detected": true,
+      "property": "model_checkpoint",
+      "expected": true,
+      "actual": false,
+      "trace": [
+        "EEZ",
+        "000",
+        "111",
+        "asr"
+      ]
+    },
+    "recognize_twice": {
+      "detected": true,
+      "property": "asr_calls",
+      "expected": 1,
+      "actual": 2,
+      "trace": [
+        "EEZ",
+        "111",
+        "111",
+        "mt0"
+      ]
+    },
+    "unused_language": {
+      "detected": true,
+      "property": "translations_per_language",
+      "expected": {
+        "count": 1,
+        "item": []
+      },
+      "actual": {
+        "count": 2,
+        "item": [
+          [
+            "授業の発話1です。",
+            "zh"
+          ]
+        ]
+      },
+      "trace": [
+        "EEZ",
+        "100",
+        "100",
+        "asr",
+        "first difference at index 1"
+      ]
+    },
+    "only_first_recipient": {
+      "detected": true,
+      "property": "student_captions",
+      "expected": {
+        "count": 1,
+        "item": [
+          [
+            1,
+            "授業の発話1です。",
+            "en",
+            "en:授業の発話1です。"
+          ]
+        ]
+      },
+      "actual": {
+        "count": 0,
+        "item": []
+      },
+      "trace": [
+        "EEZ",
+        "111",
+        "111",
+        "mt0",
+        "seat 1 joined at initial",
+        "first difference at index 0"
+      ]
+    },
+    "send_to_late_joiner": {
+      "detected": true,
+      "property": "student_captions",
+      "expected": {
+        "count": 0,
+        "item": []
+      },
+      "actual": {
+        "count": 1,
+        "item": [
+          [
+            1,
+            "授業の発話1です。",
+            "en",
+            "en:授業の発話1です。"
+          ]
+        ]
+      },
+      "trace": [
+        "EEZ",
+        "101",
+        "011",
+        "mt0",
+        "seat 1 joined at change",
+        "first difference at index 0"
+      ]
+    },
+    "wrong_final": {
+      "detected": true,
+      "property": "teacher_finals",
+      "expected": {
+        "count": 1,
+        "item": [
+          [
+            1,
+            "授業の発話1です。"
+          ]
+        ]
+      },
+      "actual": {
+        "count": 1,
+        "item": [
+          [
+            2,
+            "授業の発話1です。"
+          ]
+        ]
+      },
+      "trace": [
+        "EEZ",
+        "111",
+        "111",
+        "mt0",
+        "first difference at index 0"
+      ]
+    },
+    "stop_after_history_window": {
+      "detected": true,
+      "property": "student_captions",
+      "expected": {
+        "count": 60,
+        "item": [
+          [
+            121,
+            "授業の発話121です。",
+            "zh",
+            "zh:授業の発話121です。"
+          ]
+        ]
+      },
+      "actual": {
+        "count": 0,
+        "item": []
+      },
+      "trace": [
+        "15 minutes",
+        "EZ",
+        180,
+        "seat 32 joined at 3",
+        "first difference at index 0"
+      ]
+    }
+  },
+  "restored_matches": true,
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+}

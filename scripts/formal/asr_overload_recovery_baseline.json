@@ -1,0 +1,320 @@
+{
+  "status": "PASS",
+  "passed": 129,
+  "failed": 0,
+  "passing_cases_with_drops": 78,
+  "shipping": {
+    "accepted": [
+      1,
+      2,
+      3,
+      5,
+      7
+    ],
+    "dropped": [
+      4,
+      6
+    ],
+    "dropped_seconds": 20,
+    "teacher_notices": 2,
+    "captions_per_language": 5
+  },
+  "first_counterexamples": [],
+  "mutations": {
+    "forget_active": {
+      "capacity": 30,
+      "steps": [
+        10,
+        10,
+        10,
+        10,
+        "release",
+        10,
+        10
+      ],
+      "property": "dropped_audio",
+      "expected": [
+        1,
+        10
+      ],
+      "actual": [
+        0,
+        0.0
+      ],
+      "trace": [
+        "pcm(1, 10s)",
+        "pcm(2, 10s)",
+        "pcm(3, 10s)",
+        "pcm(4, 10s)"
+      ]
+    },
+    "drop_at_equality": {
+      "capacity": 30,
+      "steps": [
+        10,
+        10,
+        10,
+        10,
+        "release",
+        10,
+        10
+      ],
+      "property": "dropped_audio",
+      "expected": [
+        0,
+        0
+      ],
+      "actual": [
+        1,
+        10.0
+      ],
+      "trace": [
+        "pcm(1, 10s)",
+        "pcm(2, 10s)",
+        "pcm(3, 10s)"
+      ]
+    },
+    "never_readmit": {
+      "capacity": 30,
+      "steps": [
+        10,
+        10,
+        10,
+        10,
+        "release",
+        10,
+        10
+      ],
+      "property": "dropped_audio",
+      "expected": [
+        1,
+        10
+      ],
+      "actual": [
+        2,
+        20.0
+      ],
+      "trace": [
+        "pcm(1, 10s)",
+        "pcm(2, 10s)",
+        "pcm(3, 10s)",
+        "pcm(4, 10s)",
+        "release(1)",
+        "pcm(5, 10s)"
+      ]
+    },
+    "trim_asr_input": {
+      "capacity": 30,
+      "steps": [
+        10,
+        10,
+        10,
+        10,
+        "release",
+        10,
+        10
+      ],
+      "property": "asr_input",
+      "expected": [
+        1,
+        160000
+      ],
+      "actual": [
+        1,
+        159999
+      ],
+      "trace": [
+        "pcm(1, 10s)",
+        "pcm(2, 10s)",
+        "pcm(3, 10s)",
+        "pcm(4, 10s)",
+        "release(1)"
+      ]
+    },
+    "retain_charge": {
+      "capacity": 30,
+      "steps": [
+        10,
+        10,
+        10,
+        10,
+        "release",
+        10,
+        10
+      ],
+      "property": "drained_audio",
+      "expected": 0,
+      "actual": 20.0,
+      "trace": [
+        "pcm(1, 10s)",
+        "pcm(2, 10s)",
+        "pcm(3, 10s)",
+        "pcm(4, 10s)",
+        "release(1)",
+        "pcm(5, 10s)",
+        "pcm(6, 10s)",
+        "release(2)",
+        "release(3)",
+        "release(5)"
+      ]
+    },
+    "lose_notice": {
+      "capacity": 30,
+      "steps": [
+        10,
+        10,
+        10,
+        10,
+        "release",
+        10,
+        10
+      ],
+      "property": "teacher_notice",
+      "expected": 1,
+      "actual": 0,
+      "trace": [
+        "pcm(1, 10s)",
+        "pcm(2, 10s)",
+        "pcm(3, 10s)",
+        "pcm(4, 10s)"
+      ]
+    },
+    "lose_boundary": {
+      "capacity": 30,
+      "steps": [
+        10,
+        10,
+        10,
+        10,
+        "release",
+        10,
+        10
+      ],
+      "property": "teacher_finals",
+      "expected": [
+        [
+          1,
+          "条件1が異なるので"
+        ],
+        [
+          2,
+          "条件2が異なるので"
+        ],
+        [
+          3,
+          "条件3が異なるので"
+        ],
+        [
+          4,
+          "条件5が異なるので"
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          "条件1が異なるので条件2が異なるので条件3が異なるので"
+        ]
+      ],
+      "trace": [
+        "pcm(1, 10s)",
+        "pcm(2, 10s)",
+        "pcm(3, 10s)",
+        "pcm(4, 10s)",
+        "release(1)",
+        "pcm(5, 10s)",
+        "pcm(6, 10s)",
+        "release(2)",
+        "release(3)",
+        "release(5)"
+      ]
+    },
+    "skip_chinese": {
+      "capacity": 30,
+      "steps": [
+        10,
+        10,
+        10,
+        10,
+        "release",
+        10,
+        10
+      ],
+      "property": "captions_zh",
+      "expected": [
+        [
+          1,
+          "条件1が異なるので",
+          "zh",
+          "zh:条件1が異なるので"
+        ],
+        [
+          2,
+          "条件2が異なるので",
+          "zh",
+          "zh:条件2が異なるので"
+        ],
+        [
+          3,
+          "条件3が異なるので",
+          "zh",
+          "zh:条件3が異なるので"
+        ],
+        [
+          4,
+          "条件5が異なるので",
+          "zh",
+          "zh:条件5が異なるので"
+        ],
+        [
+          5,
+          "条件7が異なるので",
+          "zh",
+          "zh:条件7が異なるので"
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          "条件1が異なるので",
+          "zh",
+          "zh:条件1が異なるので"
+        ],
+        [
+          2,
+          "条件2が異なるので",
+          "zh",
+          "zh:条件2が異なるので"
+        ],
+        [
+          3,
+          "条件3が異なるので",
+          "zh",
+          "zh:条件3が異なるので"
+        ],
+        [
+          4,
+          "条件5が異なるので",
+          "zh",
+          "zh:条件5が異なるので"
+        ]
+      ],
+      "trace": [
+        "pcm(1, 10s)",
+        "pcm(2, 10s)",
+        "pcm(3, 10s)",
+        "pcm(4, 10s)",
+        "release(1)",
+        "pcm(5, 10s)",
+        "pcm(6, 10s)",
+        "release(2)",
+        "release(3)",
+        "release(5)",
+        "after drain",
+        "pcm(7, 1s)",
+        "release(7)"
+      ]
+    }
+  },
+  "restored_matches": true,
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+}

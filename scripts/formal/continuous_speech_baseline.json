@@ -1,164 +1,13 @@
 {
-  "status": "FAIL",
-  "sync_commit": "ea925f9ed3be791d96e24faa975a00ec4c81d99c",
+  "status": "PASS",
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
   "python": "3.12.10",
-  "violations": [
-    {
-      "property": "pcm_partition",
-      "expected": [
-        [
-          0,
-          480256
-        ],
-        [
-          480256,
-          480768
-        ]
-      ],
-      "actual": [
-        [
-          0,
-          480256
-        ]
-      ],
-      "trace": [
-        "frames=939, quiet_period=938",
-        "chunk=511, release=eager"
-      ]
-    }
-  ],
+  "violations": [],
   "bounded": {
     "cases": 162,
-    "passed": 144,
-    "failed": 18,
-    "failures": [
-      {
-        "frames": 939,
-        "quiet_period": 938,
-        "chunk": 511,
-        "release": "eager",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 1877,
-        "quiet_period": 938,
-        "chunk": 511,
-        "release": "eager",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 939,
-        "quiet_period": 938,
-        "chunk": 511,
-        "release": "hold_asr",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 1877,
-        "quiet_period": 938,
-        "chunk": 511,
-        "release": "hold_asr",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 939,
-        "quiet_period": 938,
-        "chunk": 511,
-        "release": "hold_mt",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 1877,
-        "quiet_period": 938,
-        "chunk": 511,
-        "release": "hold_mt",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 939,
-        "quiet_period": 938,
-        "chunk": 512,
-        "release": "eager",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 1877,
-        "quiet_period": 938,
-        "chunk": 512,
-        "release": "eager",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 939,
-        "quiet_period": 938,
-        "chunk": 512,
-        "release": "hold_asr",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 1877,
-        "quiet_period": 938,
-        "chunk": 512,
-        "release": "hold_asr",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 939,
-        "quiet_period": 938,
-        "chunk": 512,
-        "release": "hold_mt",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 1877,
-        "quiet_period": 938,
-        "chunk": 512,
-        "release": "hold_mt",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 939,
-        "quiet_period": 938,
-        "chunk": 1600,
-        "release": "eager",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 1877,
-        "quiet_period": 938,
-        "chunk": 1600,
-        "release": "eager",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 939,
-        "quiet_period": 938,
-        "chunk": 1600,
-        "release": "hold_asr",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 1877,
-        "quiet_period": 938,
-        "chunk": 1600,
-        "release": "hold_asr",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 939,
-        "quiet_period": 938,
-        "chunk": 1600,
-        "release": "hold_mt",
-        "property": "pcm_partition"
-      },
-      {
-        "frames": 1877,
-        "quiet_period": 938,
-        "chunk": 1600,
-        "release": "hold_mt",
-        "property": "pcm_partition"
-      }
-    ],
+    "passed": 162,
+    "failed": 0,
+    "failures": [],
     "quiet_period_frames": [
       876,
       907,
@@ -380,7 +229,7 @@
       }
     }
   ],
-  "restored": "FAIL",
+  "restored": "PASS",
   "restored_matches": true,
   "configuration": {
     "vad.engine": "silero",

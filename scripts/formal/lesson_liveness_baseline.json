@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "9a094d023d035a61709f5a139b360b1ef9741c52",
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
   "depth": 6,
   "callback_rounds": 16,
   "attempted": 19531,
@@ -1242,8 +1242,8 @@
     },
     "scope": "create_app process backend, real ASR/MT/VAD/Turn, captured ClientSender socket messages; no browser or real network",
     "child_pids": [
-      26812,
-      3736
+      1664,
+      30536
     ],
     "pipeline_stop_returned": true,
     "all_children_reaped": true,
@@ -1329,7 +1329,7 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 656
+              "delay_ms": 1016
             }
           ],
           "zh": [
@@ -1339,7 +1339,7 @@
               "ja": "教科書の42ページを開いてください",
               "text": "请打开教科书的第42页。",
               "lang": "zh",
-              "delay_ms": 1281
+              "delay_ms": 1797
             }
           ]
         },
@@ -1360,7 +1360,7 @@
             "type": "asr_final",
             "seq": 16,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 155,
+            "asr_ms": 125,
             "turn_id": 16
           }
         ],
@@ -1372,7 +1372,7 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 780
+              "delay_ms": 905
             }
           ],
           "zh": [
@@ -1382,7 +1382,7 @@
               "ja": "教科書の42ページを開いてください",
               "text": "请打开教科书的第42页。",
               "lang": "zh",
-              "delay_ms": 1359
+              "delay_ms": 1516
             }
           ]
         },
@@ -1403,7 +1403,7 @@
             "type": "asr_final",
             "seq": 17,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 187,
+            "asr_ms": 172,
             "turn_id": 17
           }
         ],
@@ -1415,7 +1415,7 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 952
+              "delay_ms": 1313
             }
           ],
           "zh": [
@@ -1425,7 +1425,7 @@
               "ja": "教科書の42ページを開いてください",
               "text": "请打开教科书的第42页。",
               "lang": "zh",
-              "delay_ms": 1562
+              "delay_ms": 2407
             }
           ]
         },
@@ -1446,7 +1446,7 @@
             "type": "asr_final",
             "seq": 32,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 203,
+            "asr_ms": 125,
             "turn_id": 32
           }
         ],
@@ -1458,7 +1458,7 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 3219
+              "delay_ms": 717
             }
           ],
           "zh": [
@@ -1468,7 +1468,7 @@
               "ja": "教科書の42ページを開いてください",
               "text": "请打开教科书的第42页。",
               "lang": "zh",
-              "delay_ms": 4641
+              "delay_ms": 2108
             }
           ]
         },

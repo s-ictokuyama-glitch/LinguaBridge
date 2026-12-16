@@ -19,7 +19,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "9a094d023d035a61709f5a139b360b1ef9741c52"
+SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
 OPERATIONS = ("deadline", "cancel")
 PHASES = ("factory", "warmup")
 KINDS = ("asr", "mt")
@@ -211,6 +211,22 @@ async def bounded(directory, single=False):
                 terminals=["release", "close"])
 
 
+def check_slow_recovery(result):
+    kind = result["kind"]
+    events = [entry for entry in result["requests"] if entry["stage"] == kind]
+    delayed = [entry for entry in events if entry["method"] == "slow_recovery"]
+    if len(delayed) != 1:
+        raise RuntimeError(f"expected one delayed {kind} recovery, observed {delayed}")
+    marker = delayed[0]
+    calls = [entry["arguments"] for entry in events[events.index(marker) + 1:]
+             if entry["pid"] == marker["pid"] and entry["method"] in ("transcribe", "translate")]
+    expected = ([[3], [4]] if kind == "asr" else
+                [[f"授業の発話{i}です。", lang] for i in (3, 4) for lang in ("en", "zh")])
+    result["recovery_pid"] = marker["pid"]
+    if sorted(calls) != sorted(expected):
+        raise Violation("startup_recovery_calls", expected, calls, result["trace"])
+
+
 async def native_case(directory, kind, phase, release):
     from lesson_liveness import Scenario, callbacks
     from lesson_endurance import pid_exists
@@ -321,6 +337,11 @@ async def native_case(directory, kind, phase, release):
         finally:
             for runner in runners.values():
                 await emergency_cleanup(runner)
+    if not failure and not release and phase == "warmup":
+        try:
+            check_slow_recovery(result)
+        except Violation as error:
+            failure = error.detail
     result["status"] = "FAIL" if failure else "PASS"
     if failure:
         result["violation"] = failure
@@ -396,22 +417,34 @@ def mutations(source_root):
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         target = scratch / "server/inference_process.py"
         original = target.read_text(encoding="utf-8")
-        before = "                deadline = asyncio.get_running_loop().time() + self._startup_timeout_s"
-        if original.count(before) != 1:
-            raise RuntimeError("startup deadline mutation site changed")
-        cases = []
-        for kind, phase in itertools.product(KINDS, PHASES):
-            target.write_text(original.replace(before, "                deadline = float('inf')"),
-                              encoding="utf-8")
-            broken = child_run(scratch, "native", kind=kind, phase=phase)
-            target.write_text(original, encoding="utf-8")
-            restored = child_run(scratch, "native", kind=kind, phase=phase)
-            if broken["status"] != "FAIL" or restored["status"] != "PASS" or (
-                    broken["violation"]["property"] != "startup_recovery"):
-                raise RuntimeError(f"startup deadline mutation failed: {broken}, {restored}")
-            cases.append(dict(kind=kind, phase=phase, detected=True, restored="PASS",
-                              violation=broken["violation"]))
-        reports.append(dict(name="disable_startup_deadline", detected=True, restored="PASS", cases=cases))
+        for name, before, after, phases in (
+            ("disable_startup_deadline",
+             "deadline = asyncio.get_running_loop().time() + self._startup_timeout_s",
+             "deadline = float('inf')", PHASES),
+            ("charge_recovery_to_request",
+             "if generation.startup_expired:", "if False:", ("warmup",)),
+        ):
+            if original.count(before) != 1:
+                raise RuntimeError(f"mutation site changed: {name}")
+            cases = []
+            for kind, phase in itertools.product(KINDS, phases):
+                target.write_text(original.replace(before, after), encoding="utf-8")
+                broken = child_run(scratch, "native", kind=kind, phase=phase)
+                target.write_text(original, encoding="utf-8")
+                restored = child_run(scratch, "native", kind=kind, phase=phase)
+                if (broken["status"] != "FAIL" or restored["status"] != "PASS"
+                        or broken["violation"]["property"] != "startup_recovery"):
+                    raise RuntimeError(f"{name} mutation failed: {broken}, {restored}")
+                if name == "charge_recovery_to_request":
+                    expected = broken["expected"]
+                    lost = {lang for lang, captions in broken["actual"].items() if captions == expected[lang][1:]}
+                    intact = {lang for lang, captions in broken["actual"].items() if captions == expected[lang]}
+                    if (not broken["reaped_without_new_requests"] or lost | intact != set(expected)
+                            or len(lost) != (2 if kind == "asr" else 1)):
+                        raise RuntimeError(f"{name} did not isolate the first request: {broken}")
+                cases.append(dict(kind=kind, phase=phase, detected=True, restored="PASS",
+                                  violation=broken["violation"]))
+            reports.append(dict(name=name, detected=True, restored="PASS", cases=cases))
     return reports
 
 

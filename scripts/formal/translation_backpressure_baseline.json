@@ -1,0 +1,190 @@
+{
+  "status": "PASS",
+  "passed": 325,
+  "failed": 0,
+  "passing_with_drops": 233,
+  "shipping": {
+    "captions_per_language": 589,
+    "dropped": [
+      277,
+      279,
+      281,
+      283,
+      285,
+      287,
+      289,
+      291,
+      293,
+      295,
+      297,
+      299
+    ]
+  },
+  "first_counterexamples": [],
+  "mutations": {
+    "block_teacher_input": {
+      "capacity": 1,
+      "boundary": "terminal",
+      "gaps": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "property": "audio_ingress",
+      "expected": "returned",
+      "actual": "still waiting",
+      "trace": [
+        "complete 0, feed 1",
+        "complete 0, feed 2"
+      ]
+    },
+    "lose_full_mt_job": {
+      "capacity": 1,
+      "boundary": "terminal",
+      "gaps": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "property": "charged_audio",
+      "expected": 1,
+      "actual": 0.0,
+      "trace": [
+        "complete 0, feed 1",
+        "complete 0, feed 2"
+      ]
+    },
+    "release_active_early": {
+      "capacity": 1,
+      "boundary": "terminal",
+      "gaps": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "property": "dropped_audio",
+      "expected": [
+        1,
+        1
+      ],
+      "actual": [
+        0,
+        0.0
+      ],
+      "trace": [
+        "complete 0, feed 1",
+        "complete 0, feed 2",
+        "complete 0, feed 3",
+        "complete 0, feed 4"
+      ]
+    },
+    "suppress_drop_notice": {
+      "capacity": 1,
+      "boundary": "terminal",
+      "gaps": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "property": "audio_drop_notice",
+      "expected": true,
+      "actual": false,
+      "trace": [
+        "complete 0, feed 1",
+        "complete 0, feed 2",
+        "complete 0, feed 3",
+        "complete 0, feed 4"
+      ]
+    },
+    "suppress_mt_notice": {
+      "capacity": 1,
+      "boundary": "terminal",
+      "gaps": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "property": "mt_backlog_notice",
+      "expected": true,
+      "actual": false,
+      "trace": [
+        "complete 0, feed 1",
+        "complete 0, feed 2"
+      ]
+    },
+    "lose_resumed_chinese": {
+      "capacity": 1,
+      "boundary": "terminal",
+      "gaps": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "property": "captions_zh",
+      "expected": [
+        [
+          1,
+          "授業の発話1です。",
+          "zh",
+          "zh:授業の発話1です。"
+        ],
+        [
+          2,
+          "授業の発話2です。",
+          "zh",
+          "zh:授業の発話2です。"
+        ],
+        [
+          3,
+          "授業の発話3です。",
+          "zh",
+          "zh:授業の発話3です。"
+        ],
+        [
+          4,
+          "授業の発話7です。",
+          "zh",
+          "zh:授業の発話7です。"
+        ]
+      ],
+      "actual": [
+        [
+          1,
+          "授業の発話1です。",
+          "zh",
+          "zh:授業の発話1です。"
+        ],
+        [
+          2,
+          "授業の発話2です。",
+          "zh",
+          "zh:授業の発話2です。"
+        ],
+        [
+          3,
+          "授業の発話3です。",
+          "zh",
+          "zh:授業の発話3です。"
+        ]
+      ],
+      "trace": [
+        "complete 0, feed 1",
+        "complete 0, feed 2",
+        "complete 0, feed 3",
+        "complete 0, feed 4",
+        "complete 0, feed 5",
+        "complete 0, feed 6",
+        "after drain",
+        "complete 0, feed 7"
+      ]
+    }
+  },
+  "restored_matches": true,
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+}

@@ -1,19 +1,58 @@
 {
   "status": "PASS",
-  "sync_commit": "3fca00804afb058ea4ad9836121c721e92d11148",
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
   "depth": 4,
   "case": null,
   "counts": {
-    "attempted": 5602,
-    "legal": 461,
+    "attempted": 9362,
+    "legal": 1211,
     "violations": 0
   },
   "witnesses": {
     "real_timeout": "PASS",
-    "isolation": "PASS"
+    "isolation": "PASS",
+    "stall_before_drain": "PASS",
+    "stall_during_drain": "PASS"
   },
   "violations": [],
   "mutations": [
+    {
+      "name": "unbounded_close",
+      "healthy": "PASS",
+      "detected": true,
+      "violations": [
+        {
+          "property": "close_deadline",
+          "trace": [
+            "stall_before_drain",
+            "send",
+            "error",
+            "aclose",
+            "past_close_deadline"
+          ],
+          "expected": true,
+          "actual": false
+        }
+      ]
+    },
+    {
+      "name": "skip_close_join",
+      "healthy": "PASS",
+      "detected": true,
+      "violations": [
+        {
+          "property": "close_reaped",
+          "trace": [
+            "stall_during_drain",
+            "send",
+            "aclose",
+            "error"
+          ],
+          "expected": false,
+          "actual": true
+        }
+      ]
+    },
     {
       "name": "unbounded_queue",
       "healthy": "PASS",
@@ -28,6 +67,38 @@
           ],
           "expected": false,
           "actual": true
+        }
+      ]
+    },
+    {
+      "name": "fill_reserved_slot",
+      "healthy": "PASS",
+      "detected": true,
+      "violations": [
+        {
+          "property": "history_reservation",
+          "trace": [
+            "capacity=1",
+            "send_history"
+          ],
+          "expected": false,
+          "actual": true
+        }
+      ]
+    },
+    {
+      "name": "disconnect_on_history_drop",
+      "healthy": "PASS",
+      "detected": true,
+      "violations": [
+        {
+          "property": "history_reservation",
+          "trace": [
+            "capacity=1",
+            "send_history"
+          ],
+          "expected": true,
+          "actual": false
         }
       ]
     },

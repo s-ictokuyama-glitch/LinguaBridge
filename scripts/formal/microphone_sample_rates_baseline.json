@@ -1,0 +1,108 @@
+{
+  "status": "PASS",
+  "bounded": {
+    "status": "PASS",
+    "cases": 200,
+    "failed": 0
+  },
+  "lesson": {
+    "status": "PASS",
+    "seconds": 3000,
+    "expected_utterances": 600,
+    "expected_packets": 30000,
+    "asr_service_s": 0.1,
+    "mt_service_s": 0.2,
+    "pipeline_stop_returned": true,
+    "packets": 30000,
+    "asr_calls": 600,
+    "mt_calls": 1200,
+    "captions": {
+      "en": 600,
+      "zh": 600
+    },
+    "capture": {
+      "status": "PASS",
+      "rate": 44100,
+      "inputSamples": 132300000,
+      "packets": 30000
+    }
+  },
+  "mutations": {
+    "round_ratio": {
+      "property": "packet_count",
+      "rate": 44100,
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 4536,
+      "outputSample": 0,
+      "expected": 1,
+      "actual": 0
+    },
+    "discard_fraction": {
+      "property": "pcm_sample",
+      "rate": 44100,
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 4536,
+      "outputSample": 1,
+      "expected": 17776,
+      "actual": -23064
+    },
+    "lose_position": {
+      "property": "pcm_sample",
+      "rate": 44100,
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 4408,
+      "outputSample": 47,
+      "expected": -8106,
+      "actual": 32767
+    },
+    "truncate_packet": {
+      "property": "packet_bytes",
+      "rate": 44100,
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 4536,
+      "outputSample": 0,
+      "expected": 3200,
+      "actual": 3198
+    },
+    "second_chinese_caption": {
+      "property": "caption_delivery",
+      "expected": {
+        "count": 2,
+        "first_difference": 1,
+        "item": {
+          "seq": 2,
+          "ja": "授業の発話2です。",
+          "text": "zh:授業の発話2です。",
+          "lang": "zh"
+        }
+      },
+      "actual": {
+        "count": 2,
+        "first_difference": 1,
+        "item": {
+          "seq": 2,
+          "ja": "授業の発話2です。",
+          "text": "broken",
+          "lang": "zh"
+        }
+      },
+      "trace": [
+        "worklet_pcm_time=10.0s"
+      ]
+    }
+  },
+  "restored_matches": true,
+  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+}

@@ -32,6 +32,7 @@ from server.publication import Publication
 from server.serving import ListenerSpec, start_listeners
 
 
+SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
 PATHS = ("socket", "reload", "takeover")
 STATES = ("live", "paused")
 MEDIA = ("running", "suspended", "ended")
@@ -306,7 +307,8 @@ async def run(args):
         ])
         try:
             report = await search(browser, cases, ROOT / "web", args.real, args.models_dir)
-            report.update(browser=browser.version, playwright=version("playwright"), real_models=args.real)
+            report.update(sync_commit=SYNC_COMMIT, browser=browser.version,
+                          playwright=version("playwright"), real_models=args.real)
             if args.mutation_check:
                 try:
                     report["mutations"] = await mutations(browser, report)

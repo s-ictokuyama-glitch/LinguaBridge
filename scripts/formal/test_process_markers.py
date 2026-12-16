@@ -1,5 +1,6 @@
-"""Check that a synchronization marker never exposes a partial PID."""
+"""Check PID publication and the identity of a recovered inference process."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 import os
 from threading import Event
@@ -7,8 +8,26 @@ from unittest.mock import patch
 
 import pytest
 
-from scripts.formal.inference_startup import block
+from scripts.formal.inference_startup import Violation, block, check_slow_recovery
 from scripts.formal.lesson_endurance import block_operation
+
+
+@pytest.mark.parametrize("kind", ["asr", "mt"])
+def test_recovery_evidence_requires_the_delayed_process_to_handle_the_first_utterance(kind):
+    baseline = Path(__file__).with_name("inference_startup_baseline.json")
+    cases = json.loads(baseline.read_text(encoding="utf-8"))["native"]
+    case, = [c for c in cases if c["kind"] == kind and c["phase"] == "warmup" and not c["release_startup"]]
+    pid = case["recovery_pid"]
+    check_slow_recovery(case)
+    assert case["recovery_pid"] == pid
+
+    calls = [r for r in case["requests"] if r["pid"] == pid and r["arguments"]]
+    calls[0]["pid"] = case["startup_pid"]
+    with pytest.raises(Violation, match="startup_recovery_calls"):
+        check_slow_recovery(case)
+    case["requests"] = [r for r in case["requests"] if r["method"] != "slow_recovery"]
+    with pytest.raises(RuntimeError, match="expected one delayed"):
+        check_slow_recovery(case)
 
 
 @pytest.mark.parametrize("publish,marker,release", [
