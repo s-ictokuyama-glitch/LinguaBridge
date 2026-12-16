@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -12,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from server.caption_history import Translation, Utterance
-from server.recorder import SessionRecorder
+from server.recorder import SessionRecorder, load_jsonl_entries
 
 STARTED = datetime(2026, 9, 1, 10, 30, tzinfo=timezone.utc)
 
@@ -391,3 +392,120 @@ def test_same_minute_sessions_preserve_all_language_files(tmp_path):
         for previous, saved_files in zip(directories, snapshots):
             assert recording_files(previous) == saved_files
     assert set(tmp_path.iterdir()) == set(directories)
+
+
+def test_live_append_flushes_incrementally_and_compacts_on_write(tmp_path):
+    rec = SessionRecorder(tmp_path, ["en", "zh"])
+    u1 = make_utterance(1, "最初の発話。", {})
+    rec.add(u1)
+    jsonl_path = rec.append_utterance(u1)
+    assert jsonl_path is not None and jsonl_path.exists()
+    assert not (jsonl_path.parent / "transcript.ja.md").exists()
+
+    # 訳文確定ごとに逐次追記される（未記録の seq は無視される）
+    u1.translations["en"] = Translation(lang="en", text="[en] 最初の発話。", engine="fake", mt_ms=4)
+    assert rec.append_translation(u1, "en") == jsonl_path
+    unrecorded = make_utterance(99, "記録OFFの発話。", {"en": "[en] 記録OFF。"})
+    assert rec.append_translation(unrecorded, "en") is None
+
+    u2 = make_utterance(2, "二番目の発話。", {})
+    rec.add(u2)
+    assert rec.append_utterance(u2) == jsonl_path
+
+    # write() を呼ばずにクラッシュした状態を想定し、ディスク上の JSONL だけで復元できること
+    raw_lines = jsonl_path.read_text(encoding="utf-8").splitlines()
+    assert len(raw_lines) == 3
+    for line in raw_lines:
+        parsed = json.loads(line)
+        assert set(parsed.keys()) == ALLOWED_ENTRY_KEYS
+        for tr in parsed["translations"].values():
+            assert set(tr.keys()) == ALLOWED_TR_KEYS
+
+    # 末尾行がクラッシュで途中切断されていても直前までの有効行を復元できること
+    with jsonl_path.open("a", encoding="utf-8") as f:
+        f.write('{"seq": 3, "ja": "途中切断')
+    recovered = load_jsonl_entries(jsonl_path)
+    assert [e["seq"] for e in recovered] == [1, 2]
+    assert recovered[0]["translations"]["en"]["text"] == "[en] 最初の発話。"
+    assert recovered[1]["translations"] == {}
+
+    # 終了時の write() で同じフォルダへ重複解消済み JSONL と Markdown を出力する
+    out = rec.write()
+    assert out == jsonl_path.parent
+    final_rows = [json.loads(line) for line in jsonl_path.read_text(encoding="utf-8").splitlines()]
+    assert [row["seq"] for row in final_rows] == [1, 2]
+    assert final_rows[0]["translations"]["en"]["text"] == "[en] 最初の発話。"
+    assert (out / "transcript.ja.md").exists()
+    assert (out / "transcript.en.md").exists()
+    assert not (out / "transcript.zh.md").exists()
+
+    # 確定保存後の遅着 append_translation は確定済みファイルを変更しない
+    before = recording_files(out)
+    u2.translations["zh"] = Translation(lang="zh", text="[zh] 遅着。", engine="fake", mt_ms=3)
+    assert rec.append_translation(u2, "zh") is None
+    assert recording_files(out) == before
+
+
+def _make_unsupported_fs_error() -> OSError:
+    if os.name == "nt":
+        err = OSError("Incorrect function")
+        err.winerror = 1  # ERROR_INVALID_FUNCTION (exFAT / FAT32)
+        return err
+    return OSError(errno.EOPNOTSUPP, "Operation not supported")
+
+
+def test_exfat_fallback_writes_and_rolls_back_without_hardlinks_or_acls(tmp_path, monkeypatch):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "一。", {"en": "First."}))
+    directory = rec.write(final=False)
+    assert directory is not None
+    previous = recording_files(directory)
+
+    def unsupported(*args, **kwargs):
+        raise _make_unsupported_fs_error()
+
+    monkeypatch.setattr(Path, "hardlink_to", unsupported)
+    monkeypatch.setattr(recording_io, "create_protected", unsupported)
+    monkeypatch.setattr(recording_io, "replace_existing", unsupported)
+
+    # 公開途中で障害が起きても、exFAT フォールバック下で前回記録がロールバック保持される
+    rec.add(make_utterance(2, "二。", {"en": "Second."}))
+    original_replace = Path.replace
+
+    def fail_second_replace(self, target):
+        if self.name.startswith(".previous-") and Path(target).name == "transcript.en.md":
+            raise OSError("injected disk error during exFAT replace")
+        return original_replace(self, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", fail_second_replace)
+        with pytest.raises(OSError, match="injected disk error during exFAT replace"):
+            rec.write()
+    assert recording_files(directory) == previous
+
+    # 再試行でハードリンク・ACL なしのまま正常に完了する
+    assert rec.write() == directory
+    rows = [json.loads(line) for line in (directory / "transcript.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [row["seq"] for row in rows] == [1, 2]
+    assert (directory / "transcript.en.md").read_text(encoding="utf-8").endswith("Second.\n")
+
+
+def test_exfat_fallback_never_swallows_permission_error(tmp_path, monkeypatch):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "一。", {"en": "First."}))
+    directory = rec.write(final=False)
+    assert directory is not None
+    previous = recording_files(directory)
+    rec.add(make_utterance(2, "二。", {"en": "Second."}))
+
+    def deny_protected(*args, **kwargs):
+        raise PermissionError("access denied on protected file")
+
+    monkeypatch.setattr(recording_io, "create_protected", deny_protected)
+    with pytest.raises(PermissionError, match="access denied on protected file"):
+        rec.write()
+    assert recording_files(directory) == previous

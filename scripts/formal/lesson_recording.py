@@ -118,7 +118,8 @@ class Classroom:
         for path, contents in self.saved_bytes.items():
             if current.get(path) != contents:
                 raise AssertionError(f"saved recording changed at {self.trace}: {path.name}")
-        if (self.lesson._recording_task is None or self.lesson._recording_task.done()):
+        if (self.lesson._recorder._written
+                and (self.lesson._recording_task is None or self.lesson._recording_task.done())):
             self.saved_bytes = current
 
     def result(self):
@@ -136,6 +137,7 @@ class Classroom:
 
     async def close(self):
         await self.pipeline.stop()
+        self.lesson._recording_executor.shutdown(wait=True)
 
 
 async def command_case(commands, parent):
@@ -158,14 +160,14 @@ async def command_case(commands, parent):
 
 
 async def settle(predicate, pipeline):
-    for _ in range(100):
+    for turn in range(200):
         for task in pipeline._tasks:
             if task.done():
                 task.result()
         if predicate():
             return
-        await asyncio.sleep(0)
-    raise RuntimeError("ASR barrier did not settle within 100 event-loop turns")
+        await asyncio.sleep(0 if turn < 20 else 0.005)
+    raise RuntimeError("ASR barrier did not settle within 200 event-loop turns")
 
 
 async def fail_publication(room, executor, fail_at):
@@ -217,6 +219,7 @@ async def pending_case(schedule, restart, parent, *, fail_at=None):
                 await room.control(action)
                 return
             control = asyncio.create_task(room.control(action))
+            await settle(lambda: control.done() or room.lesson._recording_task is not None, pipeline)
             await asyncio.sleep(0)  # Let control enter the real recording wait.
             if not control.done():
                 advance += 30
@@ -322,8 +325,8 @@ def mutation_check(parent):
             "unsaved recording accepted",
         ),
         "seal_provisional_recording": (
-            "            self._write_recording(final=False)",
-            "            self._write_recording(final=True)",
+            "            await self._write_recording(final=False)",
+            "            await self._write_recording(final=True)",
             "pending",
             "recording_ownership",
         ),

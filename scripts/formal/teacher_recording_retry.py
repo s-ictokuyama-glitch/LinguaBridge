@@ -242,6 +242,7 @@ async def case(page, directory, failure, lost, history):
     finally:
         await lesson.roster.aclose()
         await pipeline.stop()
+        lesson._recording_executor.shutdown(wait=True)
 
 
 async def explore(source_root, depth, suite):

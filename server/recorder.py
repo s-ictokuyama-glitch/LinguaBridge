@@ -12,13 +12,47 @@
 from __future__ import annotations
 
 import json
+import logging
+import threading
+from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from server.recording_files import RecordingFiles
 
 if TYPE_CHECKING:
     from server.caption_history import Utterance
+
+logger = logging.getLogger(__name__)
+
+
+def _merge_entry(previous: dict[str, Any] | None, current: dict[str, Any]) -> dict[str, Any]:
+    if previous is None:
+        return current
+    merged = dict(previous.get("translations") or {})
+    merged.update(current.get("translations") or {})
+    return {**current, "translations": dict(sorted(merged.items()))}
+
+
+def load_jsonl_entries(path: Path) -> list[dict[str, Any]]:
+    """逐次追記された JSONL を読み込み、seq ごとに最新の1件へ統合する。
+
+    クラッシュ等で末尾行が途中で切れていても、直前までの有効な JSON 行を復元する。
+    """
+    by_seq: dict[int, dict[str, Any]] = {}
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        seq = entry.get("seq") if isinstance(entry, dict) else None
+        if isinstance(seq, bool) or not isinstance(seq, int):
+            continue
+        by_seq[seq] = _merge_entry(by_seq.get(seq), entry)
+    return list(by_seq.values())
 
 
 class SessionRecorder:
@@ -37,20 +71,32 @@ class SessionRecorder:
         self._out_dir = out_dir
         self._languages = languages
         self._utterances: list[Utterance] = []
+        self._recorded_seqs: set[int] = set()
         self._written = False
+        self._has_provisional = False
         self._session_dir: Path | None = None
         self._files = RecordingFiles()
+        self._lock = threading.Lock()
+        self._io_lock = threading.Lock()
 
     def add(self, utterance: Utterance) -> None:
         """記録ON中に確定した発話を蓄積する（訳文は後から同じオブジェクトに入る）。"""
-        self._utterances.append(utterance)
+        with self._lock:
+            self._utterances.append(utterance)
+            self._recorded_seqs.add(utterance.seq)
+
+    def is_recorded(self, seq: int) -> bool:
+        with self._lock:
+            return seq in self._recorded_seqs
 
     @property
     def has_entries(self) -> bool:
-        return bool(self._utterances)
+        with self._lock:
+            return bool(self._utterances)
 
-    def _entry(self, utt: Utterance) -> dict:
+    def _entry(self, utt: Utterance) -> dict[str, Any]:
         # 生徒情報は一切含めない。Utterance の内容のみ
+        translations = utt.translations.copy()
         return {
             "seq": utt.seq,
             "created_at": utt.created_at.isoformat(),
@@ -60,22 +106,18 @@ class SessionRecorder:
             "asr_ms": utt.asr_ms,
             "translations": {
                 lang: {"text": tr.text, "engine": tr.engine, "mt_ms": tr.mt_ms}
-                for lang, tr in sorted(utt.translations.items())
+                for lang, tr in sorted(translations.items())
             },
         }
 
-    def write(self, *, final: bool = True) -> Path | None:
-        """蓄積した発話を書き出す。空なら None（何も書かない）。
+    def snapshot_entry(self, utt: Utterance) -> dict[str, Any]:
+        """イベントループ側で翻訳辞書の競合を避けるための不変スナップショットを作る。"""
+        return self._entry(utt)
 
-        フォルダ名は最初の記録発話の時刻（＝実際に授業内容が始まった時刻・ローカル）。
-        サーバー起動時刻ではなく授業時刻になり、エントリの created_at とも一致する。
-        final=False は暫定保存。同じ保存先へ遅着の発話・訳文を追記できる。
-        """
-        if self._written or not self._utterances:
-            return None
+    def _ensure_session_dir(self, first_created_at: datetime) -> Path:
         if self._session_dir is None:
             self._out_dir.mkdir(parents=True, exist_ok=True)
-            name = self._utterances[0].created_at.strftime("%Y-%m-%d_%H%M")
+            name = first_created_at.strftime("%Y-%m-%d_%H%M")
             session_dir = self._out_dir / name
             suffix = 1
             while True:
@@ -87,36 +129,121 @@ class SessionRecorder:
                 else:
                     self._session_dir = session_dir
                     break
-        session_dir = self._session_dir
+        return self._session_dir
 
+    def _append_entry(self, entry: dict[str, Any]) -> Path | None:
+        with self._io_lock:
+            with self._lock:
+                first_created_at = self._utterances[0].created_at if self._utterances else None
+            if self._written or self._has_provisional or first_created_at is None:
+                return None
+            session_dir = self._ensure_session_dir(first_created_at)
+            jsonl_path = session_dir / "transcript.jsonl"
+            with jsonl_path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                f.flush()
+            return jsonl_path
+
+    def append_utterance(
+        self, utterance: Utterance, entry: dict[str, Any] | None = None
+    ) -> Path | None:
+        """確定した発話を transcript.jsonl へ逐次追記しフラッシュする。"""
+        with self._lock:
+            if utterance.seq not in self._recorded_seqs:
+                self._utterances.append(utterance)
+                self._recorded_seqs.add(utterance.seq)
+        payload = entry if entry is not None else self._entry(utterance)
+        return self._append_entry(payload)
+
+    def append_translation(
+        self, utterance: Utterance, lang: str, entry: dict[str, Any] | None = None
+    ) -> Path | None:
+        """記録対象の発話に訳文が確定したとき、最新の訳文入りエントリを追記する。"""
+        with self._lock:
+            if utterance.seq not in self._recorded_seqs:
+                return None
+        if entry is None and lang not in utterance.translations:
+            return None
+        payload = entry if entry is not None else self._entry(utterance)
+        return self._append_entry(payload)
+
+    def _compact_entries(
+        self, session_dir: Path, utterances: list[Utterance]
+    ) -> list[dict[str, Any]]:
+        by_seq: dict[int, dict[str, Any]] = {}
+        jsonl_path = session_dir / "transcript.jsonl"
+        if jsonl_path.is_file():
+            try:
+                for entry in load_jsonl_entries(jsonl_path):
+                    by_seq[entry["seq"]] = entry
+            except OSError:
+                logger.warning(
+                    "追記済み JSONL の読み込みに失敗したためメモリ上の発話から生成します: %s",
+                    jsonl_path,
+                )
+        for utt in utterances:
+            by_seq[utt.seq] = _merge_entry(by_seq.get(utt.seq), self._entry(utt))
+        return list(by_seq.values())
+
+    def write(self, *, final: bool = True) -> Path | None:
+        """蓄積した発話を書き出す。空なら None（何も書かない）。
+
+        フォルダ名は最初の記録発話の時刻（＝実際に授業内容が始まった時刻・ローカル）。
+        サーバー起動時刻ではなく授業時刻になり、エントリの created_at とも一致する。
+        final=False は暫定保存。同じ保存先へ遅着の発話・訳文を追記できる。
+        """
+        with self._io_lock:
+            return self._write_locked(final=final)
+
+    def _write_locked(self, *, final: bool) -> Path | None:
+        with self._lock:
+            utterances = list(self._utterances)
+        if self._written or not utterances:
+            return None
+        self._ensure_session_dir(utterances[0].created_at)
+        session_dir = self._session_dir
+        assert session_dir is not None
+
+        entries = self._compact_entries(session_dir, utterances)
         languages = [
-            lang for lang in self._languages if any(lang in u.translations for u in self._utterances)
+            lang
+            for lang in self._languages
+            if any(lang in entry["translations"] for entry in entries)
         ]
-        names = ["transcript.jsonl", "transcript.ja.md", *(f"transcript.{lang}.md" for lang in languages)]
+        names = [
+            "transcript.jsonl",
+            "transcript.ja.md",
+            *(f"transcript.{lang}.md" for lang in languages),
+        ]
         with self._files.stage(session_dir, names) as files:
             with files["transcript.jsonl"].open("w", encoding="utf-8") as f:
-                for utt in self._utterances:
-                    f.write(json.dumps(self._entry(utt), ensure_ascii=False) + "\n")
+                for entry in entries:
+                    f.write(json.dumps(entry, ensure_ascii=False) + "\n")
             self._write_markdown(
-                files["transcript.ja.md"], "日本語（原文）", lambda u: u.text_ja
+                files["transcript.ja.md"], "日本語（原文）", entries, lambda e: e["ja"]
             )
             for lang in languages:
                 self._write_markdown(
                     files[f"transcript.{lang}.md"],
                     lang,
-                    lambda u, lang=lang: (
-                        u.translations[lang].text if lang in u.translations else None
+                    entries,
+                    lambda e, lang=lang: (
+                        e["translations"][lang]["text"]
+                        if lang in e["translations"]
+                        else None
                     ),
                 )
         self._written = final
+        if not final:
+            self._has_provisional = True
         return session_dir
 
-    def _write_markdown(self, path: Path, title: str, getter) -> None:
+    def _write_markdown(self, path: Path, title: str, entries: list[dict[str, Any]], getter) -> None:
         lines = [f"# 授業記録（{title}）", ""]
-        for utt in self._utterances:
-            text = getter(utt)
+        for entry in entries:
+            text = getter(entry)
             if not text:
                 continue
-            ts = utt.created_at.strftime("%H:%M:%S")
+            ts = datetime.fromisoformat(entry["created_at"]).strftime("%H:%M:%S")
             lines.append(f"- **{ts}** {text}")
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")

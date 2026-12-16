@@ -151,6 +151,14 @@ class Pipeline:
         self._live_since: float | None = None  # 無音計測の基準（live遷移でリセット）
         self._mic_silent_warned = False
 
+    @property
+    def on_translation(self) -> Callable[[Utterance, str], None] | None:
+        return self.captions.on_translation
+
+    @on_translation.setter
+    def on_translation(self, callback: Callable[[Utterance, str], None] | None) -> None:
+        self.captions.on_translation = callback
+
     async def start(self) -> None:
         # ワーカーは即座に起動し、サーバーをすぐ応答可能にする（/ready 503 の窓を作る）。
         # モデルの warmup は背後で走らせ、完了で ready を立てる（/ready は #16 で 503→200）。
@@ -288,10 +296,17 @@ class Pipeline:
             self._vad_executor, self._segmenter.reset
         )
 
-    async def drain(self, timeout: float | None = 30) -> None:
+    async def drain(self, timeout: float | None = 30, *, include_replays: bool = True) -> None:
         """ASR、MT の順に排出する。timeout は各段の待機秒数。"""
         await asyncio.wait_for(self._asr_backlog.join(), timeout=timeout)
+        if not include_replays:
+            await self.captions.drain_live(timeout)
+            return
         await self.captions.drain(timeout)
+
+    async def drain_live(self, timeout: float | None = 30) -> None:
+        """再接続復元キューを除き、ASR とライブ翻訳の完了を待つ。"""
+        await self.drain(timeout, include_replays=False)
 
     async def _enqueue_asr(self, event: AsrEvent) -> None:
         outcome = self._asr_backlog.offer(event)
