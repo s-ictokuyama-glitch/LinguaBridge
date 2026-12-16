@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 from server.config import LimitsConfig
-from server.delivery import ClientSender
+from server.delivery import ClientSender, EncodedPayload, OutgoingPayload, encode_payload
 
 _REPLACED = 4000
 _RETRY = 1013
@@ -113,22 +113,29 @@ class Roster:
     async def retry(self, client: Client) -> None:
         await self.remove(client, close_code=_RETRY)
 
-    def send(self, client: Client, payload: dict, *, drop_if_full: bool = False) -> bool:
+    def send(self, client: Client, payload: OutgoingPayload, *, drop_if_full: bool = False) -> bool:
         sender = self._senders.get(client.id)
         return sender is not None and sender.send(payload, drop_if_full=drop_if_full)
 
-    def send_teacher(self, payload: dict, *, drop_if_full: bool = False) -> bool:
+    def send_teacher(self, payload: OutgoingPayload, *, drop_if_full: bool = False) -> bool:
         teacher = self.teacher()
         return teacher is not None and self.send(teacher, payload, drop_if_full=drop_if_full)
 
-    def send_language(self, lang: str, payload: dict) -> None:
-        for client in self.students():
-            if client.lang == lang:
-                self.send(client, payload)
+    def send_language(self, lang: str, payload: OutgoingPayload) -> None:
+        targets = [client for client in self.students() if client.lang == lang]
+        if not targets:
+            return
+        encoded = payload if isinstance(payload, EncodedPayload) else encode_payload(payload)
+        for client in targets:
+            self.send(client, encoded)
 
-    def broadcast(self, payload: dict) -> None:
-        for client in self.clients:
-            self.send(client, payload)
+    def broadcast(self, payload: OutgoingPayload) -> None:
+        clients = self.clients
+        if not clients:
+            return
+        encoded = payload if isinstance(payload, EncodedPayload) else encode_payload(payload)
+        for client in clients:
+            self.send(client, encoded)
 
     async def aclose(self) -> None:
         await asyncio.gather(*(self.remove(c) for c in self.clients))

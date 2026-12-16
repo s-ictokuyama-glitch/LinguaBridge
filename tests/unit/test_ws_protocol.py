@@ -81,5 +81,11 @@ def test_server_messages_serialize_with_type_tag():
         "lang": "en",
         "delay_ms": 42,
         "untranslated": False,
+        "created_at": None,
     }
+    cap_with_time = Caption(
+        seq=2, ja="こんにちは", text="[en] こんにちは", lang="en", delay_ms=10,
+        created_at="2026-05-01T09:15:30+09:00",
+    )
+    assert cap_with_time.model_dump()["created_at"] == "2026-05-01T09:15:30+09:00"
     assert JoinRejected(reason="bad_code").model_dump()["type"] == "join_rejected"

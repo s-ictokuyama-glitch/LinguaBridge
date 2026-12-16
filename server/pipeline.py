@@ -326,7 +326,9 @@ class Pipeline:
 
     async def _refresh_speaking(self) -> None:
         await self._broadcast_speaking(self._speaking_signal.on_asr_settled(
-            self._segmenter.is_open, self._assembler.has_pending,
+            self._segmenter.is_open,
+            self._assembler.has_pending,
+            not self._asr_backlog.is_idle,
         ))
 
     # ---- 音声入力（先生WSハンドラから呼ばれる） ----
