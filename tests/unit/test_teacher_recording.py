@@ -19,7 +19,9 @@ def test_joined_save_failure_enables_end_retry_without_live_error():
   socket.emit({type: "joined", session_state: "ended", recording: true,
     recording_save_error: "保存できませんでした"});
   const end = elements.get("end-btn");
-  assert.equal(elements.get("mic-status").textContent, "サーバーからの警告: 保存できませんでした");
+  assert.equal(elements.get("recording-warning").hidden, false);
+  assert.equal(elements.get("recording-warning").textContent, "サーバーからの警告: 保存できませんでした");
+  assert.equal(elements.get("mic-status").textContent, "");
   assert.equal(end.disabled, false);
   end.dispatchEvent(new Event("click"));
   assert.deepEqual(sent, [{type: "control", action: "end"}]);
@@ -49,6 +51,8 @@ def test_joined_null_save_failure_clears_only_recording_warning(other_warning):
   socket.readyState = sandbox.WebSocket.OPEN;
   socket.emit({type: "joined", session_state: "ended", recording: true, recording_save_error: null});
   assert.equal(elements.get("end-btn").disabled, true);
+  assert.equal(elements.get("recording-warning").hidden, true);
+  assert.equal(elements.get("recording-warning").textContent, "");
   assert.equal(elements.get("mic-status").textContent,
     __OTHER_WARNING__ ? "サーバーからの警告: 保存を待っています" : "");
 '''.replace("__OTHER_WARNING__", json.dumps(other_warning)))
@@ -70,12 +74,16 @@ def test_recording_retry_survives_disconnect_until_new_session(next_state, other
   socket.emit({type: "joined", session_state: "ended", recording: true});
   const end = elements.get("end-btn");
   const warning = elements.get("mic-status");
+  const recWarning = elements.get("recording-warning");
   const saveError = {type: "error", code: "recording_save_failed", message: "保存できませんでした"};
   assert.equal(end.disabled, true, "normal ended session cannot end again");
   socket.emit(saveError);
   assert.equal(end.disabled, false);
+  assert.equal(recWarning.hidden, false);
+  assert.equal(recWarning.textContent, "サーバーからの警告: 保存できませんでした");
   end.dispatchEvent(new Event("click"));
-  assert.equal(warning.textContent, "", "retry clears the old save warning");
+  assert.equal(recWarning.hidden, true, "retry clears the old save warning");
+  assert.equal(recWarning.textContent, "", "retry clears the old save warning");
   socket.emit({type: "session", state: "ended"});
   socket.close();
   assert.equal(end.disabled, true, "disconnected controls stay disabled");

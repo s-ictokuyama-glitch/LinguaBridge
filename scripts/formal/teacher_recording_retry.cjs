@@ -17,8 +17,9 @@ class Events {
 
 function element() {
   return Object.assign(new Events(), {
-    textContent: "", disabled: false, hidden: false, value: "", children: [], style: {},
+    textContent: "", disabled: false, hidden: false, value: "", children: [], style: {}, dataset: {},
     classList: { remove() {}, toggle() {} },
+    setAttribute() {},
     appendChild(child) { this.children.push(child); },
   });
 }
@@ -92,8 +93,11 @@ async function page(sourceRoot) {
     snapshot() {
       return {
         end_disabled: elements.get("end-btn").disabled,
+        end_confirm_hidden: elements.get("end-confirm-group").hidden,
         start_disabled: elements.get("start-btn").disabled,
         warning: elements.get("mic-status").textContent,
+        recording_warning: elements.get("recording-warning").textContent,
+        recording_warning_hidden: elements.get("recording-warning").hidden,
         page_state: sandbox.document.body.dataset.state,
         outgoing: outgoing.splice(0),
       };

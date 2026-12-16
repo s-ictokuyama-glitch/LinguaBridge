@@ -129,6 +129,13 @@ async def case(page, directory, failure, lost, history):
                 [dict(type="control", action=action)], ui["outgoing"])
         await process(ui)
 
+    async def confirm_end():
+        nonlocal ui
+        ui = page.call("click", id="end-btn")
+        require(ui["outgoing"] == [] and not ui["end_confirm_hidden"],
+                "end_confirm_required", trace, "inline confirm without sending end", ui)
+        await click("end-confirm-btn", "end")
+
     async def reconnect():
         nonlocal ui, socket, connection
         trace.append("disconnect")
@@ -146,8 +153,12 @@ async def case(page, directory, failure, lost, history):
         require(not ui["end_disabled"], "retry_available", trace, "enabled end button", ui)
         snapshots = [message for message in messages if message.get("type") == "joined"]
         error = snapshots[0].get("recording_save_error") if len(snapshots) == 1 else None
-        require(isinstance(error, str) and ui["warning"].endswith(error),
-                "save_error_notified", trace, "visible save failure in joined snapshot", messages)
+        require(
+            isinstance(error, str)
+            and not ui["recording_warning_hidden"]
+            and ui["recording_warning"].endswith(error),
+            "save_error_notified", trace, "visible save failure in joined snapshot", ui,
+        )
 
     async def speak(marker):
         turn = Turn(marker, 0, 0.4, 0, time.monotonic(), 1, "strong_end")
@@ -169,7 +180,7 @@ async def case(page, directory, failure, lost, history):
         recorder = lesson._recorder
         method = "write" if failure == "before_write" else "_write_markdown"
         with patch.object(SessionRecorder, method, side_effect=OSError("disk unavailable")):
-            await click("end-btn", "end")
+            await confirm_end()
             require(lesson.state == "ended", "unsaved_retained", trace, "ended", lesson.state)
             if lost:
                 messages, socket.messages = socket.messages, []
@@ -196,8 +207,19 @@ async def case(page, directory, failure, lost, history):
                 else:
                     warning = ui["warning"]
                     await click("end-btn", "end")
-                    expected = warning if warning.endswith("別の警告") else ""
-                    require(ui["warning"] == expected, "warning_ownership", trace, expected, ui["warning"])
+                    require(
+                        ui["warning"] == warning
+                        and ui["recording_warning"] == ""
+                        and ui["recording_warning_hidden"],
+                        "warning_ownership",
+                        trace,
+                        dict(warning=warning, recording_warning="", recording_warning_hidden=True),
+                        dict(
+                            warning=ui["warning"],
+                            recording_warning=ui["recording_warning"],
+                            recording_warning_hidden=ui["recording_warning_hidden"],
+                        ),
+                    )
                     await deliver()
                     require(not ui["end_disabled"], "retry_available", trace, "enabled end button", ui)
             trace.append("attempt_start_while_save_fails")
@@ -227,7 +249,7 @@ async def case(page, directory, failure, lost, history):
         await click("start-btn", "start")
         await deliver()
         await speak("second-lesson")
-        await click("end-btn", "end")
+        await confirm_end()
         await deliver()
         require(all(files().get(name) == content for name, content in saved.items()),
                 "saved_immutable", trace, "previous lesson unchanged", sorted(files()))
@@ -274,11 +296,17 @@ async def explore(source_root, depth, suite):
 
 MUTATIONS = [
     ("disable_retry", "web/teacher.js", " && !state.recordingSaveError", "", "retry_available"),
-    ("clear_other_warning", "web/teacher.js", "if (el.micStatus.textContent === state.recordingSaveError)", "if (true)", "warning_ownership"),
+    ("clear_other_warning", "web/teacher.js",
+     '  if (el.recordingWarning) {\n    el.recordingWarning.textContent = "";\n    el.recordingWarning.hidden = true;\n  }',
+     '  if (el.recordingWarning) {\n    el.recordingWarning.textContent = "";\n    el.recordingWarning.hidden = true;\n  }\n  el.micStatus.textContent = "";',
+     "warning_ownership"),
     ("ignore_recording_snapshot", "web/teacher.js", "applyRecordingSaveError(msg.recording_save_error);", "void msg.recording_save_error;", "retry_available"),
     ("omit_recording_snapshot", "server/lesson.py", "recording_save_error=self._failed_recording_message(),", "recording_save_error=None,", "retry_available"),
     ("allow_disconnected_end", "web/teacher.js", "el.endBtn.disabled = !connected ||", "el.endBtn.disabled =", "disconnected_controls"),
-    ("drop_end_command", "web/teacher.js", 'el.endBtn.addEventListener("click", () => sendControl("end"));', 'el.endBtn.addEventListener("click", () => {});', "retry_command"),
+    ("drop_end_command", "web/teacher.js",
+     '    if (state.sessionState === "ended" && state.recordingSaveError) {\n      sendControl("end");\n      return;\n    }',
+     '    if (state.sessionState === "ended" && state.recordingSaveError) {\n      return;\n    }',
+     "retry_command"),
     ("skip_unsaved_guard", "server/lesson.py", 'if self.state == "ended" and action != "end":\n                await self._finalize_lesson()', 'if self.state == "ended" and action != "end":\n                pass', "unsaved_retained"),
     ("seal_partial_save", "server/recorder.py", "        session_dir = self._session_dir\n", "        session_dir = self._session_dir\n        self._written = final\n", "unsaved_retained"),
     ("empty_markdown", "server/recorder.py", 'path.write_text("\\n".join(lines) + "\\n", encoding="utf-8")', 'path.write_text("", encoding="utf-8")', "saved_complete"),

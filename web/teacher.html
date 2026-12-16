@@ -61,15 +61,21 @@
         <div class="cell controls">
           <button id="start-btn" disabled>開始</button>
           <button id="pause-btn" disabled>一時停止</button>
-          <button id="end-btn" disabled>終了</button>
+          <button id="end-btn" disabled aria-expanded="false">終了</button>
+          <span id="end-confirm-group" class="end-confirm" hidden>
+            <span class="end-confirm-label">授業を終了しますか？</span>
+            <button id="end-confirm-btn" type="button" class="confirm-danger">終了を確定</button>
+            <button id="end-cancel-btn" type="button">キャンセル</button>
+          </span>
         </div>
       </div>
       <p id="silence-warning" class="plate hang" hidden></p>
       <p id="overload-warning" class="plate hang" hidden>
         処理が追いついていません。ゆっくり話すか一呼吸置いてください
       </p>
+      <p id="recording-warning" class="plate error hang" role="alert" hidden></p>
       <p id="inference-warning" class="plate hang" role="alert" hidden>翻訳モデルを再準備しています…</p>
-      <p id="mic-notice" class="plate hang" hidden></p>
+      <p id="mic-notice" class="plate hang" role="alert" hidden></p>
 
       <div class="settings-line">
         <label for="mic-select">マイク</label>
@@ -96,6 +102,13 @@
            生徒には送られない（未翻訳の日本語は生徒に見せない） -->
       <p id="partial" class="partial" hidden></p>
     </section>
+
+    <details id="translation-preview">
+      <summary>翻訳プレビュー（生徒向け）</summary>
+      <div id="translation-preview-list" class="preview-list">
+        <p class="preview-empty">生徒が参加して字幕が配信されると、ここに直近の訳文が表示されます。</p>
+      </div>
+    </details>
 
     <details>
       <summary>詳しい状況</summary>

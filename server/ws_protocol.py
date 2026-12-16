@@ -112,6 +112,17 @@ class Caption(BaseModel):
     created_at: str | None = None
 
 
+class TranslationPreview(BaseModel):
+    """生徒へ配信された最新訳文の先生向けプレビュー（#272）。"""
+
+    type: Literal["translation_preview"] = "translation_preview"
+    seq: int
+    lang: str
+    text: str
+    untranslated: bool = False
+    created_at: str | None = None
+
+
 class SessionStateMsg(BaseModel):
     type: Literal["session"] = "session"
     state: SessionState
@@ -218,7 +229,7 @@ class ErrorMsg(BaseModel):
 
 
 ServerMessage = Union[
-    Joined, RecordingState, JoinRejected, Caption, SessionStateMsg,
+    Joined, RecordingState, JoinRejected, Caption, TranslationPreview, SessionStateMsg,
     InferenceStatus, AsrFinal, TurnPartial, Speaking, Stats, ErrorMsg,
 ]
 

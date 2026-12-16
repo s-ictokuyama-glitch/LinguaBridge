@@ -103,6 +103,18 @@ def _fallback_caption_payload(utterance: Utterance, lang: str, delay_ms: int) ->
     ).model_dump()
 
 
+def _translation_preview_payload(
+    utterance: Utterance, lang: str, text: str, *, untranslated: bool = False,
+) -> dict:
+    return proto.TranslationPreview(
+        seq=utterance.seq,
+        lang=lang,
+        text=text,
+        untranslated=untranslated,
+        created_at=utterance.created_at.isoformat(),
+    ).model_dump()
+
+
 class CaptionDelivery:
     def __init__(
         self, roster: Roster, config: AppConfig, mt_engine: TranslationEngine,
@@ -487,6 +499,7 @@ class CaptionDelivery:
         pending = list(job.recipient_ids)
         lang = job.lang
         attempted: set[str] = set()
+        previewed: set[str] = set()
         while True:
             if job.lesson_epoch != self._lesson_epoch:
                 return
@@ -528,6 +541,14 @@ class CaptionDelivery:
                         )
                     if self.roster.send(client, captions[selected]):
                         self._remember_caption(client, job.utterance.seq, selected)
+                    if not job.replay and selected not in previewed:
+                        previewed.add(selected)
+                        self.roster.send_teacher(
+                            _translation_preview_payload(
+                                job.utterance, selected, translated.text, untranslated=False,
+                            ),
+                            drop_if_full=True,
+                        )
                 elif selected not in attempted:
                     remaining.append(client_id)
                     if next_lang is None:
@@ -538,6 +559,14 @@ class CaptionDelivery:
                             _fallback_caption_payload(job.utterance, selected, delay_ms)
                         )
                     self.roster.send(client, fallbacks[selected])
+                    if not job.replay and selected not in previewed:
+                        previewed.add(selected)
+                        self.roster.send_teacher(
+                            _translation_preview_payload(
+                                job.utterance, selected, job.utterance.text_ja, untranslated=True,
+                            ),
+                            drop_if_full=True,
+                        )
             if next_lang is None:
                 return
             lang = next_lang

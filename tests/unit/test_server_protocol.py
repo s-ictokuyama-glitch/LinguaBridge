@@ -20,6 +20,7 @@ MESSAGES = [
     proto.RecordingState(on=True),
     proto.JoinRejected(reason="bad_code"),
     proto.Caption(seq=1, ja="こんにちは", text="Hello", lang="en", delay_ms=42),
+    proto.TranslationPreview(seq=1, lang="en", text="Hello"),
     proto.SessionStateMsg(state="live"),
     proto.InferenceStatus(state="repreparing"),
     proto.AsrFinal(seq=1, ja="こんにちは", asr_ms=12),
@@ -171,6 +172,7 @@ IGNORED_TYPES = {
         "asr_final": "日本語の確定文字起こしは先生専用。",
         "turn.partial": "日本語の暫定文字起こしは先生専用。",
         "stats": "処理状況は先生専用。",
+        "translation_preview": "生徒向け翻訳の先生側プレビューは先生専用。",
     },
     "teacher": {"caption": "翻訳字幕は生徒へ配送する。"},
 }

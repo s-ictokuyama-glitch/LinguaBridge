@@ -27,6 +27,8 @@ const WS_DRAIN_INTERVAL_MS = 50;
 const WS_CONGESTION_WARNING = "通信の遅延により古い音声を間引いています。回線状況を確認してください。";
 const AUTO_RECOVER_MAX_ATTEMPTS = 3;
 const AUTO_RECOVER_COOLDOWN_MS = 1000;
+const TRANSCRIPT_FOLLOW_THRESHOLD_PX = 40;
+const PREVIEW_MAX_ITEMS = 2;
 
 const state = {
   ws: null,
@@ -38,6 +40,11 @@ const state = {
   startPending: false,
   hasJoinInfo: false,
   lessonId: "",
+  endConfirming: false,
+  transcriptFollowing: true,
+  languageLabels: new Map(),
+  activeLangs: new Set(),
+  translationPreviews: new Map(),
 };
 
 const el = {
@@ -58,6 +65,9 @@ const el = {
   startBtn: document.getElementById("start-btn"),
   pauseBtn: document.getElementById("pause-btn"),
   endBtn: document.getElementById("end-btn"),
+  endConfirmGroup: document.getElementById("end-confirm-group"),
+  endConfirmBtn: document.getElementById("end-confirm-btn"),
+  endCancelBtn: document.getElementById("end-cancel-btn"),
   micStatus: document.getElementById("mic-status"),
   micSelect: document.getElementById("mic-select"),
   micPreset: document.getElementById("mic-preset"),
@@ -67,7 +77,10 @@ const el = {
   micMeterBar: document.getElementById("mic-meter-bar"),
   silenceWarning: document.getElementById("silence-warning"),
   overloadWarning: document.getElementById("overload-warning"),
+  recordingWarning: document.getElementById("recording-warning"),
   inferenceWarning: document.getElementById("inference-warning"),
+  translationPreview: document.getElementById("translation-preview"),
+  translationPreviewList: document.getElementById("translation-preview-list"),
   statStudents: document.getElementById("stat-students"),
   statLangs: document.getElementById("stat-langs"),
   statDelay: document.getElementById("stat-delay"),
@@ -100,13 +113,97 @@ function clearPartial(turnId) {
   el.partial.hidden = true;
 }
 
-function clearTranscript() {
-  if (typeof el.transcript.replaceChildren === "function") {
-    el.transcript.replaceChildren();
+function clearElement(node) {
+  if (!node) return;
+  if (typeof node.replaceChildren === "function") {
+    node.replaceChildren();
   } else {
-    el.transcript.textContent = "";
-    if (Array.isArray(el.transcript.children)) el.transcript.children.length = 0;
+    node.textContent = "";
+    if (Array.isArray(node.children)) node.children.length = 0;
   }
+}
+
+function clearTranscript() {
+  clearElement(el.transcript);
+  state.transcriptFollowing = true;
+}
+
+function isTranscriptAtBottom() {
+  if (!el.transcript) return true;
+  const scrollHeight = el.transcript.scrollHeight ?? 0;
+  const clientHeight = el.transcript.clientHeight ?? 0;
+  const scrollTop = el.transcript.scrollTop ?? 0;
+  return scrollHeight - scrollTop - clientHeight <= TRANSCRIPT_FOLLOW_THRESHOLD_PX;
+}
+
+function scrollTranscriptIfFollowing() {
+  if (state.transcriptFollowing && el.transcript) {
+    el.transcript.scrollTop = el.transcript.scrollHeight;
+  }
+}
+
+function setEndConfirming(confirming) {
+  const active = Boolean(confirming) && state.joined && (state.sessionState === "live" || state.sessionState === "paused");
+  state.endConfirming = active;
+  if (el.endConfirmGroup) el.endConfirmGroup.hidden = !active;
+  el.endBtn?.setAttribute?.("aria-expanded", String(active));
+}
+
+function renderTranslationPreview() {
+  if (!el.translationPreviewList) return;
+  clearElement(el.translationPreviewList);
+  const langs = [...state.activeLangs].filter((code) => (state.translationPreviews.get(code)?.length || 0) > 0);
+  if (langs.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "preview-empty";
+    empty.textContent = "生徒が参加して字幕が配信されると、ここに直近の訳文が表示されます。";
+    el.translationPreviewList.appendChild(empty);
+    return;
+  }
+  langs.sort();
+  for (const lang of langs) {
+    const box = document.createElement("div");
+    box.className = "preview-lang";
+    box.dataset.lang = lang;
+
+    const head = document.createElement("div");
+    head.className = "preview-lang-head";
+    const label = state.languageLabels.get(lang);
+    head.textContent = label ? `${label} (${lang})` : lang;
+    box.appendChild(head);
+
+    const list = document.createElement("ul");
+    list.className = "preview-items";
+    for (const item of state.translationPreviews.get(lang) || []) {
+      const li = document.createElement("li");
+      li.className = item.untranslated ? "preview-item untranslated" : "preview-item";
+      li.lang = item.untranslated ? "ja" : lang;
+      li.textContent = `#${item.seq} ${item.text}`;
+      list.appendChild(li);
+    }
+    box.appendChild(list);
+    el.translationPreviewList.appendChild(box);
+  }
+}
+
+function recordTranslationPreview(msg) {
+  if (!msg || !msg.lang) return;
+  state.activeLangs.add(msg.lang);
+  const existing = state.translationPreviews.get(msg.lang) || [];
+  const next = existing.filter((item) => item.seq !== msg.seq);
+  next.push({
+    seq: msg.seq,
+    text: msg.text || "",
+    untranslated: Boolean(msg.untranslated),
+  });
+  while (next.length > PREVIEW_MAX_ITEMS) next.shift();
+  state.translationPreviews.set(msg.lang, next);
+  renderTranslationPreview();
+}
+
+function clearTranslationPreview() {
+  state.translationPreviews.clear();
+  renderTranslationPreview();
 }
 
 function applyInferenceState(inferenceState) {
@@ -118,6 +215,7 @@ function maybeResetLesson(lessonId) {
   if (state.lessonId && state.lessonId !== lessonId) {
     clearTranscript();
     clearPartial();
+    clearTranslationPreview();
   }
   state.lessonId = lessonId;
 }
@@ -148,13 +246,25 @@ function setLocalTeacherCode(code = null) {
   renderLocalTeacherCode(false);
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+  }
+  if (typeof AbortController === "function") {
+    const controller = new AbortController();
+    const timerId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } finally {
+      clearTimeout(timerId);
+    }
+  }
+  return fetch(url, options);
+}
+
 async function refreshJoinInfo() {
   try {
-    const fetchOptions = { cache: "no-store" };
-    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
-      fetchOptions.signal = AbortSignal.timeout(12000);
-    }
-    const res = await fetch("/api/teacher-info", fetchOptions);
+    const res = await fetchWithTimeout("/api/teacher-info", { cache: "no-store" }, 12000);
     const info = await res.json();
     if (!res.ok) {
       throw new Error(res.status === 503 ? info.detail :
@@ -247,8 +357,38 @@ async function init() {
       setButtons();
     }
   });
-  el.pauseBtn.addEventListener("click", () => sendControl("pause"));
-  el.endBtn.addEventListener("click", () => sendControl("end"));
+  el.pauseBtn.addEventListener("click", () => {
+    setEndConfirming(false);
+    sendControl("pause");
+  });
+  el.endBtn.addEventListener("click", () => {
+    if (state.sessionState === "ended" && state.recordingSaveError) {
+      sendControl("end");
+      return;
+    }
+    if (state.sessionState === "live" || state.sessionState === "paused") {
+      setEndConfirming(!state.endConfirming);
+    }
+  });
+  el.endConfirmBtn?.addEventListener("click", () => {
+    setEndConfirming(false);
+    sendControl("end");
+  });
+  el.endCancelBtn?.addEventListener("click", () => setEndConfirming(false));
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && state.endConfirming) setEndConfirming(false);
+    });
+  }
+  if (typeof el.transcript?.addEventListener === "function") {
+    el.transcript.addEventListener(
+      "scroll",
+      () => {
+        state.transcriptFollowing = isTranscriptAtBottom();
+      },
+      { passive: true },
+    );
+  }
   el.recordToggle.addEventListener("change", () => {
     if (state.joined && state.ws.readyState === WebSocket.OPEN) {
       state.ws.send(JSON.stringify({ type: "recording", on: el.recordToggle.checked }));
@@ -284,6 +424,7 @@ function connect(code) {
     clearAudioQueue();
     state.ws = null;
     state.joined = false;
+    setEndConfirming(false);
     applyInferenceState("ready");
     setButtons();
     if (ev.code === 4000) {
@@ -314,6 +455,12 @@ function handleMessage(msg, ws, code) {
       state.joined = true;
       el.teacherCode.value = "";
       el.teacherJoinForm.hidden = true;
+      if (Array.isArray(msg.languages)) {
+        state.languageLabels.clear();
+        for (const item of msg.languages) {
+          if (item && item.code) state.languageLabels.set(item.code, item.label || item.code);
+        }
+      }
       maybeResetLesson(msg.lesson_id);
       if (msg.recording_save_error !== undefined) {
         applyRecordingSaveError(msg.recording_save_error);
@@ -346,13 +493,17 @@ function handleMessage(msg, ws, code) {
       li.textContent = `#${msg.seq} ${msg.ja}`;
       el.transcript.appendChild(li);
       while (el.transcript.children.length > 50) el.transcript.firstChild.remove();
-      el.transcript.scrollTop = el.transcript.scrollHeight;
+      scrollTranscriptIfFollowing();
       clearPartial(msg.turn_id); // 暫定行を確定カードで置き換える（#29）
       el.silenceWarning.hidden = true; // 発話が届いた＝マイクは生きている
       break;
     }
+    case "translation_preview":
+      recordTranslationPreview(msg);
+      break;
     case "turn.partial":
       showPartial(msg);
+      scrollTranscriptIfFollowing();
       break;
     case "speaking":
       // 発話が途切れた。確定しなかった partial（幻覚破棄など）が残らないようにする
@@ -381,6 +532,8 @@ function applyStats(msg) {
   el.statLangs.textContent = langs.length
     ? langs.map(([code, n]) => `${code}: ${n}`).join(" / ")
     : "—";
+  state.activeLangs = new Set(langs.filter(([, n]) => n > 0).map(([code]) => code));
+  renderTranslationPreview();
   el.statDelay.textContent = String(msg.median_delay_ms);
   el.delayCell.classList.toggle("slow", Boolean(msg.overloaded) || msg.median_delay_ms >= DELAY_NOTICE_MS);
   // 遅延の内訳（#30）。「音声待ち」と「処理中」は必ず分けて出す:
@@ -420,6 +573,9 @@ function applySessionState(s) {
   if (s === "ended") {
     microphone.release();
   }
+  if (s !== "live" && s !== "paused") {
+    setEndConfirming(false);
+  }
   setButtons();
 }
 
@@ -431,12 +587,14 @@ function setButtons() {
   el.startBtn.disabled = !connected || state.startPending || (s === "live" && !recoverMic);
   el.pauseBtn.disabled = !connected || s !== "live";
   el.endBtn.disabled = !connected || (s !== "live" && s !== "paused" && !state.recordingSaveError);
+  if (el.endBtn.disabled) setEndConfirming(false);
   el.recordToggle.disabled = !connected;
 }
 
 function clearRecordingSaveWarning() {
-  if (el.micStatus.textContent === state.recordingSaveError) {
-    el.micStatus.textContent = "";
+  if (el.recordingWarning) {
+    el.recordingWarning.textContent = "";
+    el.recordingWarning.hidden = true;
   }
 }
 
@@ -445,8 +603,12 @@ function applyRecordingSaveError(message) {
     clearRecordingSaveWarning();
     state.recordingSaveError = null;
   } else {
-    el.micStatus.textContent = `サーバーからの警告: ${message}`;
-    state.recordingSaveError = el.micStatus.textContent;
+    const text = `サーバーからの警告: ${message}`;
+    if (el.recordingWarning) {
+      el.recordingWarning.textContent = text;
+      el.recordingWarning.hidden = false;
+    }
+    state.recordingSaveError = text;
   }
 }
 
@@ -458,7 +620,7 @@ function sendControl(action) {
 }
 
 function resetMicMeter() {
-  if (el.micMeterBar?.style) el.micMeterBar.style.width = "0%";
+  if (el.micMeterBar?.style) el.micMeterBar.style.transform = "scaleX(0)";
   el.micMeterBar?.classList?.toggle?.("silent", true);
 }
 
@@ -468,8 +630,8 @@ function updateMicMeter(buffer) {
   for (let i = 0; i < samples.length; i++) sumSq += samples[i] * samples[i];
   const rms = Math.sqrt(sumSq / samples.length);
   const level = Math.min(1, rms / MIC_LEVEL_FULL_SCALE);
-  el.micMeterBar.style.width = `${(level * 100).toFixed(0)}%`;
-  el.micMeterBar.classList.toggle("silent", level < 0.02);
+  if (el.micMeterBar?.style) el.micMeterBar.style.transform = `scaleX(${level.toFixed(3)})`;
+  el.micMeterBar?.classList?.toggle?.("silent", level < 0.02);
 }
 
 const micNoticeSlots = { live: "", congestion: "", device: "" };
