@@ -46,8 +46,8 @@ def test_hymt_unsupported_lang_raises_before_model_load(tmp_path: Path):
     gguf = tmp_path / "dummy.gguf"
     gguf.write_bytes(b"")
     engine = HyMt2Engine(gguf)
-    with pytest.raises(ValueError, match="fr"):
-        engine.translate("こんにちは", "fr")
+    with pytest.raises(ValueError, match="xx"):
+        engine.translate("こんにちは", "xx")
 
 
 def test_missing_model_path_raises_with_guidance(tmp_path: Path):
@@ -144,7 +144,7 @@ def test_startup_model_file_errors_are_private(tmp_path, engine_name, incomplete
 
 @pytest.mark.parametrize("engine_name", ["hy-mt2", "nllb", "nllb-secret-engine"])
 def test_startup_configuration_errors_are_private(engine_name):
-    config = AppConfig(mt=MtConfig(engine=engine_name), languages=[Language(code="fr", label="French")])
+    config = AppConfig(mt=MtConfig(engine=engine_name), languages=[Language(code="xx", label="Unknown")])
     with pytest.raises(ValueError) as error:
         build_mt_engine(config)
     assert_private_output(str(error.value))
@@ -161,9 +161,9 @@ def test_direct_engine_errors_are_private(tmp_path, engine_class):
     path.write_bytes(b"stub")
     engine = engine_class(path) if engine_class is HyMt2Engine else engine_class(path, path)
     with pytest.raises(ValueError) as error:
-        engine.translate("こんにちは", "fr")
+        engine.translate("こんにちは", "xx")
     assert_private_output(str(error.value))
-    assert "fr" in str(error.value)
+    assert "xx" in str(error.value)
 
 
 def stub_translation_libraries(monkeypatch, *, metadata=None):

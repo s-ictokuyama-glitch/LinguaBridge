@@ -22,17 +22,13 @@ import math
 from pathlib import Path
 from typing import Any
 
+from server.hardware import MtOffload, select_llama_gpu_layers
 from server.mt.base import TranslationEngine
 from server.mt.glossary import glossary_digest
+from server.mt.languages import HYMT_LANG_LABELS
 from server.model_files import TRANSLATION_GUIDANCE, TranslationModelError
 
 logger = logging.getLogger("server.mt")
-
-# config の言語コード → プロンプトに書く言語名（モデルカードは英語名を指定）
-HYMT_LANG_LABELS: dict[str, str] = {
-    "en": "English",
-    "zh": "Simplified Chinese",
-}
 
 # サンプリング時のみ効くパラメータ（モデルカード推奨値）。貪欲では無視される
 TOP_P = 0.6
@@ -122,6 +118,12 @@ class HyMt2Engine(TranslationEngine):
         temperature: float = 0.0,
         max_tokens_cap: int = 512,
         glossary: tuple[str, ...] = (),
+        *,
+        lang_labels: dict[str, str] | None = None,
+        threads_batch: int | None = None,
+        n_batch: int = 512,
+        offload: MtOffload = "cpu",
+        n_gpu_layers: int = 0,
     ) -> None:
         if not gguf_path.exists():
             raise FileNotFoundError(
@@ -129,10 +131,18 @@ class HyMt2Engine(TranslationEngine):
             )
         self._gguf_path = gguf_path
         self._threads = threads
+        self._threads_batch = threads_batch if threads_batch is not None else threads
+        self._n_batch = n_batch
         self._temperature = temperature
         self._max_tokens_cap = max_tokens_cap
         self._glossary = tuple(glossary)
         self._glossary_hash = glossary_digest(self._glossary)
+        self._lang_labels: dict[str, str] = (
+            dict(lang_labels) if lang_labels is not None else dict(HYMT_LANG_LABELS)
+        )
+        self._offload: MtOffload = offload
+        self._n_gpu_layers = n_gpu_layers
+        self._active_gpu_layers = 0
         self._llm: Any = None
 
     @property
@@ -144,6 +154,18 @@ class HyMt2Engine(TranslationEngine):
         return self._glossary_hash
 
     @property
+    def active_device(self) -> str:
+        return "gpu" if self._active_gpu_layers != 0 else "cpu"
+
+    @property
+    def active_provider(self) -> str:
+        return self.active_device
+
+    @property
+    def active_gpu_layers(self) -> int:
+        return self._active_gpu_layers
+
+    @property
     def model_version(self) -> str:
         """モデルファイル名＋デコード設定＋用語ヒント識別子。"""
         decoding = "greedy" if self._temperature <= 0 else f"t{self._temperature:g}"
@@ -152,6 +174,30 @@ class HyMt2Engine(TranslationEngine):
             return f"{base}#g{self._glossary_hash}"
         return base
 
+    def _warmup_lang(self) -> str:
+        if "en" in self._lang_labels:
+            return "en"
+        return next(iter(self._lang_labels))
+
+    def _check_chat_template(self, llm: Any) -> None:
+        # チャットテンプレートがGGUFに無いと llama.cpp が別形式に暗黙フォールバックし
+        # 出力が壊れる。公式GGUFには埋め込み済み — 無ければ入手元を疑う
+        if "tokenizer.chat_template" not in (llm.metadata or {}):
+            raise TranslationModelError(
+                f"翻訳モデルの形式が不正です: models\n{TRANSLATION_GUIDANCE}"
+            )
+
+    def _load_llama(self, llama_cls: Any, *, gpu_layers: int) -> Any:
+        return llama_cls(
+            model_path=str(self._gguf_path),
+            n_ctx=2048,
+            n_threads=self._threads,
+            n_threads_batch=self._threads_batch,
+            n_batch=self._n_batch,
+            n_gpu_layers=gpu_layers,
+            verbose=False,
+        )
+
     def warmup(self) -> None:
         from llama_cpp import Llama
 
@@ -159,27 +205,41 @@ class HyMt2Engine(TranslationEngine):
             return  # 冪等: 背後warmupと遅延ロードの二重ロードを防ぐ
         logger.info("翻訳モデルを読み込み中")
         load_cpu_backends()
+        warmup_lang = self._warmup_lang()
+        gpu_layers = select_llama_gpu_layers(self._offload, self._n_gpu_layers)
+        if gpu_layers != 0:
+            try:
+                llm = self._load_llama(Llama, gpu_layers=gpu_layers)
+                self._check_chat_template(llm)
+                self._llm = llm
+                self._active_gpu_layers = gpu_layers
+                self.translate("こんにちは。", warmup_lang)  # ダミー推論（初回遅延対策）
+                logger.info("翻訳モデルの準備完了")
+                return
+            except TranslationModelError:
+                self._llm = None
+                self._active_gpu_layers = 0
+                raise
+            except Exception as exc:
+                logger.warning(
+                    "翻訳モデルの GPU オフロード初期化（層数=%d）に失敗したため CPU にフォールバックします: %s",
+                    gpu_layers,
+                    exc,
+                )
+                self._llm = None
+                self._active_gpu_layers = 0
         try:
-            llm = Llama(
-                model_path=str(self._gguf_path),
-                n_ctx=2048,
-                n_threads=self._threads,
-                verbose=False,
-            )
+            llm = self._load_llama(Llama, gpu_layers=0)
         except ValueError as exc:
             if not str(exc).startswith("Failed to load model from file:"):
                 raise
             raise TranslationModelError(
                 f"翻訳モデルの形式が不正です: models\n{TRANSLATION_GUIDANCE}"
             ) from None
-        # チャットテンプレートがGGUFに無いと llama.cpp が別形式に暗黙フォールバックし
-        # 出力が壊れる。公式GGUFには埋め込み済み — 無ければ入手元を疑う
-        if "tokenizer.chat_template" not in (llm.metadata or {}):
-            raise TranslationModelError(
-                f"翻訳モデルの形式が不正です: models\n{TRANSLATION_GUIDANCE}"
-            )
+        self._check_chat_template(llm)
         self._llm = llm
-        self.translate("こんにちは。", "en")  # ダミー推論（初回遅延対策）
+        self._active_gpu_layers = 0
+        self.translate("こんにちは。", warmup_lang)  # ダミー推論（初回遅延対策）
         logger.info("翻訳モデルの準備完了")
 
     def _count_input_tokens(self, text_ja: str) -> int:
@@ -196,7 +256,7 @@ class HyMt2Engine(TranslationEngine):
         target_lang: str,
         context: tuple[str, ...] = (),
     ) -> str:
-        label = HYMT_LANG_LABELS.get(target_lang)
+        label = self._lang_labels.get(target_lang)
         if label is None:
             raise ValueError(f"翻訳モデルが未対応の言語: {target_lang}")
         if self._llm is None:  # 通常は起動時 warmup 済み。直接利用時の保険
@@ -213,4 +273,4 @@ class HyMt2Engine(TranslationEngine):
         return str(response["choices"][0]["message"]["content"]).strip()
 
     def supported_languages(self) -> list[str]:
-        return list(HYMT_LANG_LABELS)
+        return list(self._lang_labels)

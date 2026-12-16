@@ -144,12 +144,22 @@ class ProcessInferenceRunner:
         self._close_task: asyncio.Task[None] | None = None
         self._request_id = 0
         self._ever_ready = False
+        self._unloaded = False
         self._repreparing = False
         self.on_state_change = on_state_change
 
     @property
     def repreparing(self) -> bool:
         return self._repreparing
+
+    @property
+    def has_live_process(self) -> bool:
+        generation = self._generation
+        return (
+            generation is not None
+            and generation.cleanup is None
+            and generation.process.is_alive()
+        )
 
     def _set_repreparing(self, value: bool) -> None:
         if self._repreparing == value:
@@ -202,12 +212,17 @@ class ProcessInferenceRunner:
     async def _get_generation(self) -> tuple[_Generation, float | None]:
         generation = self._generation
         recovery_started = None
-        if generation is not None and (
-            generation.cleanup is not None
-            or (generation.startup is not None and generation.startup.done() and not generation.process.is_alive())
-        ):
-            await asyncio.shield(self._retire(generation))
-            self._generation = None
+        if (
+            generation is not None
+            and (
+                generation.cleanup is not None
+                or (generation.startup is not None and generation.startup.done() and not generation.process.is_alive())
+            )
+        ) or self._unloaded:
+            if generation is not None:
+                await asyncio.shield(self._retire(generation))
+                self._generation = None
+            self._unloaded = False
             recovery_started = asyncio.get_running_loop().time()
         if self._closed:
             raise RuntimeError("inference runner stopped")
@@ -312,6 +327,28 @@ class ProcessInferenceRunner:
             if active is not None:
                 await finish_cleanup(self._retire(active))
             return InferenceFailed(error)
+
+    async def unload(self) -> bool:
+        """アイドル時のメモリ解放のため推論子プロセスを終了する。
+
+        `_ever_ready` を保持するため、次回利用時は自動で再起動して
+        `repreparing -> ready` を通知する。
+        """
+        if self._closed:
+            return False
+        async with self._gate:
+            if self._closed or self._generation is None:
+                return False
+            generation = self._generation
+            cleanup = self._retire(generation)
+            try:
+                await finish_cleanup(cleanup)
+            finally:
+                if self._generation is generation:
+                    self._generation = None
+                self._unloaded = True
+                self._set_repreparing(False)
+            return True
 
     async def aclose(self) -> None:
         self._closed = True

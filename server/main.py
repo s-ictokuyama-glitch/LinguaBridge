@@ -189,7 +189,7 @@ def create_app(
 
     @app.get("/api/config")
     async def api_config() -> dict:
-        return {"languages": [lang.model_dump() for lang in config.languages]}
+        return {"languages": [lang.model_dump(exclude={"prompt_name"}) for lang in config.languages]}
 
     @app.get("/api/teacher-info")
     def teacher_info(request: Request) -> JSONResponse:
@@ -202,7 +202,7 @@ def create_app(
         info: dict[str, object] = {
             "teacher_url": publication.teacher_url,
             "tls": publication.tls,
-            "languages": [lang.model_dump() for lang in config.languages],
+            "languages": [lang.model_dump(exclude={"prompt_name"}) for lang in config.languages],
             "cert_warning": publication.cert_warning,
         }
         if _is_local_peer(request):

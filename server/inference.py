@@ -93,5 +93,8 @@ class InferenceRunner:
         # 実行中のスレッドは中断できないので、その終了を待たない。
         self._executor.shutdown(wait=False, cancel_futures=True)
 
+    async def unload(self) -> bool:
+        return False
+
     async def aclose(self) -> None:
         self.stop()

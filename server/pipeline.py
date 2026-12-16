@@ -70,6 +70,13 @@ def _live_task_count() -> int:
         return 0
 
 
+async def _unload_runner(runner: Runner) -> bool:
+    unload = getattr(runner, "unload", None)
+    if callable(unload):
+        return bool(await unload())
+    return False
+
+
 class Pipeline:
     def __init__(
         self,
@@ -137,6 +144,10 @@ class Pipeline:
         self._tasks: list[asyncio.Task[None]] = []
         self._warmup_task: asyncio.Task[None] | None = None
         self._stop_task: asyncio.Task[None] | None = None
+        self._idle_unload_s = config.limits.idle_unload_s
+        self._idle_unload_task: asyncio.Task[None] | None = None
+        self._reprepare_task: asyncio.Task[None] | None = None
+        self._idle_unloaded = False
         self.ready = False  # モデルの事前ロード完了（/ready が 200 を返す条件）
         self._repreparing = False
         for runner in (self._asr_runner, self.captions._mt_runner):
@@ -210,6 +221,72 @@ class Pipeline:
         if not failed:
             self.ready = True
 
+    def cancel_idle_unload(self) -> None:
+        if self._idle_unload_task is not None:
+            self._idle_unload_task.cancel()
+            self._idle_unload_task = None
+
+    def schedule_idle_unload(self) -> None:
+        self.cancel_idle_unload()
+        if self._idle_unload_s <= 0 or self._stop_task is not None or self._accepting_audio:
+            return
+        self._idle_unload_task = asyncio.create_task(
+            self._idle_unload_after(self._idle_unload_s),
+            name="idle-unload",
+        )
+
+    async def _idle_unload_after(self, delay_s: float) -> None:
+        try:
+            await asyncio.sleep(delay_s)
+            if self._stop_task is not None or self._accepting_audio:
+                return
+            await self.drain(timeout=None, include_replays=False)
+            if self._stop_task is not None or self._accepting_audio:
+                return
+            await self.unload_inference()
+        except asyncio.CancelledError:
+            return
+        finally:
+            if self._idle_unload_task is asyncio.current_task():
+                self._idle_unload_task = None
+
+    async def unload_inference(self) -> bool:
+        results = await asyncio.gather(
+            _unload_runner(self._asr_runner),
+            _unload_runner(self.captions._mt_runner),
+        )
+        unloaded = any(results)
+        if unloaded:
+            self._idle_unloaded = True
+            logger.info("アイドル時間が経過したため推論プロセスを解放しました")
+        return unloaded
+
+    def ensure_ready(self) -> asyncio.Task[None] | None:
+        self.cancel_idle_unload()
+        if self._stop_task is not None or not self.ready or not self._idle_unloaded:
+            return None
+        if self._reprepare_task is None or self._reprepare_task.done():
+            self._reprepare_task = asyncio.create_task(self._run_reprepare(), name="reprepare")
+        return self._reprepare_task
+
+    async def _run_reprepare(self) -> None:
+        try:
+            outcomes = await asyncio.gather(
+                self._asr_runner.run(self._asr.warmup, timeout=None),
+                self.captions.warmup(),
+            )
+            if all(isinstance(outcome, InferenceSucceeded) for outcome in outcomes):
+                self._idle_unloaded = False
+            else:
+                for outcome in outcomes:
+                    if isinstance(outcome, InferenceFailed):
+                        logger.error("推論プロセスの再準備に失敗しました", exc_info=outcome.error)
+        except asyncio.CancelledError:
+            return
+        finally:
+            if self._reprepare_task is asyncio.current_task():
+                self._reprepare_task = None
+
     async def stop(self) -> None:
         if self._stop_task is None:
             self._stop_task = asyncio.create_task(self._stop())
@@ -228,10 +305,15 @@ class Pipeline:
             )
         if self._warmup_task is not None:
             self._warmup_task.cancel()
+        if self._idle_unload_task is not None:
+            self._idle_unload_task.cancel()
+        if self._reprepare_task is not None:
+            self._reprepare_task.cancel()
         for task in self._tasks:
             task.cancel()
         pending: list[asyncio.Task[None]] = [
-            *self._tasks, *([self._warmup_task] if self._warmup_task else [])
+            *self._tasks,
+            *(t for t in (self._warmup_task, self._idle_unload_task, self._reprepare_task) if t),
         ]
         outcomes = await asyncio.gather(
             self.captions.stop(), self._asr_runner.aclose(),
@@ -241,6 +323,9 @@ class Pipeline:
         self._vad_executor.shutdown(wait=True)
         self._tasks = []
         self._warmup_task = None
+        self._idle_unload_task = None
+        self._reprepare_task = None
+        self._idle_unloaded = False
         self.ready = False
         self._repreparing = False
         for outcome in outcomes:

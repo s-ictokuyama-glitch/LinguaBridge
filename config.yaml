@@ -20,6 +20,7 @@ asr:
     model: haas-ja-onecompression
     quantization: int8
     cpu_threads: 6
+    device: cpu                # "cpu" | "auto" | "dml" | "openvino"（利用不可・失敗時は自動でCPUへ）
   # 以下 model / compute_type は engine: faster-whisper のときだけ効く。
   # 判断ゲート①で確定（docs/bench/2026-07-07-bench.md）: kotoba はCPUではデコードに
   # 発話長によらず約6秒かかり予算超過のため、whisper 側の既定は small。
@@ -103,8 +104,12 @@ mt:
   hy_mt2:
     gguf_path: hy-mt2/Hy-MT2-1.8B-Q4_K_M.gguf
     threads: 4
+    threads_batch: null        # プロンプト評価用スレッド数（null = threads と同値）
+    n_batch: 512               # prefill バッチサイズ上限
     temperature: 0.0
     max_tokens_cap: 512    # 出力上限の頭打ち（#26 B-7）。実上限は入力長から算出される
+    offload: cpu               # "cpu" | "auto" | "gpu"（利用不可・失敗時は自動でCPUへ）
+    n_gpu_layers: 0            # offload が auto/gpu のときの GPU オフロード層数（0 = 自動全層）
   nllb: { model_dir: nllb-200-distilled-600M-ct2, tokenizer_dir: nllb-tokenizer, beam_size: 1 }
   # 発話をまたぐ翻訳キャッシュの上限件数（#26 B-4）。0 = 無効。
   # 「はい」「もう一度言います」のような繰り返しで Hy-MT2 を叩かない
@@ -141,6 +146,7 @@ limits:
   asr_timeout_s: 60          # 1発話のASR推論タイムアウト
   mt_timeout_s: 60           # 1件の翻訳のタイムアウト
   inference_startup_timeout_s: 120.0  # 子プロセス生成開始からモデル準備完了までの期限。環境に応じて調整
+  idle_unload_s: 0.0         # 授業終了後に推論子プロセスを解放してメモリを返す待機秒数（0 = 無効）
   allowed_origins: []        # 空 = 接続先と同一ホストのみ許可（Originなしは常に許可）
 
 recording:
