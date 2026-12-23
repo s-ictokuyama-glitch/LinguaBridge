@@ -260,7 +260,7 @@ def test_haas_onnx_offload_and_safe_cpu_fallback_on_init_error(tmp_path: Path, m
     calls: list[list[str]] = []
 
     class FakeDecoder:
-        def __init__(self, _paths, _threads, *, providers=None):
+        def __init__(self, _paths, _threads, *, providers=None, **_kwargs):
             requested = list(providers or [CPU_PROVIDER])
             calls.append(requested)
             self.active_provider = requested[0]
@@ -280,7 +280,7 @@ def test_haas_onnx_offload_and_safe_cpu_fallback_on_init_error(tmp_path: Path, m
     calls.clear()
 
     class FailingDmlDecoder:
-        def __init__(self, _paths, _threads, *, providers=None):
+        def __init__(self, _paths, _threads, *, providers=None, **_kwargs):
             requested = list(providers or [CPU_PROVIDER])
             calls.append(requested)
             if requested[0] != CPU_PROVIDER:

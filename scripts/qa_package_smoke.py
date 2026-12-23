@@ -1,0 +1,310 @@
+"""配布パッケージ展開後（またはポータブル配置）の実モデル＋実 WebSocket 配信スモーク検証（#276）。
+
+使い方:
+  # 展開済み配布パッケージを検証:
+  python scripts/qa_package_smoke.py --package-dir C:\\LinguaBridge --wav tests/fixtures/ja/03.wav
+
+  # 現在のコード＋実モデルから一時的なポータブル配置（app/ + data/）を作って検証:
+  python scripts/qa_package_smoke.py --stage-current --models-dir "%LOCALAPPDATA%/LinguaBridge/models"
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import wave
+from pathlib import Path
+
+import psutil
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.build_package import copy_code, plan_bundle, write_distribution_config  # noqa: E402
+from server.config import load_config  # noqa: E402
+from server.network import list_addresses  # noqa: E402
+
+
+def _free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _advertise_ip() -> str:
+    usable = [item.ip for item in list_addresses() if item.usable]
+    if not usable:
+        raise RuntimeError("稼働中のネットワークインターフェースが見つかりません")
+    return usable[0]
+
+
+def _default_wav() -> Path:
+    candidates = [
+        ROOT / "tests" / "fixtures" / "ja" / "03.wav",
+        ROOT.parent.parent / "tests" / "fixtures" / "ja" / "03.wav",
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    raise FileNotFoundError("tests/fixtures/ja/03.wav が見つかりません（--wav で指定してください）")
+
+
+def _read_wav_pcm16(path: Path) -> bytes:
+    with wave.open(str(path), "rb") as wf:
+        if wf.getnchannels() != 1 or wf.getsampwidth() != 2 or wf.getframerate() != 16000:
+            raise ValueError(f"16kHz mono PCM16 WAV が必要です: {path}")
+        return wf.readframes(wf.getnframes())
+
+
+def _wait_ready(base_url: str, proc: subprocess.Popen[bytes], timeout_s: float) -> dict:
+    deadline = time.monotonic() + timeout_s
+    last_status: int | str = "unreachable"
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"サーバーが準備完了前に終了しました（exit={proc.returncode}）")
+        try:
+            with urllib.request.urlopen(f"{base_url}/ready", timeout=3) as resp:
+                if resp.status == 200:
+                    return json.loads(resp.read().decode("utf-8"))
+                last_status = resp.status
+        except urllib.error.HTTPError as exc:
+            last_status = exc.code
+        except (OSError, urllib.error.URLError) as exc:
+            last_status = str(exc)
+        time.sleep(0.5)
+    raise TimeoutError(f"{timeout_s:.0f}秒以内に /ready が 200 になりませんでした（最後: {last_status}）")
+
+
+async def _run_live_ws_smoke(base_http: str, wav_path: Path, timeout_s: float = 90.0) -> dict:
+    import websockets
+
+    with urllib.request.urlopen(f"{base_http}/api/teacher-info", timeout=5) as resp:
+        teacher_info = json.loads(resp.read().decode("utf-8"))
+    teacher_code = teacher_info["teacher_code"]
+    ws_url = base_http.replace("http://", "ws://") + "/ws"
+
+    pcm = _read_wav_pcm16(wav_path) + bytes(16000 * 2 * 2)  # 末尾に 2 秒の無音を追加して Turn 確定
+    packet = 3200  # 100ms @ 16kHz PCM16
+
+    async with (
+        websockets.connect(ws_url, open_timeout=10) as teacher_ws,
+        websockets.connect(ws_url, open_timeout=10) as en_ws,
+        websockets.connect(ws_url, open_timeout=10) as zh_ws,
+    ):
+        await teacher_ws.send(json.dumps({"type": "join", "role": "teacher", "code": teacher_code}))
+        teacher_joined = json.loads(await asyncio.wait_for(teacher_ws.recv(), timeout=10))
+        if teacher_joined.get("type") != "joined":
+            raise RuntimeError(f"先生参加に失敗: {teacher_joined}")
+        join_code = teacher_joined["join_code"]
+
+        await en_ws.send(json.dumps({"type": "join", "role": "student", "code": join_code, "lang": "en"}))
+        await zh_ws.send(json.dumps({"type": "join", "role": "student", "code": join_code, "lang": "zh"}))
+        en_joined = json.loads(await asyncio.wait_for(en_ws.recv(), timeout=10))
+        zh_joined = json.loads(await asyncio.wait_for(zh_ws.recv(), timeout=10))
+        if en_joined.get("type") != "joined" or zh_joined.get("type") != "joined":
+            raise RuntimeError(f"生徒参加に失敗: en={en_joined}, zh={zh_joined}")
+
+        await teacher_ws.send(json.dumps({"type": "control", "action": "start"}))
+        t_start = time.monotonic()
+
+        async def collect(ws, want_type: str, target_count: int = 1) -> list[dict]:
+            found: list[dict] = []
+            deadline = time.monotonic() + timeout_s
+            while len(found) < target_count:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"{want_type} を {timeout_s:.0f}秒以内に受信できませんでした")
+                msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
+                if msg.get("type") == want_type:
+                    found.append(msg)
+            return found
+
+        teacher_task = asyncio.create_task(collect(teacher_ws, "asr_final", 1))
+        en_task = asyncio.create_task(collect(en_ws, "caption", 1))
+        zh_task = asyncio.create_task(collect(zh_ws, "caption", 1))
+
+        for offset in range(0, len(pcm), packet):
+            await teacher_ws.send(pcm[offset : offset + packet])
+            await asyncio.sleep(0.02)
+
+        finals, en_caps, zh_caps = await asyncio.gather(teacher_task, en_task, zh_task)
+        elapsed_ms = int((time.monotonic() - t_start) * 1000)
+        await teacher_ws.send(json.dumps({"type": "control", "action": "end"}))
+
+        if not finals[0].get("ja", "").strip():
+            raise RuntimeError(f"ASR 結果が空です: {finals[0]}")
+        if not en_caps[0].get("text", "").strip() or en_caps[0].get("untranslated"):
+            raise RuntimeError(f"en 翻訳が失敗しました: {en_caps[0]}")
+        if not zh_caps[0].get("text", "").strip() or zh_caps[0].get("untranslated"):
+            raise RuntimeError(f"zh 翻訳が失敗しました: {zh_caps[0]}")
+
+        return {
+            "elapsed_ms": elapsed_ms,
+            "asr_final": finals[0],
+            "en_caption": en_caps[0],
+            "zh_caption": zh_caps[0],
+        }
+
+
+def _stage_portable_package(stage_root: Path, models_dir: Path) -> tuple[Path, Path]:
+    app = stage_root / "app"
+    data = stage_root / "data"
+    app.mkdir(parents=True)
+    data.mkdir(parents=True)
+
+    plan = plan_bundle(ROOT / "config.yaml", models_dir=models_dir)
+    copy_code(app, stage_root)
+    write_distribution_config(plan, app / "config.yaml")
+
+    # モデルは大容量のためコピーせず設定ファイル経由で実モデルディレクトリを指す
+    override = data / "config.yaml"
+    override.write_text(
+        f'models:\n  dir: "{models_dir.as_posix()}"\n',
+        encoding="utf-8",
+    )
+    return app, data
+
+
+def run_smoke(
+    *,
+    package_dir: Path | None,
+    stage_current: bool,
+    models_dir: Path | None,
+    wav_path: Path,
+    ready_timeout_s: float = 180.0,
+) -> dict:
+    with tempfile.TemporaryDirectory(prefix="lb-pkg-smoke-") as temp:
+        tmp = Path(temp)
+        if stage_current:
+            resolved_models = (
+                models_dir.resolve()
+                if models_dir is not None
+                else load_config(ROOT / "config.yaml").models.resolved_dir
+            )
+            app, data = _stage_portable_package(tmp / "pkg", resolved_models)
+            python_exe = Path(sys.executable)
+            mode = "staged-portable"
+        else:
+            assert package_dir is not None
+            app = package_dir / "app"
+            python_exe = app / "python" / "python.exe"
+            if not python_exe.is_file():
+                raise FileNotFoundError(f"配布パッケージの Python がありません: {python_exe}")
+            data = tmp / "data"
+            data.mkdir()
+            mode = "distribution-package"
+
+        if not (app / "config.yaml").is_file() or not (app / "server" / "main.py").is_file():
+            raise FileNotFoundError(f"app 領域の構成が不完全です: {app}")
+
+        http_port, https_port = _free_port(), _free_port()
+        override = data / "config.yaml"
+        existing_override = override.read_text(encoding="utf-8") if override.is_file() else ""
+        override.write_text(
+            existing_override
+            + f"\nserver:\n  http_port: {http_port}\n  https_port: {https_port}\n  auto_cert: false\n",
+            encoding="utf-8",
+        )
+
+        log_path = tmp / "server.log"
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+        if stage_current:
+            env["PYTHONPATH"] = str(app)
+
+        with log_path.open("wb") as log_file:
+            proc = subprocess.Popen(
+                [
+                    str(python_exe),
+                    "-B",
+                    "-m",
+                    "server.main",
+                    "--config",
+                    str(app / "config.yaml"),
+                    "--config-override",
+                    str(override),
+                    "--data-root",
+                    str(data),
+                    "--advertise-ip",
+                    _advertise_ip(),
+                ],
+                cwd=str(app),
+                env=env,
+                stdout=log_file,
+                stderr=subprocess.STDOUT,
+                creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
+            )
+            try:
+                base_http = f"http://127.0.0.1:{http_port}"
+                ready_body = _wait_ready(base_http, proc, ready_timeout_s)
+                live = asyncio.run(_run_live_ws_smoke(base_http, wav_path))
+            except Exception as exc:
+                log_file.flush()
+                tail = log_path.read_text(encoding="utf-8", errors="replace")[-3000:]
+                raise RuntimeError(f"{exc}\n--- server.log ---\n{tail}") from exc
+            finally:
+                children: list[psutil.Process] = []
+                try:
+                    children = psutil.Process(proc.pid).children(recursive=True)
+                except psutil.NoSuchProcess:
+                    pass
+                proc.terminate()
+                try:
+                    proc.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=15)
+                _, alive = psutil.wait_procs(children, timeout=15)
+                for child in alive:
+                    try:
+                        child.kill()
+                    except psutil.Error:
+                        pass
+                _, lingering = psutil.wait_procs(alive, timeout=10)
+
+        return {
+            "status": "PASS" if not lingering else "FAIL",
+            "mode": mode,
+            "wav": str(wav_path),
+            "ready": ready_body,
+            "live": live,
+            "lingering_children": [p.pid for p in lingering],
+            "app_data_separated": app.resolve() != data.resolve(),
+        }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--package-dir", type=Path, help="展開済み配布パッケージのルートフォルダ")
+    source.add_argument("--stage-current", action="store_true", help="現在のコードから一時ポータブル配置を作成して検証")
+    parser.add_argument("--models-dir", type=Path, default=None, help="実モデルディレクトリ（--stage-current 時）")
+    parser.add_argument("--wav", type=Path, default=None, help="16kHz mono PCM16 日本語テスト音声 WAV")
+    parser.add_argument("--json", type=Path, default=None, help="結果 JSON の出力先")
+    args = parser.parse_args()
+
+    wav_path = args.wav.resolve() if args.wav else _default_wav()
+    report = run_smoke(
+        package_dir=args.package_dir.resolve() if args.package_dir else None,
+        stage_current=args.stage_current,
+        models_dir=args.models_dir,
+        wav_path=wav_path,
+    )
+    rendered = json.dumps(report, ensure_ascii=False, indent=2)
+    if args.json:
+        args.json.parent.mkdir(parents=True, exist_ok=True)
+        args.json.write_text(rendered + "\n", encoding="utf-8")
+    print(rendered)
+    return 0 if report["status"] == "PASS" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

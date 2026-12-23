@@ -218,7 +218,7 @@ async def run_case(browser, case, web_dir, real, models, inputs):
     async with AsyncExitStack() as stack:
         stack.enter_context(patch("server.network.list_addresses", return_value=[nic]))
         stack.enter_context(patch("server.main.WEB_DIR", web_dir))
-        app = create_app(config, Publication(config.server), **engines)
+        app = create_app(config, Publication(config.server, auto_cert=False), **engines)
         listeners = await stack.enter_async_context(start_listeners(
             app, [ListenerSpec("127.0.0.1", 0, lifespan=True)], install_signals=False,
             before_shutdown=app.state.lesson.shutdown))
@@ -264,7 +264,7 @@ async def mutations(browser, baseline):
          'el.startBtn.disabled = ', 'el.startBtn.disabled = s === "paused" || ',
          {"resume_state", "first_captions", "following_captions"}),
         ("lost_third_card", ("socket", "live", "running"), "student.js",
-         '  card.dataset.seq = msg.seq;', '  if (msg.seq === 3 && msg.lang === "zh") return;\n  card.dataset.seq = msg.seq;',
+         '  card.dataset.seq = String(msg.seq);', '  if (msg.seq === 3 && msg.lang === "zh") return;\n  card.dataset.seq = String(msg.seq);',
          {"following_captions"}),
         ("resume_manual_pause", ("reload", "paused", "running"), "teacher.js",
          '      applySessionState(msg.session_state);',

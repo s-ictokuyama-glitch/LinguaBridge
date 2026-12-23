@@ -1673,6 +1673,9 @@ def test_import_witness_rehashes_same_size_file_after_mtime_restore(
     original_six = evidence._snapshot_path_revision(imported)[1]
     original_stat = imported.stat()
 
+    import time
+
+    time.sleep(0.05)
     imported.write_bytes(b"loaded-state-B")
     os.utime(imported, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
     imported.write_bytes(b"loaded-state-A")

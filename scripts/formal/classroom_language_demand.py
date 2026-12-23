@@ -239,15 +239,26 @@ async def exercise(config, case, models=None):
             await wait_for_cut()
             await deliver()
             after = await students.change(case.after, "change")
-            demand = [case.languages(case.after if case.cut == "asr" else case.before)]
             if case.cut == "asr":
+                demand = [case.languages(case.after)]
+                students.expect(after, 1)
+            elif case.cut == "mt0":
+                # mt0 pauses before sending the first language: catch_up_inflight
+                # adds any newly joined language, and all current students receive seq 1.
+                demand = [case.languages(case.before) | case.languages(case.after)]
                 students.expect(after, 1)
             else:
-                # mt1 changes attendance after one language was sent. The other
-                # language still goes only to surviving original connections.
-                sent_lang = requested[0][1] if case.cut == "mt1" else None
-                students.expect({s: key for s, key in before.items()
-                                 if LANG[case.seats[s]] == sent_lang or s in after}, 1)
+                # mt1 changes attendance after the first language was already sent.
+                # Surviving/new students of the still-pending language receive seq 1,
+                # while before-students of sent_lang already received it before change.
+                demand = [case.languages(case.before)]
+                sent_lang = requested[0][1]
+                expected_members = {
+                    s: key for s, key in before.items() if LANG[case.seats[s]] == sent_lang
+                } | {
+                    s: key for s, key in after.items() if LANG[case.seats[s]] != sent_lang
+                }
+                students.expect(expected_members, 1)
             release.set()
             await drain()
             verify(demand)

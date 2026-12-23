@@ -55,8 +55,9 @@ class Classroom(LessonCase):
 
         def observe_send(client, payload, **options):
             accepted = send(client, payload, **options)
-            if accepted and payload["type"] == "caption" and payload["lang"] != client.ws.selected:
-                self.wrong_language.append((client.ws.selected, payload))
+            data = payload.payload if hasattr(payload, "payload") else payload
+            if accepted and data["type"] == "caption" and data["lang"] != client.ws.selected:
+                self.wrong_language.append((client.ws.selected, data))
             return accepted
 
         self.roster.send = observe_send
@@ -367,11 +368,11 @@ MUTATIONS = (
      "missing = self.history.since(last_seq)",
      "missing = [] if last_seq else self.history.since(last_seq)"),
     ("stale_refresh", "selected_language", "refresh", "server/caption_delivery.py",
-     "            if self._history_refreshes.get(client_id) is not refresh:\n                return",
+     "            if epoch != self._lesson_epoch or self._history_refreshes.get(client_id) is not refresh:\n                return",
      "            if False:\n                return"),
     ("corrupt_final_text", "morph_turns", "backpressure", "server/caption_history.py",
-     "Utterance(self._seq, t_start, t_end, text_ja, asr_ms, segments=segments)",
-     "Utterance(self._seq, t_start, t_end, 'broken', asr_ms, segments=segments)"),
+     "            text_ja,\n            asr_ms,",
+     "            'broken',\n            asr_ms,"),
     ("unbounded_history", "retained_state_bound", "sustained", "server/caption_history.py",
      "deque(maxlen=maxlen)", "deque()"),
     ("late_boundary", "sustained_deadline", "sustained", "server/audio/vad.py",

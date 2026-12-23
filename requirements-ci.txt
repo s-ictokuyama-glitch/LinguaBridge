@@ -1,0 +1,17 @@
+# GitHub Actions CI 用（単体・不変条件テスト / 型検査 / 軽量有界検証）
+# 実モデル推論エンジン（llama-cpp-python のソースビルド・任意切替エンジン）を除いた最小構成
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+PyYAML>=6.0
+huggingface_hub>=0.23
+numpy>=1.26
+onnxruntime>=1.20.0
+cryptography>=42
+psutil>=5.9
+pytest>=8.0
+pytest-timeout>=2.3
+httpx>=0.27
+mypy>=1.10
+types-PyYAML
+pefile>=2023.2

@@ -1,0 +1,12 @@
+# 任意切替エンジンの追加依存（標準配布パッケージには含めない）
+# 必要に応じて以下で導入する:
+#   .venv\Scripts\pip install -r requirements-optional-engines.txt
+#
+# [ライセンス注意]
+# NLLB-200（mt.engine: nllb）のモデルおよびトークナイザは CC-BY-NC 4.0（非商用限定）です。
+# 学校の授業利用は非商用の想定ですが、商用利用には使用しないでください。
+
+sherpa-onnx>=1.13         # ReazonSpeech K2 v2 / Haas-sherpa 切替用（Apache-2.0）
+faster-whisper>=1.2       # Kotoba / Whisper small 切替用（MIT / Apache-2.0、ctranslate2 を含む）
+transformers>=4.40        # NLLB トークナイザ用（CC-BY-NC 4.0 非商用モデル向け、torch 不要）
+sentencepiece>=0.2        # NLLB トークナイザ用（CC-BY-NC 4.0 非商用モデル向け）

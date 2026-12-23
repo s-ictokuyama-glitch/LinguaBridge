@@ -186,7 +186,8 @@ class TestBlankPenalty:
             SherpaOnnxEngine(make_model_dir(tmp_path), blank_penalty=-0.1)
 
     def test_penalty_reaches_the_recognizer(self, tmp_path: Path, monkeypatch) -> None:
-        import sherpa_onnx
+        import sys
+        import types
 
         seen: dict = {}
 
@@ -194,7 +195,9 @@ class TestBlankPenalty:
             seen.update(kwargs)
             return _FakeRecognizer({}, text="")
 
-        monkeypatch.setattr(sherpa_onnx.OfflineRecognizer, "from_transducer", fake_from_transducer)
+        fake_module = types.ModuleType("sherpa_onnx")
+        fake_module.OfflineRecognizer = types.SimpleNamespace(from_transducer=fake_from_transducer)  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "sherpa_onnx", fake_module)
         SherpaOnnxEngine(make_model_dir(tmp_path), blank_penalty=1.5).warmup()
         assert seen["blank_penalty"] == 1.5
 

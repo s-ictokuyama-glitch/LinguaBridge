@@ -127,8 +127,8 @@ class HaasSherpaConfig(BaseModel):
 
 class HaasOnnxConfig(BaseModel):
     model: str = "haas-ja-onecompression"
-    quantization: Literal["int4", "int8"] = "int4"
-    cpu_threads: int | None = Field(default=None, ge=0)
+    quantization: Literal["int4", "int8"] = "int8"
+    cpu_threads: int | None = Field(default=6, ge=0)
     device: Literal["cpu", "auto", "dml", "openvino"] = "cpu"
     hotwords_file: str | None = None
     hotwords_score: float = Field(default=3.0, ge=0.0, allow_inf_nan=False)
@@ -138,8 +138,8 @@ class HaasOnnxConfig(BaseModel):
 
 
 class AsrConfig(BaseModel):
-    engine: str = "faster-whisper"
-    # models.dir 配下のディレクトリ名。既定はベンチ確定値（docs/bench/2026-07-07-bench.md）
+    engine: str = "haas-onnx"
+    # models.dir 配下のディレクトリ名。faster-whisper 切替時の既定値（docs/bench/2026-07-07-bench.md）
     model: str = "faster-whisper-small"
     compute_type: str = "int8"
     language: str = "ja"
@@ -171,6 +171,13 @@ class VadConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_continue_threshold(self) -> VadConfig:
+        if (
+            self.continue_threshold is None
+            and "continue_threshold" not in self.model_fields_set
+            and self.engine == "silero"
+            and self.threshold >= 0.35
+        ):
+            self.continue_threshold = 0.35
         if self.continue_threshold is None:
             return self
         if self.engine == "silero" and self.continue_threshold > 1.0:

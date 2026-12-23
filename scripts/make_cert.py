@@ -201,7 +201,15 @@ def main() -> int:
     try:
         import cryptography  # noqa: F401
     except ImportError:
-        print("cryptography が必要です: .venv\\Scripts\\pip install cryptography")
+        from server.launch_commands import is_distribution_mode
+
+        if is_distribution_mode():
+            print(
+                "cryptography が見つかりません。配布パッケージの app フォルダを展開し直してください"
+                "（data フォルダはそのまま残します）。"
+            )
+        else:
+            print("cryptography が必要です: .venv\\Scripts\\pip install cryptography")
         return 1
 
     config = load_config(args.config, override=args.config_override, data_root=args.data_root)

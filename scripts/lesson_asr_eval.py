@@ -62,6 +62,16 @@ def outside_repo(path: Path) -> Path:
 
 
 def load_audio(path: Path) -> np.ndarray:
+    if path.suffix.lower() == ".wav":
+        import wave
+
+        with wave.open(str(path), "rb") as stream:
+            if (
+                stream.getnchannels() == 1
+                and stream.getsampwidth() == 2
+                and stream.getframerate() == SAMPLE_RATE
+            ):
+                return np.frombuffer(stream.readframes(stream.getnframes()), dtype="<i2").copy()
     from faster_whisper import decode_audio  # PyAV 経由で mp4 も読める
 
     audio = decode_audio(str(path), sampling_rate=SAMPLE_RATE)

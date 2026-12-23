@@ -168,8 +168,22 @@ async def inspect(config, schedules, controls=()):
         pipeline = Pipeline(roster, config, asr, Translation(), asr_runner=ImmediateRunner(),
                             mt_runner=ImmediateRunner())
     lesson = Lesson(pipeline, config, join_code="1234", teacher_code="123456")
+    loop = asyncio.get_running_loop()
+    real_run_in_executor = loop.run_in_executor
+
+    def deterministic_vad_executor(executor, func, *args):
+        if executor is pipeline._vad_executor:
+            fut = loop.create_future()
+            try:
+                fut.set_result(func(*args))
+            except BaseException as exc:
+                fut.set_exception(exc)
+            return fut
+        return real_run_in_executor(executor, func, *args)
+
     results = []
     with clock_scope(clock):
+        loop.run_in_executor = deterministic_vad_executor  # type: ignore[method-assign]
         try:
             await pipeline.start()
             await callbacks()
@@ -185,6 +199,7 @@ async def inspect(config, schedules, controls=()):
             require("connections", [None] * 3, [s.closed for s in (teacher, *students.values())], ["end"])
             return results
         finally:
+            loop.run_in_executor = real_run_in_executor  # type: ignore[method-assign]
             await pipeline.stop()
 
 

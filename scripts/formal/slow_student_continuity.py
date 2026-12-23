@@ -378,7 +378,7 @@ async def check(depth=4, only_witness=None, seconds=3000, bounded_only=False, on
 MUTATIONS = (
     ("await_each_socket", "slow_isolation", "error", "server/caption_delivery.py",
      "                    if self.roster.send(client, captions[selected]):",
-     "                    await client.ws.send_json(captions[selected])\n                    if True:"),
+     "                    await client.ws.send_json(captions[selected].payload)\n                    if True:"),
     ("wrong_translation", "bilingual_delivery", "error", "server/caption_delivery.py",
      "text=translation.text,", "text='broken',"),
     ("unbounded_send_queue", "send_queue_bound", "overflow", "server/delivery.py",

@@ -15,7 +15,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from server.config import AppConfig, Language, ModelsConfig, MtConfig
+from server.config import AppConfig, AsrConfig, Language, ModelsConfig, MtConfig
 from server.engines import build_asr_engine, build_mt_engine
 from server.mt.hymt_engine import HYMT_LANG_LABELS, HyMt2Engine, build_prompt
 from server.mt.nllb_engine import NLLB_LANG_CODES, NllbEngine
@@ -266,7 +266,7 @@ def test_unexpected_library_errors_keep_the_original_exception(tmp_path, monkeyp
 
 @pytest.mark.parametrize("incomplete", [False, True])
 def test_asr_model_errors_keep_the_full_path_and_guidance(tmp_path, incomplete):
-    config = AppConfig(models=ModelsConfig(dir=str(tmp_path)))
+    config = AppConfig(asr=AsrConfig(engine="faster-whisper"), models=ModelsConfig(dir=str(tmp_path)))
     path = config.models.resolve(config.asr.model)
     if incomplete:
         path.mkdir()

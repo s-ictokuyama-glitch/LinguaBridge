@@ -12,3 +12,31 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - run: python3 -m unittest discover -s tests/unit -p test_architecture.py
       - run: python3 -m unittest discover -s tests/unit -p test_repo_contracts.py
+      - run: python3 scripts/check_markdown_links.py
+      - run: python3 scripts/formal/run.py --check
+
+  tests-and-typecheck:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Set school local timezone (JST)
+        run: tzutil /s "Tokyo Standard Time"
+      - name: Create venv and install CI dependencies
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements-ci.txt
+      - name: Unit and invariant tests
+        run: .venv\Scripts\python.exe -m pytest tests/unit tests/invariants
+      - name: Frontend Node tests
+        shell: bash
+        run: node --test tests/*.cjs
+      - name: Static type check (mypy)
+        run: .venv\Scripts\python.exe -m mypy
+      - name: Lightweight formal verification
+        run: .venv\Scripts\python.exe scripts/formal/run.py --name vad-segmentation turn-assembly teacher-microphone school-access --run
