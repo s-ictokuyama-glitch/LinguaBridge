@@ -1530,6 +1530,8 @@ def hash_field_sources(root: Path = ROOT) -> FieldSourceHashSnapshot:
             root, lambda: field_source_files(root)
         )
     except (EvidenceManifestError, OSError) as exc:
+        if isinstance(exc.__cause__, FieldEvidenceError):
+            raise exc.__cause__
         raise FieldEvidenceError(f"cannot snapshot field source set: {exc}") from exc
     directories_after = _field_source_directory_revisions(root)
     if directories_before != directories_after:
