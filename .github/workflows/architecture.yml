@@ -25,14 +25,18 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
-      - name: Install CI dependencies
-        run: python -m pip install --disable-pip-version-check -r requirements-ci.txt
+      - name: Set school local timezone (JST)
+        run: tzutil /s "Tokyo Standard Time"
+      - name: Create venv and install CI dependencies
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements-ci.txt
       - name: Unit and invariant tests
-        run: python -m pytest tests/unit tests/invariants
+        run: .venv\Scripts\python.exe -m pytest tests/unit tests/invariants
       - name: Frontend Node tests
         shell: bash
         run: node --test tests/*.cjs
       - name: Static type check (mypy)
-        run: python -m mypy
+        run: .venv\Scripts\python.exe -m mypy
       - name: Lightweight formal verification
-        run: python scripts/formal/run.py --name vad-segmentation turn-assembly teacher-microphone school-access --run
+        run: .venv\Scripts\python.exe scripts/formal/run.py --name vad-segmentation turn-assembly teacher-microphone school-access --run

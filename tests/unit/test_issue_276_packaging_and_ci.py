@@ -246,5 +246,5 @@ def test_ci_workflow_preserves_server_imports_and_runs_full_checks():
     test_steps = "\n".join(step.get("run", "") for step in jobs["tests-and-typecheck"]["steps"])
     assert "pytest tests/unit tests/invariants" in test_steps
     assert "node --test tests/*.cjs" in test_steps
-    assert "python -m mypy" in test_steps
+    assert "-m mypy" in test_steps
     assert "scripts/formal/run.py --name" in test_steps
