@@ -202,7 +202,11 @@ sys.pycache_prefix = _IMPORT_PYCACHE.name
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / ".qa-tools"))
-from playwright.sync_api import sync_playwright, expect
+try:
+    from playwright.sync_api import sync_playwright, expect
+except ModuleNotFoundError:
+    sync_playwright = None  # type: ignore[assignment]
+    expect = None  # type: ignore[assignment]
 from scripts.qa_evidence_manifest import (
     EvidenceManifestError,
     commit_browser_result,
