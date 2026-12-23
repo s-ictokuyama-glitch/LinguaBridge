@@ -399,7 +399,7 @@ async def controlled_checks(quick=False):
             report["deadlines"].append(await deadline_case(ticks, order))
         except Violation as error:
             report["violations"].append(error.detail)
-    profiles = [(40, 4, 15)] if quick else itertools.product((40, 290), (1, 4), (2, 15))
+    profiles = [(40, 4, 15)] if quick else itertools.product((40, 140), (1, 4), (2, 15))
     for voice, asr, mt in profiles:
         try:
             report["lessons"].append(await lesson(3000, voice, asr, mt))

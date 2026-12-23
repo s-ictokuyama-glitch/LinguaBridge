@@ -65,7 +65,21 @@ EMBED_PYTHON_SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63
 VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 
 SPECS_BY_NAME = {spec.name: spec for spec in SPECS}
-NATIVE_MODULES = ("sherpa_onnx", "llama_cpp", "ctranslate2", "onnxruntime")
+CORE_NATIVE_MODULES = ("llama_cpp", "onnxruntime")
+NATIVE_MODULES = CORE_NATIVE_MODULES
+OPTIONAL_MODEL_PACKAGES: dict[str, tuple[str, ...]] = {
+    "reazonspeech": ("sherpa-onnx",),
+    "kotoba": ("faster-whisper",),
+    "whisper-small": ("faster-whisper",),
+    "nllb": ("ctranslate2", "transformers", "sentencepiece"),
+    "nllb-tokenizer": ("transformers", "sentencepiece"),
+}
+OPTIONAL_MODEL_NATIVE_MODULES: dict[str, tuple[str, ...]] = {
+    "reazonspeech": ("sherpa_onnx",),
+    "kotoba": ("ctranslate2",),
+    "whisper-small": ("ctranslate2",),
+    "nllb": ("ctranslate2",),
+}
 
 # 依存先として許す Windows 標準のDLL。まっさらな Windows 11 にあるものだけを並べる。
 # 未知の依存でビルドが止まったら、それが本当に Windows 標準か確かめてから足すこと
@@ -429,12 +443,49 @@ def _inspect_bundle(
                                      sort_keys=False), tuple(models))
 
 
+def required_optional_packages(plan: BundlePlan) -> tuple[str, ...]:
+    """同梱計画に含まれる任意エンジン用 pip パッケージ一覧（重複排除・順序安定）。"""
+    packages: list[str] = []
+    for model in plan.models:
+        for pkg in OPTIONAL_MODEL_PACKAGES.get(model.spec.name, ()):
+            if pkg not in packages:
+                packages.append(pkg)
+    return tuple(packages)
+
+
+def required_native_modules(plan: BundlePlan) -> tuple[str, ...]:
+    """同梱計画で import 検証すべきネイティブモジュール一覧。"""
+    modules: list[str] = list(CORE_NATIVE_MODULES)
+    for model in plan.models:
+        for mod in OPTIONAL_MODEL_NATIVE_MODULES.get(model.spec.name, ()):
+            if mod not in modules:
+                modules.append(mod)
+    return tuple(modules)
+
+
+def non_commercial_models(plan: BundlePlan) -> tuple[str, ...]:
+    """非商用ライセンス（CC-BY-NC 等）のモデル名一覧。"""
+    return tuple(
+        model.spec.name for model in plan.models
+        if "NC" in model.spec.license.upper().split("-")
+    )
+
+
 def render_plan(plan: BundlePlan) -> str:
     lines = []
     for model in plan.models:
         size = sum(file.bytes for file in model.files)
         lines.append(f"{model.spec.name}: {size} bytes ({', '.join(model.required_by)})")
         lines.extend(f"  {file.relative}: {file.bytes} bytes <- {file.source}" for file in model.files)
+    optional = required_optional_packages(plan)
+    if optional:
+        lines.append(f"任意エンジン追加パッケージ: {', '.join(optional)}")
+    nc_models = non_commercial_models(plan)
+    if nc_models:
+        lines.append(
+            f"[注意] 非商用ライセンス（CC-BY-NC 4.0）のモデルを含みます: {', '.join(nc_models)}。"
+            "商用利用には使用しないでください。"
+        )
     lines.append(f"モデルpayload合計: {plan.total_bytes} bytes（ZIP全体の容量ではありません）")
     return "\n".join(lines)
 
@@ -694,18 +745,30 @@ def build_llama_cpp_wheel(cache: Path, version: str) -> Path:
     return built[0]
 
 
-def install_dependencies(site_packages: Path, work_dir: Path, frozen: str, llama_wheel: Path) -> None:
+def install_dependencies(
+    site_packages: Path,
+    work_dir: Path,
+    frozen: str,
+    llama_wheel: Path,
+    *,
+    optional_packages: Iterable[str] = (),
+) -> None:
     # 開発機の Python（3.12・win_amd64）の pip で、同じ ABI の wheel だけを同梱先に入れる。
     # 版は開発機の .venv に入っているもの（テストを通した版）に揃える。
+    # 標準構成では requirements.txt のみ同梱し、未使用エンジン・非商用 NLLB 依存は除外する。
     # llama-cpp-python だけは、同じ版をソースからビルドした wheel を渡す（#52）
     constraints = work_dir / "constraints.txt"
     constraints.write_text(frozen, encoding="utf-8")
-    _run(
-        [sys.executable, "-m", "pip", "install", "--target", str(site_packages),
-         "--only-binary=:all:", "--no-warn-script-location", "--disable-pip-version-check",
-         "-r", str(ROOT / "requirements.txt"), "-c", str(constraints), str(llama_wheel)],
-        "依存パッケージの同梱",
-    )
+    extras = tuple(optional_packages)
+    for pkg in extras:
+        pinned_version(frozen, pkg)
+    cmd = [
+        sys.executable, "-m", "pip", "install", "--target", str(site_packages),
+        "--only-binary=:all:", "--no-warn-script-location", "--disable-pip-version-check",
+        "-r", str(ROOT / "requirements.txt"), "-c", str(constraints), str(llama_wheel),
+        *extras,
+    ]
+    _run(cmd, "依存パッケージの同梱")
     # --target では wheel のデータ領域・コンソールスクリプトが site-packages\bin に落ちる。
     # 読み込まれない（llama_cpp は llama_cpp\lib の DLL を使う）うえ、llama.cpp の CLI 用
     # llama-common.dll は同梱しない OpenSSL に依存するので運ばない
@@ -795,6 +858,8 @@ def write_version(app: Path, built_at: datetime, commit: str, dirty: bool, plan:
         "dirty": dirty,  # 未コミットの変更を含んだビルドか
         "python": EMBED_PYTHON_VERSION,
         "models": [model.spec.name for model in plan.models],
+        "optional_packages": list(required_optional_packages(plan)),
+        "non_commercial_models": list(non_commercial_models(plan)),
         "model_bytes": plan.total_bytes,
         "config_sha256": hashlib.sha256(plan.config_yaml.encode("utf-8")).hexdigest(),
     }
@@ -845,13 +910,14 @@ def _clean_env() -> dict[str, str]:
     return {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
 
 
-def verify_native_modules(python: Path) -> None:
+def verify_native_modules(python: Path, modules: Iterable[str] = CORE_NATIVE_MODULES) -> None:
+    module_list = tuple(modules)
     _run(
-        [str(python), "-B", "-c", f"import {', '.join(NATIVE_MODULES)}"],
-        f"同梱の Python での import（{', '.join(NATIVE_MODULES)}）",
+        [str(python), "-B", "-c", f"import {', '.join(module_list)}"],
+        f"同梱の Python での import（{', '.join(module_list)}）",
         env=_clean_env(),
     )
-    print(f"import: {', '.join(NATIVE_MODULES)}")
+    print(f"import: {', '.join(module_list)}")
 
 
 def verify_llama_cpp(app: Path, python: Path) -> None:
@@ -1038,7 +1104,17 @@ def build(work_dir: Path, out_dir: Path, plan: BundlePlan) -> Path:
     _step(f"埋め込み版 Python {EMBED_PYTHON_VERSION}")
     python = install_embedded_python(cache, app / "python")
     _step("依存パッケージ")
-    install_dependencies(app / "python" / "Lib" / "site-packages", work_dir, frozen, llama_wheel)
+    optional_packages = required_optional_packages(plan)
+    if optional_packages:
+        install_dependencies(
+            app / "python" / "Lib" / "site-packages",
+            work_dir,
+            frozen,
+            llama_wheel,
+            optional_packages=optional_packages,
+        )
+    else:
+        install_dependencies(app / "python" / "Lib" / "site-packages", work_dir, frozen, llama_wheel)
     _step("コード・Web・既定の設定")
     copy_code(app, stage)
     write_distribution_config(plan, app / "config.yaml")
@@ -1053,7 +1129,11 @@ def build(work_dir: Path, out_dir: Path, plan: BundlePlan) -> Path:
     _step("自己検証 (1) ネイティブDLLの依存")
     verify_dll_dependencies(app)
     _step("自己検証 (2) 実エンジンのネイティブモジュール")
-    verify_native_modules(python)
+    native_modules = required_native_modules(plan)
+    if native_modules == CORE_NATIVE_MODULES:
+        verify_native_modules(python)
+    else:
+        verify_native_modules(python, native_modules)
     _step("自己検証 (3) llama.cpp の CPU 対応")
     verify_llama_cpp(app, python)
     verify_selected_engines(app, python)

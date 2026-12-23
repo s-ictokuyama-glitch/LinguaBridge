@@ -1,5 +1,6 @@
-# ランタイムと初回セットアップの依存
-# llama-cpp-python はCPU用プリビルトwheelのインデックスを使う
+# 標準ランタイム（Haas-ja Kizuna int8 + 同梱 Silero VAD ONNX + Hy-MT2）と初回セットアップの依存
+# 任意エンジン（ReazonSpeech / faster-whisper / 非商用 NLLB）は requirements-optional-engines.txt へ分離
+# llama-cpp-python は CPU 用プリビルト wheel のインデックスを使う（配布 ZIP では build_package.py がソースビルド）
 --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu
 fastapi>=0.115
 uvicorn[standard]>=0.30
@@ -7,11 +8,7 @@ pydantic>=2.7
 PyYAML>=6.0
 huggingface_hub>=0.23    # 初回セットアップで使うモデル取得 CLI
 numpy>=1.26
-faster-whisper>=1.2       # ASR切替候補（#11）。Silero VAD (ONNX) と ctranslate2 も同梱/依存で入る
-onnxruntime>=1.31.0      # Haas-ja Kizuna int8 の CPU 推論
-sherpa-onnx>=1.13         # ReazonSpeech K2 v2 への切替（#28）
+onnxruntime>=1.31.0      # Haas-ja Kizuna int8・同梱 Silero VAD v6 の CPU 推論
 llama-cpp-python>=0.2.85  # hy-mt2 翻訳エンジン（#12）
-transformers>=4.40        # NLLBトークナイザ（torch不要）
-sentencepiece>=0.2
 cryptography>=42          # 自己署名TLS証明書の生成（#16 scripts/make_cert.py）
 psutil>=5.9               # NIC稼働状態のローカル取得（#38）

@@ -15,7 +15,11 @@ $configArgs = $plan.ConfigArgs
 if ($Diagnose) {
     # 診断ではセットアップ・モデル取得・OS設定変更へ進まない。
     if (-not (Test-Path $python)) {
-        Write-Host "[未確認] .venv の Python がありません。設定担当者にセットアップ状況を確認してください。"
+        if ($plan.Mode -eq "distribution") {
+            Write-Host "[未確認] 同梱の Python（$python）がありません。配布パッケージの app フォルダを展開し直してください（data フォルダは残します）。"
+        } else {
+            Write-Host "[未確認] .venv の Python がありません。設定担当者にセットアップ状況を確認してください。"
+        }
         exit 2
     }
     & $python -B -m server.diagnostics @configArgs
@@ -100,5 +104,9 @@ if ($exitCode -ne 0) {
     }
 }
 Write-Host ""
-Write-Host "サーバーが停止しました。"
+if ($exitCode -eq 0) {
+    Write-Host "サーバーを正常に終了しました。このウィンドウは閉じて構いません（もう一度起動するときは start.bat）。"
+} else {
+    Write-Host "サーバーが異常終了しました（終了コード: $exitCode）。上のメッセージを確認してからこのウィンドウを閉じてください。" -ForegroundColor Red
+}
 exit $exitCode

@@ -352,15 +352,23 @@ def check_web_xss_safety(web_dir: Path) -> list[str]:
 
 
 def check_markdown_links(root: Path) -> list[str]:
-    """残存エージェント向けドキュメント内の相対 Markdown リンク切れを検査する。"""
+    """主要ドキュメント内の相対 Markdown リンク切れを検査する。"""
     errors: list[str] = []
-    docs = [p for p in (root / "AGENTS.md", root / "CONTEXT.md") if p.is_file()]
-    adr_dir = root / "docs" / "adr"
-    if adr_dir.is_dir():
-        docs.extend(sorted(adr_dir.glob("*.md")))
-    link_re = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+    docs: list[Path] = []
+    for name in ("AGENTS.md", "CONTEXT.md", "README.md"):
+        candidate = root / name
+        if candidate.is_file():
+            docs.append(candidate)
+    docs_dir = root / "docs"
+    if docs_dir.is_dir():
+        docs.extend(sorted(docs_dir.glob("*.md")))
+        adr_dir = docs_dir / "adr"
+        if adr_dir.is_dir():
+            docs.extend(sorted(adr_dir.glob("*.md")))
+    fence_re = re.compile(r"```.*?```", re.S)
+    link_re = re.compile(r"\[[^\]\n]+\]\(([^)\n]+)\)")
     for doc in docs:
-        text = doc.read_text(encoding="utf-8")
+        text = fence_re.sub("", doc.read_text(encoding="utf-8"))
         for m in link_re.finditer(text):
             target = m.group(1).strip()
             if not target or target.startswith(("http://", "https://", "#", "mailto:")):

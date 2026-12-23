@@ -144,8 +144,13 @@ async def classroom(config, case):
         await checkpoint("before", 1000, case.before,
                          [max(0, whole - pre_roll_samples - opening_samples) / SAMPLE_RATE,
                           whole / SAMPLE_RATE])
+        before_seq_count = sum(1 for m in teacher.frames if m["type"] == "asr_final")
+        if case.action == "end":
+            # end() resets CaptionHistory for the next lesson (#267).
+            cursors["history"] = 0
         await control("start")
         compare("after", "start_state", "live", lesson.state)
+        origin = 0 if case.action == "end" else whole
         for phase, marker, count in (("after", 2000, case.after), ("continuation", 3000, 3)):
             packet = np.zeros(PACKET, dtype="<i2")
             packet[:count * FRAME] = marker
@@ -153,13 +158,18 @@ async def classroom(config, case):
             # Each block is 1.6 s (50 complete Silero frames), ending in long silence.
             for _ in range(block_packets - 1):
                 await wire.receive(SILENCE)
-            expected_times = ([whole / SAMPLE_RATE, (whole + opening_samples) / SAMPLE_RATE]
+            expected_times = ([origin / SAMPLE_RATE, (origin + opening_samples) / SAMPLE_RATE]
                               if phase == "after" else
-                              [(whole + block_packets * PACKET - pre_roll_samples) / SAMPLE_RATE,
-                               (whole + block_packets * PACKET + opening_samples) / SAMPLE_RATE])
+                              [(origin + block_packets * PACKET - pre_roll_samples) / SAMPLE_RATE,
+                               (origin + block_packets * PACKET + opening_samples) / SAMPLE_RATE])
             await checkpoint(phase, marker, count, expected_times)
         seqs = [m["seq"] for m in teacher.frames if m["type"] == "asr_final"]
-        compare("lesson", "sequence", list(range(1, len(seqs) + 1)), seqs)
+        if case.action == "end":
+            after_seq_count = len(seqs) - before_seq_count
+            expected_seqs = list(range(1, before_seq_count + 1)) + list(range(1, after_seq_count + 1))
+        else:
+            expected_seqs = list(range(1, len(seqs) + 1))
+        compare("lesson", "sequence", expected_seqs, seqs)
     finally:
         await pipeline.stop()
     return differences, observed
@@ -199,12 +209,12 @@ MUTATIONS = (
     ("reuse_opening_audio", "audio/vad.py", "segment = self._current_segment(forced=False) if self._frames else None",
      "if not self._frames:\n            self._pending = np.zeros(0, dtype=np.int16)\n"
      "            self._continue_after_force = False\n            return None\n"
-     "        segment = self._current_segment(forced=False)", Case("end", 1, 2, 1), "after", "asr"),
+     "        segment = self._current_segment(forced=False)", Case("pause", 1, 2, 1), "after", "asr"),
     ("reset_flush_offset", "audio/vad.py", "segment = self._current_segment(forced=False) if self._frames else None",
      "segment = self._current_segment(forced=False) if self._frames else None\n        self._offset = 0",
-     Case("end", 1, 3, 3), "after", "timestamps"),
+     Case("pause", 1, 3, 3), "after", "timestamps"),
     ("skip_final_chinese", "caption_delivery.py", "if self.roster.send(client, captions[selected]):",
-     'if (selected != "zh" or job.utterance.seq < 3) and self.roster.send(client, captions[selected]):',
+     'if (selected != "zh" or job.utterance.seq < 2) and self.roster.send(client, captions[selected]):',
      Case("end", 1, 3, 3), "continuation", "zh"),
     ("skip_sequence", "caption_history.py", "self._seq += 1", "self._seq += 2",
      Case("end", 1, 3, 3), "lesson", "sequence"),

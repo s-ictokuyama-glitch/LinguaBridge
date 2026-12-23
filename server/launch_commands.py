@@ -28,13 +28,19 @@ DEVELOPMENT_COMMANDS = LaunchCommands(
 )
 
 
-def launch_commands(executable: str | None = None, app_root: Path = ROOT) -> LaunchCommands:
-    """実行中のインタープリター（既定: sys.executable）が同梱版かで起動形態を判定する。"""
+def is_distribution_mode(executable: str | None = None, app_root: Path = ROOT) -> bool:
+    """実行中のインタープリターが配布パッケージ同梱の app\\python\\python.exe か判定する。"""
     python = sys.executable if executable is None else executable
     bundled = app_root / "python" / "python.exe"  # scripts/launcher.ps1 の配布モード判定と同じ置き場所
     # ジャンクション等を経由した展開先でも同じ実体なら同梱版とみなす
-    if os.path.normcase(Path(python).resolve()) != os.path.normcase(bundled.resolve()):
+    return os.path.normcase(Path(python).resolve()) == os.path.normcase(bundled.resolve())
+
+
+def launch_commands(executable: str | None = None, app_root: Path = ROOT) -> LaunchCommands:
+    """実行中のインタープリター（既定: sys.executable）が同梱版かで起動形態を判定する。"""
+    if not is_distribution_mode(executable, app_root):
         return DEVELOPMENT_COMMANDS
+    python = sys.executable if executable is None else executable
     return LaunchCommands(
         make_cert=f"{_quoted(python)} {_quoted(str(app_root / 'scripts' / 'make_cert.py'))}",
         diagnostics=f"{_quoted(python)} -m server.diagnostics",

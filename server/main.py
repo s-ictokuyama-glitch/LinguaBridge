@@ -351,11 +351,16 @@ def main() -> None:
         print(f"    {commands.make_cert} {config_args} --advertise-ip {ip} --force")
     print(f"  HTTPS再確認: 再起動後、{diagnostics_command}")
     print("  警告承認・復元手順: docs/certificate-recovery.md")
+    print("  停止方法   : このウィンドウで Ctrl+C（またはウィンドウを閉じる）")
     print("=" * 66)
     try:
         event_loop.run(_serve(app, open_browser=args.open_browser))
     except KeyboardInterrupt:
         pass
+    finally:
+        print("\nLive Translation サーバーを停止しました。")
+        print(f"  授業記録フォルダ : {config.recording.resolved_out_dir}")
+        print("  再起動           : start.bat をダブルクリックしてください。")
 
 
 if __name__ == "__main__":

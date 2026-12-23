@@ -93,8 +93,10 @@ async def classroom(config, mt_capacity, boundary, gaps, *, shipping=False):
     async def advance_mt(count):
         nonlocal completed
         for _ in range(count):
-            identity = admitted[completed // 2]
-            expected = (sentence(identity, boundary), LANGUAGES[completed % 2])
+            utt_index = completed // 2
+            identity = admitted[utt_index]
+            offset = (utt_index // 2) % len(LANGUAGES)
+            expected = (sentence(identity, boundary), LANGUAGES[(offset + completed % 2) % len(LANGUAGES)])
             equal("next_translation", expected, mt.current.key if mt.current else None)
             mt.complete()
             completed += 1

@@ -2,7 +2,7 @@
 
 先生が話す日本語の授業音声を、同一LAN上の Windows 11 機でリアルタイムに音声認識・機械翻訳し、生徒が自分の端末（Chromebook / iPhone のブラウザ）で選択した言語の字幕として閲覧できるシステム。完全ローカル動作（APIキー不要・クラウド不要・GPU不要）。
 
-- 全体計画: [plan.md](plan.md)
+- 用語・設計の前提: [CONTEXT.md](CONTEXT.md) / [ADR 一覧](docs/adr/0004-server-import-boundaries.md)
 - 起動案内・QRの接続先: [Wi-Fi選択と復元の手順](docs/network-selection.md)
 - PRD・実装スライス: [GitHub Issues](https://github.com/s-ictokuyama-glitch/LinguaBridge/issues)（PRD は #8）
 
@@ -225,7 +225,7 @@ NLLB は「こんにちは。」を英語で反復したり、中国語で授業
 
 # 開発者向け
 
-実装を変更するときは、[機能ごとの状態の所有者・依存関係・検証先](docs/architecture.md)を参照してください。
+実装を変更するときは、[用語と設計前提](CONTEXT.md)および[サーバー層の依存境界](docs/adr/0004-server-import-boundaries.md)を参照してください。
 
 ## 開発セットアップ
 
