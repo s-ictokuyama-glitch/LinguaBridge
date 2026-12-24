@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -14,7 +13,7 @@ from urllib.request import ProxyHandler, build_opener
 
 import psutil
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from package import check_links, prepare_package, sha256, verify_package, write_json
+from package import check_links, prepare_package, server_override, sha256, verify_package, write_json
 
 ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT))
@@ -56,11 +55,9 @@ def prepare_checkout():
     config = load_config(ROOT / "config.yaml", override=profile)
     model_dir = (args.models_dir or config.models.resolved_dir).resolve()
     public_ip = resolve_ip(args.advertise_ip or config.server.advertise_ip)
-    with socket.socket() as reservation:
-        reservation.bind(("0.0.0.0", 0))
-        port = reservation.getsockname()[1]
     override = config.model_dump(mode="json")
-    override["server"].update(http_port=port, cert_dir="certs")
+    override["server"].update(server_override())
+    port = override["server"]["http_port"]
     override["models"]["dir"] = str(model_dir)
     override["recording"].update(default_on=False, out_dir="sessions")
     override_path = run / "override.json"

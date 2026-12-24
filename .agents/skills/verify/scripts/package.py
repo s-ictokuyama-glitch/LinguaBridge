@@ -19,6 +19,13 @@ def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def server_override():
+    with socket.socket() as http, socket.socket() as https:
+        http.bind(("0.0.0.0", 0))
+        https.bind(("0.0.0.0", 0))
+        return {"http_port": http.getsockname()[1], "https_port": https.getsockname()[1], "cert_dir": "certs"}
+
+
 def check_links(root):
     for path in [root, *root.rglob("*")]:
         if path.is_symlink() or path.is_junction():
@@ -101,9 +108,15 @@ if cfg.mt.engine == "hy-mt2":
 else:
     refs["mt"] = inside(models / cfg.mt.nllb.model_dir)
     refs["tokenizer"] = inside(models / cfg.mt.nllb.tokenizer_dir)
-import faster_whisper.vad
-refs["vad"] = inside(pathlib.Path(faster_whisper.vad.__file__).parent / "assets" / "silero_vad_v6.onnx")
-modules["faster_whisper.vad"] = inside(faster_whisper.vad.__file__)
+from server.audio import vad
+modules["server.audio.vad"] = inside(vad.__file__)
+if hasattr(vad, "_BUNDLED_SILERO_MODEL"):
+    refs["vad"] = inside(vad._BUNDLED_SILERO_MODEL)
+else:
+    # Older releases load Silero from faster-whisper instead of server/audio.
+    import faster_whisper.vad
+    refs["vad"] = inside(pathlib.Path(faster_whisper.vad.__file__).parent / "assets" / "silero_vad_v6.onnx")
+    modules["faster_whisper.vad"] = inside(faster_whisper.vad.__file__)
 for item in sys.path:
     inside(item or pathlib.Path.cwd())
 print(json.dumps({"executable": inside(sys.executable), "sys_path": sys.path, "modules": modules,
@@ -147,12 +160,10 @@ def prepare_package(archive, expected_sha256, expected_commit, run, advertise_ip
     inventory = {str(p.relative_to(package)).replace("\\", "/"): sha256(p) for p in sorted(package.rglob("*")) if p.is_file()}
     write_json(run / "package-files.json", inventory)
     (run / "package-config.yaml").write_bytes((app / "config.yaml").read_bytes())
-    with socket.socket() as http, socket.socket() as https:
-        http.bind(("0.0.0.0", 0))
-        https.bind(("0.0.0.0", 0))
-        port, https_port = http.getsockname()[1], https.getsockname()[1]
+    server = server_override()
+    port = server["http_port"]
     override_path = run / "override.json"
-    write_json(override_path, {"server": {"http_port": port, "https_port": https_port, "cert_dir": "certs"}, "recording": {"default_on": False, "out_dir": "sessions"}})
+    write_json(override_path, {"server": server, "recording": {"default_on": False, "out_dir": "sessions"}})
     removed = [name for name in os.environ if name.upper().startswith("PYTHON") or name.upper() in ("VIRTUAL_ENV", "CONDA_PREFIX")]
     env = {key: value for key, value in os.environ.items() if key not in removed}
     windows = Path(os.environ.get("SystemRoot", "C:/Windows"))
