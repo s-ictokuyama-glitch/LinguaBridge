@@ -33,8 +33,8 @@ New-Item -ItemType Directory -Path $verifyRun | Out-Null
 この設定では `faster-whisper` でKotobaを使い、プリロールは480msになる。
 ヘルパーは指定プロファイルを読み込み、実効設定全体を保存してから専用ポート・記録先へ隔離する。明示した設定ファイルが無ければ失敗する。
 
-`instance.json` の `url` を操作対象にする。起動ヘルパーはOS割当ての空きポート、専用 `tmp/data`、空の証明書領域を使う。
-`server.main` はHTTPを `0.0.0.0` にbindするため同じLANにも公開される。先生のマイクが使えるloopback HTTPをブラウザーから使う。
+`instance.json` の `url` を操作対象にする。開発版と配布版のどちらも、HTTP・HTTPSに別々の空きポートを割り当て、専用の `tmp/data` と空の証明書領域を使う。
+`server.auto_cert` が有効ならサーバーが証明書を自動生成する。HTTPと、証明書が使える場合のHTTPSは `0.0.0.0` で待ち受けるため同じLANにも公開される。ブラウザーでは先生のマイクが使えるloopback HTTPを使う。
 実NICの自動選択が曖昧なら `server.network.list_addresses()` の `usable` 候補を読み、`--advertise-ip` に実在IPv4を指定して新しいrunを作る。
 ready条件は所有プロセスの待受け、`/ready` の200、`/api/config` のen/zh、`/api/teacher-info` の生徒用参加コード（4桁）が揃うこと。
 60秒で揃わなければログを保存して起動を失敗させる。モデルのロード時間を推測で成功扱いしない。
@@ -70,6 +70,7 @@ Edge と Playwright を使う。既存 `.qa-tools` にPlaywrightがある。無�
 配布runでも同じコマンドを使う。ZIP内の実モデルはロードするが、この操作だけでは音声認識・翻訳推論を通さない。
 参加、英語選択、文字サイズ大、原文非表示、ページ再読み込みと再参加、設定保持、QR用クエリ経由の中国語参加を確認する。
 マイクを取得しないため、この経路だけなら物理マイクは不要。
+言語の事前選択とテーマの保持は [生徒の表示設定](features/student-preferences.md) の追加手順で確認する。
 
 他の機能は対応するマップを読む。座標ではなく `#start-btn`、`#lang-options button[data-code="en"]` など実装内のIDを使う。
 クリックや入力はブラウザー操作で行う。`state` の書き換えやpipelineへの直接注入を実ユーザー経路の証明に使わない。
