@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "depth": 4,
   "case": null,
   "counts": {
@@ -12,10 +12,102 @@
     "real_timeout": "PASS",
     "isolation": "PASS",
     "stall_before_drain": "PASS",
-    "stall_during_drain": "PASS"
+    "stall_during_drain": "PASS",
+    "encoded": "PASS"
   },
   "violations": [],
   "mutations": [
+    {
+      "name": "wrong_encoded_text",
+      "healthy": "PASS",
+      "detected": true,
+      "violations": [
+        {
+          "property": "encoded_delivery",
+          "trace": [
+            "broadcast",
+            "en",
+            "broadcast"
+          ],
+          "expected": [
+            [
+              {
+                "type": "caption",
+                "seq": 1,
+                "text": "日本語 \"1\"\n"
+              },
+              {
+                "type": "caption",
+                "seq": 2,
+                "text": "日本語 \"2\"\n"
+              },
+              {
+                "type": "caption",
+                "seq": 3,
+                "text": "日本語 \"3\"\n"
+              }
+            ],
+            [
+              {
+                "type": "caption",
+                "seq": 1,
+                "text": "日本語 \"1\"\n"
+              },
+              {
+                "type": "caption",
+                "seq": 2,
+                "text": "日本語 \"2\"\n"
+              },
+              {
+                "type": "caption",
+                "seq": 3,
+                "text": "日本語 \"3\"\n"
+              }
+            ],
+            [
+              {
+                "type": "caption",
+                "seq": 1,
+                "text": "日本語 \"1\"\n"
+              },
+              {
+                "type": "caption",
+                "seq": 3,
+                "text": "日本語 \"3\"\n"
+              }
+            ]
+          ],
+          "actual": [
+            [
+              {},
+              {},
+              {}
+            ],
+            [
+              {
+                "type": "caption",
+                "seq": 1,
+                "text": "日本語 \"1\"\n"
+              },
+              {
+                "type": "caption",
+                "seq": 2,
+                "text": "日本語 \"2\"\n"
+              },
+              {
+                "type": "caption",
+                "seq": 3,
+                "text": "日本語 \"3\"\n"
+              }
+            ],
+            [
+              {},
+              {}
+            ]
+          ]
+        }
+      ]
+    },
     {
       "name": "unbounded_close",
       "healthy": "PASS",

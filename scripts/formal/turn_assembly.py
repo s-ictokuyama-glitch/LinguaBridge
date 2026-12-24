@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
+SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 PARTS = {
     "normal": ("教科書", None, .5),
     "weak": ("この部分がですね。", None, .5),
@@ -20,8 +20,10 @@ PARTS = {
     "predicate": ("同じです", "predicate_end", .5),
     "strong": ("終わり！", "strong_end", .5),
     "long": ("教科書", None, 1.5),
+    "forced": ("原子の", None, .5),
 }
 OPERATIONS = (*PARTS, "gap", "reserve", "preview", "boundary", "flush", "reset", "discard")
+EARLY_CASES = {"below_early": 11.5, "at_early": 12.0, "above_early": 12.5}
 PROFILES = {
     "simple": ("simple", 2, 1.0),
     "count": ("morph", 2, 100.0),
@@ -71,6 +73,28 @@ class Ledger:
         self.revision = 0
 
 
+def early_sentence(case):
+    from server.turn.assembler import TurnAssembler, TurnPart
+    from server.turn.boundary import SurfaceBoundaryClassifier
+
+    assembler = TurnAssembler(SurfaceBoundaryClassifier(), strategy="morph", early_turn_s=12.0)
+    duration = EARLY_CASES[case]
+    prefix, remainder = "光合成は葉緑体で行われます。", "次の図を見て"
+    first = assembler.add_segment(TurnPart(prefix + remainder, 0, duration, 300, 20, duration))
+    require("early_threshold", [case], duration >= 12, first is not None)
+    if first is None:
+        first = assembler.flush()
+        require("conservation", [case], prefix + remainder, first.text if first else None)
+        return
+    require("early_prefix", [case], (1, "early_sentence", prefix, 2),
+            (first.turn_id, first.reason, first.text, assembler.current_turn_id))
+    last = assembler.flush()
+    require("early_remainder", [case], (2, remainder), (last.turn_id, last.text) if last else None)
+    require("metadata", [case], (300, duration, first.t_end, duration),
+            (first.asr_ms + last.asr_ms, first.audio_s + last.audio_s, last.t_start, last.t_end))
+    require("conservation", [case], None, assembler.flush())
+
+
 def scenario(operations, profile):
     from server.turn.assembler import TurnAssembler, TurnPart
     from server.turn.boundary import SurfaceBoundaryClassifier
@@ -118,12 +142,14 @@ def scenario(operations, profile):
                 reason = "segment"
             elif ending:
                 reason = ending
+            elif operation == "forced":
+                reason = "forced_split"
             elif (len(ledger.pending) >= max_segments
                   or record.end - ledger.pending[0].start >= max_span):
                 reason = "max_turn"
             output(assembler.add_segment(TurnPart(
                 record.text, record.start, record.end, record.asr_ms,
-                record.closed_at, record.audio_s)), reason)
+                record.closed_at, record.audio_s, forced=operation == "forced")), reason)
         elif operation == "gap":
             ledger.clock += .5
         elif operation == "reserve":
@@ -166,14 +192,21 @@ def check(depth, case=None, profile=None):
     sequences = [tuple(case.split(","))] if case else (
         seq for size in range(depth + 1) for seq in itertools.product(OPERATIONS, repeat=size)
     )
+    if case is None and profile in (None, "default"):
+        sequences = itertools.chain(sequences, ((name,) for name in EARLY_CASES))
     for sequence in sequences:
-        if any(operation not in OPERATIONS for operation in sequence):
+        early = len(sequence) == 1 and sequence[0] in EARLY_CASES
+        if not early and any(operation not in OPERATIONS for operation in sequence):
             raise ValueError("unknown operation")
         counts["sequences"] += 1
-        for name in (profile,) if profile else PROFILES:
+        profiles = (profile,) if profile else PROFILES
+        for name in ("default",) if early else profiles:
             counts["scenarios"] += 1
             try:
-                scenario(sequence, name)
+                if early:
+                    early_sentence(sequence[0])
+                else:
+                    scenario(sequence, name)
             except Violation as error:
                 counts["failed"] += 1
                 key = error.detail["property"]
@@ -188,6 +221,10 @@ def check(depth, case=None, profile=None):
 
 def mutation_check():
     mutations = (
+        ("ignore_forced", "termination", "default", "normal,forced",
+         "if part.forced:", "if False:"),
+        ("lose_remainder", "early_remainder", "default", "at_early",
+         "text=remainder,", 'text="",'),
         ("drop_part", "conservation", "default", "normal,normal,flush",
          "self._pending.add(part)",
          "if self._pending.empty:\n            self._pending.add(part)"),

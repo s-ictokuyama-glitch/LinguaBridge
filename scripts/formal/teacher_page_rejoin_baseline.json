@@ -111,15 +111,15 @@
       "rejoined": {
         "ui": "live",
         "joined": true,
-        "context": "suspended",
+        "context": "running",
         "track": "live",
-        "startEnabled": true,
+        "startEnabled": false,
         "voiced": 5,
         "packets": 23
       },
       "phases": [
         {
-          "packets": 20,
+          "packets": 21,
           "voiced": 5,
           "cards": {
             "en": [
@@ -214,7 +214,7 @@
         "track": "ended",
         "startEnabled": true,
         "voiced": 5,
-        "packets": 24
+        "packets": 23
       },
       "phases": [
         {
@@ -351,7 +351,7 @@
           }
         },
         {
-          "packets": 20,
+          "packets": 21,
           "voiced": 5,
           "cards": {
             "en": [
@@ -412,7 +412,7 @@
         "track": "live",
         "startEnabled": true,
         "voiced": 5,
-        "packets": 23
+        "packets": 24
       },
       "phases": [
         {
@@ -846,7 +846,7 @@
           }
         },
         {
-          "packets": 21,
+          "packets": 20,
           "voiced": 5,
           "cards": {
             "en": [
@@ -911,7 +911,7 @@
       },
       "phases": [
         {
-          "packets": 20,
+          "packets": 21,
           "voiced": 5,
           "cards": {
             "en": [
@@ -994,8 +994,8 @@
       "violations": []
     }
   ],
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
-  "browser": "159.0.4402.55",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "browser": "159.0.4402.72",
   "playwright": "1.64.1",
   "real_models": false,
   "mutations": [

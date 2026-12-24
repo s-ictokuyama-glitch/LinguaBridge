@@ -4,18 +4,8 @@
   "failed": 0,
   "passing_with_drops": 233,
   "shipping": {
-    "captions_per_language": 589,
+    "captions_per_language": 599,
     "dropped": [
-      277,
-      279,
-      281,
-      283,
-      285,
-      287,
-      289,
-      291,
-      293,
-      295,
       297,
       299
     ]
@@ -35,8 +25,7 @@
       "expected": "returned",
       "actual": "still waiting",
       "trace": [
-        "complete 0, feed 1",
-        "complete 0, feed 2"
+        "complete 0, feed 1"
       ]
     },
     "lose_full_mt_job": {
@@ -186,5 +175,5 @@
     }
   },
   "restored_matches": true,
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 }

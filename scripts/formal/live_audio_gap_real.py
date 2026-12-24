@@ -39,7 +39,7 @@ async def replay(config, recordings, interrupted):
         return await recognize(operation, timeout=timeout)
 
     async def observe_translation(operation, *, timeout):
-        source, lang = operation.args
+        source, lang = operation.args[:2]
         outcome = await translate(operation, timeout=timeout)
         if isinstance(outcome, InferenceSucceeded):
             translations[lang].append((source, outcome.value))
@@ -129,7 +129,7 @@ async def check(models):
     require("same_finals", control["finals"], resumed["finals"], ["compare uninterrupted and resumed"])
     return dict(status="PASS", control=control, resumed=resumed,
                 input_sha256=[hashlib.sha256(pcm).hexdigest() for pcm in recordings],
-                versions={p: version(p) for p in ("faster-whisper", "onnxruntime", "llama-cpp-python")})
+                versions={p: version(p) for p in ("onnxruntime", "llama-cpp-python")})
 
 
 if __name__ == "__main__":

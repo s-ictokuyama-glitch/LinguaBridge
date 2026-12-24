@@ -131,7 +131,9 @@ async def run_case(fault, next_word, cache, native=False, models=None):
     async def record_translation(operation, *, timeout):
         outcome = await translate(operation, timeout=timeout)
         if isinstance(outcome, InferenceSucceeded):
-            model_results[operation.args] = outcome.value
+            # The native replay uses four distinct sources. Context is an
+            # optional third model argument, absent from the caption payload.
+            model_results[operation.args[:2]] = outcome.value
         return outcome
 
     fed = []

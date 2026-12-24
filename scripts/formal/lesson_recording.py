@@ -19,10 +19,10 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
+SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--depth", type=int, default=4, choices=range(0, 7))
-parser.add_argument("--suite", choices=("all", "commands", "pending", "save", "publication"), default="all")
+parser.add_argument("--suite", choices=("all", "commands", "pending", "save", "publication", "append"), default="all")
 parser.add_argument("--json", type=Path)
 parser.add_argument("--source-root", type=Path, default=ROOT)
 parser.add_argument("--mutation-check", action="store_true")
@@ -33,12 +33,13 @@ import numpy as np
 
 from server import recording_files
 from server.asr.fake_engine import FakeASREngine
+from server.caption_history import Translation, Utterance
 from server.config import AppConfig, RecordingConfig, VadConfig
 from server.inference import InferenceRunner
 from server.lesson import Lesson, RecordingSaveError
 from server.mt.fake_engine import FakeTranslationEngine
 from server.pipeline import Pipeline
-from server.recorder import SessionRecorder
+from server.recorder import SessionRecorder, load_jsonl_entries
 from server.roster import Roster
 from server.turn.assembler import Turn
 
@@ -308,8 +309,57 @@ async def save_case(restart, failure, parent):
             await room.close()
 
 
+async def append_case(parent, order):
+    with tempfile.TemporaryDirectory(dir=parent) as directory:
+        room = Classroom(Path(directory))
+        try:
+            await room.control("start")
+            recorded = Utterance(1, 0, 1, "記録対象", 10)
+            excluded = Utterance(2, 1, 2, "記録対象外", 10)
+            room.lesson._record_utterance(recorded)
+            room.toggle(False)
+            room.lesson._record_utterance(excluded)
+            expected = [(1, "記録対象", {})]
+            for lang in order:
+                for utterance in (recorded, excluded):
+                    utterance.translations[lang] = Translation(lang, lang, "fixture", 1)
+                    room.lesson._record_translation(utterance, lang)
+                expected.append((1, "記録対象", {**expected[-1][2], lang: lang}))
+            # Wait behind all appends on the single recording worker, before final compaction.
+            await asyncio.get_running_loop().run_in_executor(room.lesson._recording_executor, lambda: None)
+            paths = list(room.directory.rglob("transcript.jsonl"))
+            if len(paths) != 1:
+                return Violation("live_append", list(order), 1, len(paths))
+            path = paths[0]
+
+            def rows(entries):
+                return [(e["seq"], e["ja"], {k: v["text"] for k, v in e["translations"].items()})
+                        for e in entries]
+
+            actual = rows(json.loads(line) for line in path.read_text("utf-8").splitlines())
+            if actual != expected:
+                return Violation("live_append", list(order), expected, actual)
+            with path.open("ab") as stream:
+                stream.write('{"seq":2,"ja":"次'.encode("utf-8")[:-1])
+            recovered = rows(load_jsonl_entries(path))
+            if recovered != expected[-1:]:
+                return Violation("append_recovery", list(order), expected[-1:], recovered)
+            await room.control("end")
+            compacted = rows(json.loads(line) for line in path.read_text("utf-8").splitlines())
+            if compacted != expected[-1:]:
+                return Violation("append_compaction", list(order), expected[-1:], compacted)
+        finally:
+            await room.close()
+
+
 def mutation_check(parent):
     mutations = {
+        "lose_late_translation": (
+            "if not recorder.is_recorded(utterance.seq):",
+            "if not self.recording or not recorder.is_recorded(utterance.seq):",
+            "append",
+            "live_append",
+        ),
         "remove_recorder_rotation": (
             "                self._recorder = self._new_recorder()",
             "                pass",
@@ -361,6 +411,12 @@ def mutation_check(parent):
 async def explore(parent):
     failures = []
     counts = Counter()
+    if args.suite in ("all", "append"):
+        for order in itertools.permutations(("en", "zh")):
+            result = await append_case(parent, order)
+            counts["append"] += 1
+            if result:
+                failures.append(asdict(result))
     if args.suite in ("all", "commands"):
         alphabet = ("start", "pause", "end", "speak", "record_on", "record_off")
         for length in range(args.depth + 1):

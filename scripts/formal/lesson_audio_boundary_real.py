@@ -110,6 +110,8 @@ async def replay(config, prefix, markers, speech, action):
                 }
                 delivered = bool(finals) and all(
                     [m[:2] for m in messages] == finals and all(m[2] == lang and m[3].strip() for m in messages)
+                    and not any(m["untranslated"] for m in students[lang].frames[student_at[lang]:]
+                                if m["type"] == "caption")
                     for lang, messages in captions.items())
                 result[name] = dict(asr=observed[start:], finals=finals, captions=captions, delivered=delivered,
                                     mt_calls=pipeline.captions.metrics().calls - mt,
@@ -150,6 +152,7 @@ async def check(models, action="end"):
         raise ValueError("previous lesson marker also occurs in an ASR input from the clean control")
     actual = await replay(config, prefix, markers, speech, action)
     prefix_processed_samples = len(prefix) // FRAME * (FRAME // 2)
+    origin = 0 if action == "end" else prefix_processed_samples
     offsets = [offset for row in actual.values() for call in row["asr"] for offset in call["old_frame_offsets"]]
     properties = {"old_pcm_absent": all(offset < 0 for offset in offsets)}
     for expected_seq, phase in enumerate(speech, start=1):
@@ -162,7 +165,7 @@ async def check(models, action="end"):
         )
         properties[f"{phase}_timestamps_match"] = (
             len(row["utterances"]) == len(expected["utterances"]) == 1
-            and all(timestamp_samples(u[key]) == timestamp_samples(e[key]) + prefix_processed_samples
+            and all(timestamp_samples(u[key]) == timestamp_samples(e[key]) + origin
                     for u, e in zip(row["utterances"], expected["utterances"])
                     for key in ("t_start", "t_end"))
         )
@@ -174,7 +177,7 @@ async def check(models, action="end"):
                 for m in markers
             ],
             "pcm_sha256": {name: hashlib.sha256(pcm).hexdigest() for name, pcm in {"prefix": prefix, **speech}.items()},
-            "packages": {pkg: version(pkg) for pkg in ("faster-whisper", "onnxruntime", "llama-cpp-python")}}
+            "packages": {pkg: version(pkg) for pkg in ("onnxruntime", "llama-cpp-python")}}
 
 
 if __name__ == "__main__":

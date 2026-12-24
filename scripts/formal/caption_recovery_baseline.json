@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "scope": {
     "depth": 4,
     "operations": [
@@ -80,7 +80,9 @@
             "ja": "turn-1",
             "text": "[en] turn-1",
             "lang": "en",
-            "delay_ms": 0
+            "delay_ms": 0,
+            "untranslated": false,
+            "created_at": "2026-12-24T23:36:30.371013+09:00"
           }
         ],
         "trace": [
@@ -107,7 +109,9 @@
             "ja": "turn-1",
             "text": "[en] turn-1",
             "lang": "en",
-            "delay_ms": 0
+            "delay_ms": 0,
+            "untranslated": false,
+            "created_at": "2026-12-24T23:36:32.998219+09:00"
           }
         ],
         "trace": [
@@ -151,8 +155,7 @@
       "counterexample": {
         "property": "replay_recoverable",
         "missing": [
-          1,
-          2
+          1
         ],
         "expected": {
           "received": [
@@ -162,7 +165,9 @@
           "or_close_code": 1013
         },
         "actual": {
-          "received": [],
+          "received": [
+            2
+          ],
           "close_code": null,
           "client_present_before_cleanup": true
         },
@@ -227,7 +232,9 @@
               "ja": "turn-1",
               "text": "[en] turn-1",
               "lang": "en",
-              "delay_ms": 0
+              "delay_ms": 0,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:36:43.376999+09:00"
             }
           ],
           "last_seq": 1
@@ -244,7 +251,9 @@
               "ja": "turn-1",
               "text": "[en] turn-1",
               "lang": "en",
-              "delay_ms": 0
+              "delay_ms": 0,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:36:43.376999+09:00"
             }
           ]
         },

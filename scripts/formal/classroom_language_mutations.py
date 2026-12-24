@@ -9,6 +9,10 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 MUTATIONS = (
+    ("fixed_language_order", "caption_delivery", "EZF 111 111 asr", "language_rotation",
+     "self._lang_schedule_cursor += 1", "self._lang_schedule_cursor += 0"),
+    ("drop_context", "caption_delivery", "EEZ 111 111 asr", "translation_context",
+     "if (self._mt_accepts_context and context)", "if False"),
     ("skip_empty_class", "pipeline", "EEZ 000 111 asr", "model_checkpoint",
      "self.asr_calls += 1", "if not self.roster.students():\n            return\n        self.asr_calls += 1"),
     ("recognize_twice", "pipeline", "EEZ 111 111 mt0", "asr_calls",

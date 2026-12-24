@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
+SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,7 @@ CHECKS: tuple[FormalCheck, ...] = (
         name="asr-overload-recovery",
         script="scripts/formal/asr_overload_recovery.py",
         targets=(
+            "scripts/formal/asr_overload_real.py",
             "config.yaml",
             "server",
             "scripts/formal/lesson_liveness.py",
@@ -74,7 +75,10 @@ CHECKS: tuple[FormalCheck, ...] = (
             "server/caption_history.py",
             "server/config.py",
             "server/mt/fake_engine.py",
+            "server/mt/cache.py",
+            "server/mt/filler.py",
             "server/inference.py",
+            "scripts/formal/caption_recovery_view.cjs",
             "web/caption-recovery.js",
             "web/student.js",
         ),
@@ -87,6 +91,7 @@ CHECKS: tuple[FormalCheck, ...] = (
             "server",
             "scripts/formal/lesson_liveness.py",
             "scripts/formal/lesson_audio_boundary_real.py",
+            "scripts/formal/classroom_language_mutations.py",
             "scripts/make_fixture_audio.ps1",
         ),
     ),
@@ -202,7 +207,17 @@ CHECKS: tuple[FormalCheck, ...] = (
             "server/engines.py",
             "server/inference_process.py",
             "server/asr/haas_onnx_engine.py",
+            "server/asr/hallucination.py",
+            "server/asr/hotwords.py",
             "server/mt/hymt_engine.py",
+            "server/mt/filler.py",
+            "server/mt/languages.py",
+            "server/mt/glossary.py",
+            "server/turn/boundary.py",
+            "server/hardware.py",
+            "server/ws_protocol.py",
+            "scripts/formal/lesson_liveness_real.py",
+            "scripts/formal/lesson_liveness_view.py",
             "config.yaml",
             "web/index.html",
             "web/student.js",
@@ -219,6 +234,7 @@ CHECKS: tuple[FormalCheck, ...] = (
             "server/recorder.py",
             "server/recording_files.py",
             "server/recording_windows.py",
+            "server/caption_history.py",
             "server/asr_backlog.py",
             "server/turn/assembler.py",
             "server/config.py",
@@ -264,6 +280,11 @@ CHECKS: tuple[FormalCheck, ...] = (
         name="school-access",
         script="scripts/formal/school_access.py",
         targets=(
+            "scripts/formal/school_access_mutations.py",
+            "server/config.py",
+            "server/network.py",
+            "server/publication.py",
+            "server/certificates.py",
             "server/connection.py",
             "server/lesson.py",
             "server/roster.py",
@@ -283,6 +304,9 @@ CHECKS: tuple[FormalCheck, ...] = (
             "server",
             "config.yaml",
             "requirements.txt",
+            "scripts/formal/silero_contract.py",
+            "scripts/formal/silero_native.py",
+            "scripts/formal/requirements-silero.txt",
             "scripts/formal/morph_lesson.py",
             "scripts/formal/lesson_liveness.py",
             "scripts/formal/lesson_endurance.py",
@@ -315,6 +339,8 @@ CHECKS: tuple[FormalCheck, ...] = (
         script="scripts/formal/teacher_audio.py",
         baseline_files=("teacher_audio_baseline.json", "teacher_audio_browser_baseline.json"),
         targets=(
+            "scripts/formal/teacher_audio.cjs",
+            "scripts/formal/teacher_audio_browser.py",
             "web/teacher.js",
             "web/audio-worklet.js",
             "server",
@@ -366,13 +392,15 @@ CHECKS: tuple[FormalCheck, ...] = (
     FormalCheck(
         name="teacher-page-rejoin",
         script="scripts/formal/teacher_page_rejoin.py",
-        targets=("config.yaml", "web", "server", "tests/integration/test_serving.py"),
+        targets=("config.yaml", "web", "server", "tests/integration/test_serving.py",
+                 "scripts/formal/teacher_rejoin_media.js", "scripts/formal/lesson_audio_boundary_real.py"),
         requirements="scripts/formal/teacher_page_rejoin_requirements.txt",
     ),
     FormalCheck(
         name="teacher-recording-retry",
         script="scripts/formal/teacher_recording_retry.py",
         targets=(
+            "scripts/formal/teacher_recording_retry.cjs",
             "web/teacher.js",
             "server/connection.py",
             "server/lesson.py",

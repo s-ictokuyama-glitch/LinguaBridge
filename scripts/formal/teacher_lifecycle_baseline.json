@@ -1,15 +1,33 @@
 {
   "status": "PASS",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "depth": 4,
   "case": null,
   "counts": {
     "attempted": 4356,
-    "legal": 668,
+    "legal": 1085,
     "violating_scenarios": 0
   },
   "violations": [],
   "mutations": [
+    {
+      "name": "block_on_replaced_teacher",
+      "healthy": "PASS",
+      "detected": true,
+      "violations": [
+        {
+          "property": "independent_join",
+          "trace": [
+            "join_A",
+            "start",
+            "join_B_while_closing_A"
+          ],
+          "expected": true,
+          "actual": false,
+          "suite": "overlap"
+        }
+      ]
+    },
     {
       "name": "keep_old_teacher",
       "healthy": "PASS",

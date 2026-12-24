@@ -28,6 +28,13 @@ async def check_case(config, inputs, overloaded):
     row = {'offers': [], 'phases': {}}
     pids = []
     offer = pipeline._asr_backlog.offer
+    release = asyncio.Event()
+    release.set()
+    recognize = pipeline._asr_runner.run
+
+    async def gated_recognition(operation, *, timeout):
+        await release.wait()
+        return await recognize(operation, timeout=timeout)
 
     def observe(event):
         outcome = offer(event)
@@ -60,15 +67,17 @@ async def check_case(config, inputs, overloaded):
         await pipeline.set_accepting_audio(True)
         await drain()
         pipeline._asr_backlog.offer = observe
+        pipeline._asr_runner.run = gated_recognition
         for label, pcm in inputs.items():
             teacher_start = len(teacher.frames)
             starts = {lang: len(socket.frames) for lang, socket in students.items()}
             calls = (pipeline.asr_calls, pipeline.captions.metrics().calls)
             batch = overloaded and label == 'burst'
-            probe = []
             if batch:
-                asyncio.get_running_loop().call_soon(probe.append, True)
-            for index in range(12 if label == 'burst' else 1):
+                # VAD runs on its own executor. Keep the first active segment
+                # charged while the remaining offers fill the 60-second budget.
+                release.clear()
+            for index in range(24 if label == 'burst' else 1):
                 block = f'{label}-{index}'
                 offer_start, final_start = len(row['offers']), len(teacher.frames)
                 for offset in range(0, len(pcm), 3200):
@@ -83,8 +92,9 @@ async def check_case(config, inputs, overloaded):
                         assert len([f for f in teacher.frames[final_start:] if f['type'] == 'asr_final']) == 1
             pending = pipeline.audio_queue_seconds
             if batch:
-                assert not probe and pipeline.asr_calls == calls[0], 'burst yielded to the ASR worker'
+                assert pipeline.asr_calls == calls[0] + 1 and pipeline.asr_active_seconds > 0
                 assert 0 < pending <= config.limits.asr_queue_seconds
+                release.set()
             await drain()
             finals = [f for f in teacher.frames[teacher_start:] if f['type'] == 'asr_final']
             captions = {
@@ -95,7 +105,7 @@ async def check_case(config, inputs, overloaded):
             assert finals and all(f['code'] == 'audio_dropped' and batch for f in errors), errors
             for lang, frames in captions.items():
                 assert [(f['seq'], f['ja']) for f in frames] == [(f['seq'], f['ja']) for f in finals]
-                assert all(f['lang'] == lang and f['text'].strip() for f in frames)
+                assert all(f['lang'] == lang and f['text'].strip() and not f['untranslated'] for f in frames)
             row['phases'][label] = {'finals': finals, 'captions': captions, 'errors': errors,
                                     'asr_calls': pipeline.asr_calls - calls[0],
                                     'mt_calls': pipeline.captions.metrics().calls - calls[1],
@@ -107,6 +117,7 @@ async def check_case(config, inputs, overloaded):
         all_finals = [f for f in teacher.frames if f['type'] == 'asr_final']
         assert [f['seq'] for f in all_finals] == list(range(1, len(all_finals) + 1))
     finally:
+        release.set()
         await pipeline.stop()
         row['all_children_reaped'] = all(not pid_exists(pid) for pid in pids)
         assert row['all_children_reaped']
@@ -119,7 +130,7 @@ async def run(args):
         config.models.dir = str(args.models_dir.resolve())
     assert (config.vad.engine, config.asr.engine, config.mt.engine, config.turn.strategy) == (
         'silero', 'haas-onnx', 'hy-mt2', 'morph')
-    assert config.limits.asr_queue_seconds == config.vad.max_utterance_s == config.turn.morph.max_turn_s == 30
+    assert (config.limits.asr_queue_seconds, config.vad.max_utterance_s, config.turn.morph.max_turn_s) == (60, 16, 30)
     paths = {key: ROOT / f'tests/fixtures/ja/{number}.wav' for key, number in (
         ('before', '03'), ('burst', '02'), ('after', '10'))}
     inputs = {}
@@ -163,7 +174,7 @@ async def run(args):
     return {'status': 'PASS', 'scope': 'real local Pipeline/process models and ClientSender; deterministic unpaced input, no browser/network',
             'models_dir': str(config.models.resolved_dir), 'asr_queue_seconds': config.limits.asr_queue_seconds,
             'expected_admitted_blocks': expected_admitted, 'expected_dropped_blocks': expected_rejected,
-            'dependencies': {n: importlib.metadata.version(n) for n in ('onnxruntime', 'llama-cpp-python', 'faster-whisper')},
+            'dependencies': {n: importlib.metadata.version(n) for n in ('onnxruntime', 'llama-cpp-python')},
             'inputs': {l: {'path': str(p), 'sha256': hashlib.sha256(p.read_bytes()).hexdigest()} for l, p in paths.items()},
             'baseline': baseline, 'overload': overload}
 

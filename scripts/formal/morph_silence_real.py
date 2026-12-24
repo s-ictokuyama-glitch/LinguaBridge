@@ -26,11 +26,11 @@ async def replay(config, first, following):
     teacher = Socket()
     students = {lang: Socket() for lang in ("en", "zh")}
     decisions = []
-    detector = pipeline._segmenter._vad
-    is_speech = detector.is_speech
+    segmenter = pipeline._segmenter
+    detect = segmenter._detect_speech
 
-    def observe(frame):
-        speech = is_speech(frame)
+    def observe(frame, continuing):
+        speech = detect(frame, continuing)
         decisions.append(speech)
         return speech
 
@@ -62,7 +62,7 @@ async def replay(config, first, following):
         for lang, socket in students.items():
             await pipeline.roster.add(socket, "student", lang)
         await app.state.lesson.control("start")
-        with patch.object(detector, "is_speech", observe):
+        with patch.object(segmenter, "_detect_speech", observe):
             # At 2.6 s the clause's Segment has closed, before the 2.752 s interruption.
             await feed(first[:26 * PACKET])
             if pipeline.asr_calls != 1 or not pipeline._assembler.has_pending or received()["teacher"]:
@@ -118,7 +118,7 @@ async def check(models):
             "control": control, "interrupted": actual,
             "input_sha256": {name: hashlib.sha256(pcm).hexdigest() for name, pcm in (
                 ("control", control_pcm), ("interrupted", interrupted_pcm), ("following", following))},
-            "packages": {pkg: version(pkg) for pkg in ("onnxruntime", "faster-whisper", "llama-cpp-python")}}
+            "packages": {pkg: version(pkg) for pkg in ("onnxruntime", "llama-cpp-python")}}
 
 
 if __name__ == "__main__":

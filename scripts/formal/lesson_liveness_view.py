@@ -12,6 +12,18 @@ from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[2]
+DOM_CAP = 90
+OLDER_STEP = 50
+
+
+def read_cards(page):
+    return page.locator("#cards .card").evaluate_all("""cards => cards.map(card => ({
+        seq: Number(card.dataset.seq),
+        ja: card.querySelector('.ja').textContent,
+        text: card.querySelector('.text').textContent,
+        lang: card.querySelector('.text').lang,
+        untranslated: Boolean(card.querySelector('.untranslated-tag')),
+    }))""")
 
 
 def check_screens(screens: list[dict], source_root: Path, channel: str) -> dict:
@@ -62,33 +74,43 @@ def check_screens(screens: list[dict], source_root: Path, channel: str) -> dict:
                 page.goto("http://lesson.test/?code=1234")
                 page.locator(f'#lang-options button[data-code="{screen["language"]}"]').click()
                 page.locator("#join-btn").click()
-                page.wait_for_function("state.ended === true")
-                actual = page.locator("#cards .card").evaluate_all("""cards => cards.map(card => ({
-                    seq: Number(card.dataset.seq),
-                    ja: card.querySelector('.ja').textContent,
-                    text: card.querySelector('.text').textContent,
-                    lang: card.querySelector('.text').lang,
-                }))""")
-                expected = screen["expected"]
-                if errors:
-                    raise RuntimeError(f"student page errors: {errors}")
+                page.wait_for_function("state.ended && state.renderRafId === null")
+                actual = read_cards(page)
+                expected = [
+                    {**row, "lang": "ja" if row.get("untranslated") else row["lang"],
+                     "untranslated": row.get("untranslated", False)}
+                    for row in screen["expected"]
+                ]
+                initial = len(actual)
                 visible = (page.locator("#caption-screen").is_visible()
                            and page.locator("#cards .card .text").last.is_visible())
                 if expected and not visible:
                     violations.append({"property": "caption_visibility", "screen": screen["name"],
                                        "language": screen["language"], "expected": True, "actual": visible})
-                if actual != expected:
+                # Following shows a suffix. Each click must expose the preceding
+                # 50 cards without losing or duplicating any already visible row.
+                start = max(0, len(expected) - DOM_CAP)
+                older = page.locator("#load-older-btn")
+                while actual == expected[start:] and start and older.is_visible():
+                    older.click()
+                    start = max(0, start - OLDER_STEP)
+                    actual = read_cards(page)
+                if errors:
+                    raise RuntimeError(f"student page errors: {errors}")
+                if start or actual != expected or older.is_visible():
+                    expected = expected[start:]
                     first = next((i for i, pair in enumerate(zip(actual, expected))
                                   if pair[0] != pair[1]), min(len(actual), len(expected)))
                     violations.append({
                         "property": "caption_display", "screen": screen["name"],
-                        "language": screen["language"], "first_difference": first,
+                        "language": screen["language"], "first_difference": first, "remaining": start,
                         "expected_count": len(expected), "actual_count": len(actual),
                         "expected": expected[first:first + 1], "actual": actual[first:first + 1],
                     })
                 observations.append({
                     "name": screen["name"], "language": screen["language"],
-                    "cards": len(actual), "last_seq": actual[-1]["seq"] if actual else None,
+                    "initial_cards": initial, "cards": len(actual),
+                    "last_seq": actual[-1]["seq"] if actual else None,
                     "visible": visible,
                 })
                 page.close()
@@ -112,19 +134,27 @@ def main() -> int:
     result = check_screens(screens, args.source_root, args.channel)
     if args.mutation_check:
         result["mutations"] = []
-        for name, change, property_name in (
-            ("display_stops_after_16", "if (msg.seq > 16) return;", "caption_display"),
-            ("hidden_after_16", "if (msg.seq > 16) el.captionScreen.hidden = true;", "caption_visibility"),
-        ):
+        caption = '    case "caption": {\n'
+        changes = [
+            ("display_stops_after_16", caption, caption + "      if (msg.seq > 16) return;\n", "caption_display"),
+            ("hidden_after_16", caption, caption + "      if (msg.seq > 16) el.captionScreen.hidden = true;\n",
+             "caption_visibility"),
+        ]
+        if any(len(s["expected"]) > DOM_CAP for s in screens):
+            changes.append(("lose_older_page", "state.visibleStart - LOAD_OLDER_STEP",
+                            "state.visibleStart - 1", "caption_display"))
+        if any(row.get("untranslated") for s in screens for row in s["expected"]):
+            changes.append(("mislabel_original", 'text.lang = untranslated ? "ja" : msg.lang;',
+                            'text.lang = msg.lang;', "caption_display"))
+        for name, needle, replacement, property_name in changes:
             with tempfile.TemporaryDirectory(prefix="lesson-view-") as directory:
                 scratch = Path(directory)
                 shutil.copytree(args.source_root / "web", scratch / "web")
                 source = scratch / "web/student.js"
                 original = source.read_text(encoding="utf-8")
-                needle = '    case "caption": {\n'
                 if original.count(needle) != 1:
                     raise RuntimeError("student caption mutation no longer matches the source")
-                source.write_text(original.replace(needle, needle + f"      {change}\n"), encoding="utf-8")
+                source.write_text(original.replace(needle, replacement), encoding="utf-8")
                 broken = check_screens(screens, scratch, args.channel)
                 detected = not result["violations"] and any(
                     violation["property"] == property_name for violation in broken["violations"])

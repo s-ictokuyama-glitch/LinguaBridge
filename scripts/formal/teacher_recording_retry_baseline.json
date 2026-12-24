@@ -26,8 +26,11 @@
           "expected": "enabled end button",
           "actual": {
             "end_disabled": true,
+            "end_confirm_hidden": true,
             "start_disabled": false,
-            "warning": "サーバーからの警告: 授業記録を保存できませんでした。保存先を確認し、もう一度「終了」を押してください。",
+            "warning": "マイク取得済み。",
+            "recording_warning": "サーバーからの警告: 授業記録を保存できませんでした。保存先を確認し、もう一度「終了」を押してください。",
+            "recording_warning_hidden": false,
             "page_state": "ended",
             "outgoing": []
           },
@@ -49,8 +52,16 @@
             "warning",
             "retry"
           ],
-          "expected": "サーバーからの警告: 別の警告",
-          "actual": "",
+          "expected": {
+            "warning": "サーバーからの警告: 別の警告",
+            "recording_warning": "",
+            "recording_warning_hidden": true
+          },
+          "actual": {
+            "warning": "",
+            "recording_warning": "",
+            "recording_warning_hidden": true
+          },
           "candidate_count": 4
         }
       },
@@ -73,8 +84,11 @@
           "expected": "enabled end button",
           "actual": {
             "end_disabled": true,
+            "end_confirm_hidden": true,
             "start_disabled": false,
             "warning": "マイク取得済み。",
+            "recording_warning": "",
+            "recording_warning_hidden": true,
             "page_state": "ended",
             "outgoing": []
           },
@@ -100,8 +114,11 @@
           "expected": "enabled end button",
           "actual": {
             "end_disabled": true,
+            "end_confirm_hidden": true,
             "start_disabled": false,
             "warning": "マイク取得済み。",
+            "recording_warning": "",
+            "recording_warning_hidden": true,
             "page_state": "ended",
             "outgoing": []
           },
@@ -139,7 +156,9 @@
             "failure=before_write",
             "start",
             "confirmed_turn",
-            "click_end"
+            "click_end",
+            "attempt_start_while_save_fails",
+            "repair_disk_then_click_end"
           ],
           "expected": [
             {
@@ -148,7 +167,7 @@
             }
           ],
           "actual": [],
-          "candidate_count": 80
+          "candidate_count": 1
         }
       },
       {
@@ -264,8 +283,11 @@
           "expected": "ordinary ended disables end",
           "actual": {
             "end_disabled": false,
+            "end_confirm_hidden": true,
             "start_disabled": false,
             "warning": "マイク取得済み。",
+            "recording_warning": "",
+            "recording_warning_hidden": true,
             "page_state": "ended",
             "outgoing": []
           },
@@ -280,15 +302,15 @@
         "counterexample": {
           "property": "saved_destination",
           "trace": [
-            "failure=after_jsonl",
+            "failure=before_write",
             "start",
             "confirmed_turn",
             "click_end",
             "attempt_start_while_save_fails",
             "repair_disk_then_click_end"
           ],
-          "expected": "2026-11-14_0900_1",
-          "actual": "2026-11-14_0900_2",
+          "expected": "<temp>\\teacher-recording-retry-l4b13609\\tmpv6j_yk8s\\2026-11-14_0900",
+          "actual": "<temp>\\teacher-recording-retry-l4b13609\\tmpv6j_yk8s\\2026-11-14_0900_1",
           "candidate_count": 1
         }
       },
@@ -334,7 +356,8 @@
           "actual": [
             {
               "type": "session",
-              "state": "ended"
+              "state": "ended",
+              "lesson_id": "4872b7ba8162"
             },
             {
               "type": "error",
@@ -342,14 +365,14 @@
               "message": "授業記録を保存できませんでした。保存先を確認し、もう一度「終了」を押してください。"
             }
           ],
-          "candidate_count": 80
+          "candidate_count": 1
         }
       }
     ],
     "restored": "PASS",
     "restored_matches": true
   },
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "scope": {
     "depth": 3,
     "suite": "all",

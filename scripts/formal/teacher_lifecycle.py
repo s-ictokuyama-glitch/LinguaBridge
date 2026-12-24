@@ -16,10 +16,10 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
+SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 SERIAL = ("join_A", "join_B", "leave_A", "leave_B", "start", "pause", "end")
 OVERLAP = ("join_C", "leave_C", "start", "pause", "end", "release_A")
-PREFIX = ("join_A", "start", "begin_join_B_at_close_A")
+PREFIX = ("join_A", "start", "join_B_while_closing_A")
 
 
 class Violation(Exception):
@@ -99,7 +99,7 @@ async def scenario(operations, *, overlap=False):
     expected = Expected()
     clients, sockets = {}, []
     trace = []
-    pending = None
+    joining = None
     held = None
     joined_c = False
 
@@ -121,11 +121,8 @@ async def scenario(operations, *, overlap=False):
         require("pause_reason", trace, expected.auto_paused, lesson.auto_paused)
 
     async def release():
-        nonlocal pending
         held.release_close.set()
-        await asyncio.wait_for(pending, timeout=5)
-        pending = None
-        expected.complete_join("B")
+        await asyncio.gather(*tuple(roster._closing_tasks))
 
     try:
         if overlap:
@@ -134,14 +131,16 @@ async def scenario(operations, *, overlap=False):
             await lesson.control("start")
             expected.control("start")
             held.hold_close = True
-            pending = asyncio.create_task(join("B"))
+            joining = asyncio.create_task(join("B"))
             await asyncio.wait_for(held.close_entered.wait(), timeout=5)
-            expected.teacher = "B"
             trace.extend(PREFIX)
+            require("independent_join", trace, True, joining.done())
+            await joining
+            expected.joined("B")
             inspect()
         for operation in operations:
             if operation in ("start", "pause", "end"):
-                if expected.teacher is None or (expected.teacher == "B" and pending is not None):
+                if expected.teacher is None:
                     return False
                 trace.append(operation)
                 await lesson.control(operation)
@@ -162,14 +161,14 @@ async def scenario(operations, *, overlap=False):
                 await lesson.leave(clients[name])
                 expected.left(name)
             elif operation == "release_A":
-                if pending is None:
+                if held.release_close.is_set():
                     return False
                 trace.append(operation)
                 await release()
             else:
                 raise ValueError(f"unknown operation: {operation}")
             inspect()
-        if pending is not None:
+        if overlap and not held.release_close.is_set():
             trace.append("release_A_at_tail")
             await release()
             inspect()
@@ -177,8 +176,8 @@ async def scenario(operations, *, overlap=False):
     finally:
         for socket in sockets:
             socket.release_close.set()
-        if pending is not None:
-            await asyncio.wait_for(pending, timeout=5)
+        if joining is not None:
+            await asyncio.wait_for(joining, timeout=5)
         await asyncio.wait_for(pipeline.drain(), timeout=5)
         worker.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -215,6 +214,8 @@ async def check(depth, *, case=None, overlap=False):
 
 def mutation_check():
     mutations = (
+        ("block_on_replaced_teacher", "independent_join", "pause,release_A", "roster.py",
+         "self._spawn_close(retired, previous_sender, code)", "await self._close(retired, previous_sender, code)"),
         ("keep_old_teacher", "teacher_owner", "join_A,start,join_B", "roster.py",
          'old = self.teacher() if role == "teacher" else None', 'old = None'),
         ("stale_leave_pauses", "session_state", "join_A,start,join_B,leave_A", "lesson.py",
@@ -230,7 +231,8 @@ def mutation_check():
     )
     results = []
     for name, property_name, case, filename, old, new in mutations:
-        healthy = asyncio.run(check(0, case=case))
+        overlap = "release_A" in case.split(",")
+        healthy = asyncio.run(check(0, case=case, overlap=overlap))
         if healthy["status"] != "PASS" or healthy["counts"]["legal"] != 1:
             raise RuntimeError(f"mutation witness is not healthy: {name}")
         with tempfile.TemporaryDirectory(prefix="teacher-lifecycle-formal-") as directory:
@@ -245,7 +247,8 @@ def mutation_check():
             if source.count(old) != 1:
                 raise RuntimeError(f"mutation site changed: {name}")
             target.write_text(source.replace(old, new), encoding="utf-8")
-            child = subprocess.run([sys.executable, "-B", str(script), "--case", case],
+            child = subprocess.run([sys.executable, "-B", str(script), "--case", case,
+                                    *(["--overlap"] if overlap else [])],
                                    cwd=scratch, capture_output=True, text=True,
                                    encoding="utf-8", timeout=30)
             if child.returncode != 1:

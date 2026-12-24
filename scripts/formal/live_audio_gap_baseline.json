@@ -51,14 +51,14 @@
       ],
       "property": "asr_pcm",
       "expected": [
-        "4e0fcc1c529c053d973334ff0899275d77101204dfb8f100c80b87a28bbbdc17",
-        "181b9e310fb75420870d6428a75c716279d4c3c4ba72e89256c3b2a1d2c3b271",
-        "bc55ae29bd18f8152fba2d827343a445592107888d3ce5a469a7dc621e1bab3e"
+        "ee3cb36ee6981a49d38937bbac7050d5887aa089cd8467c7e7e2ad6913ac4c55",
+        "6819e31c22cc8f81264d06b6b8263fdcf4b2b630bd499fb38e8ce2012a0c47a5",
+        "6366c986daa2415022ee76d3dc2296da6408828648bb3e9c2e97125f6143e001"
       ],
       "actual": [
-        "fafb1ba76e90d25176f06e78f6b64202fc6e5dd97ea10f8dd91f10928ca0971a",
-        "181b9e310fb75420870d6428a75c716279d4c3c4ba72e89256c3b2a1d2c3b271",
-        "4bcf406c3c9b4239cc1c73000b643b77b3cab8302400f6d86a0bffa905505b46"
+        "b5e169e59d067d0b50d4771c73244c827e6f2bb9a5ce90c29cc150a52c3a909f",
+        "6819e31c22cc8f81264d06b6b8263fdcf4b2b630bd499fb38e8ce2012a0c47a5",
+        "d685eef8f1670acbddf9d15c4b21d24b7b45d38e05c0625c1828d49925c9447e"
       ],
       "trace": [
         "cycle 1",
@@ -273,5 +273,5 @@
     }
   },
   "restored_matches": true,
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 }

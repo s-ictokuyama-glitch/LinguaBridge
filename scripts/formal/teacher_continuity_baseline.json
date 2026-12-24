@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "python": "3.12.10",
   "depth": 4,
   "attempted": 4681,
@@ -62,7 +62,7 @@
       "tasks": 11
     },
     "peaks": {
-      "audio_seconds": 1.7,
+      "audio_seconds": 1.5,
       "asr_events": 1,
       "mt_jobs": 1,
       "pending_parts": 1,
@@ -294,17 +294,17 @@
         "property": "bilingual_delivery",
         "expected": {
           "count": 3,
-          "first_difference": 0,
+          "first_difference": 2,
           "item": [
-            1,
-            "zh",
-            "【1】体積が増えます。",
-            "zh:【1】体積が増えます。"
+            3,
+            "en",
+            "【3】体積が増えます。",
+            "en:【3】体積が増えます。"
           ]
         },
         "actual": {
-          "count": 0,
-          "first_difference": 0,
+          "count": 2,
+          "first_difference": 2,
           "item": null
         },
         "trace": [
