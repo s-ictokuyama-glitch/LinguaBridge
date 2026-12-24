@@ -49,8 +49,8 @@
       ],
       "inputSamples": 4536,
       "outputSample": 1,
-      "expected": 17776,
-      "actual": -23064
+      "expected": -174,
+      "actual": -71
     },
     "lose_position": {
       "property": "pcm_sample",
@@ -59,10 +59,10 @@
         -1,
         1
       ],
-      "inputSamples": 4408,
+      "inputSamples": 1024,
       "outputSample": 47,
-      "expected": -8106,
-      "actual": 32767
+      "expected": -5836,
+      "actual": 7
     },
     "truncate_packet": {
       "property": "packet_bytes",
@@ -85,7 +85,8 @@
           "seq": 2,
           "ja": "授業の発話2です。",
           "text": "zh:授業の発話2です。",
-          "lang": "zh"
+          "lang": "zh",
+          "untranslated": false
         }
       },
       "actual": {
@@ -95,7 +96,8 @@
           "seq": 2,
           "ja": "授業の発話2です。",
           "text": "broken",
-          "lang": "zh"
+          "lang": "zh",
+          "untranslated": false
         }
       },
       "trace": [
@@ -104,5 +106,5 @@
     }
   },
   "restored_matches": true,
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 }

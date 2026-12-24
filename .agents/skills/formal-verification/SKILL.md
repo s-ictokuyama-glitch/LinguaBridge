@@ -5,6 +5,8 @@ description: LinguaBridge の変更に対応する有界検証を選び、反例
 
 # 変更に対応する検証を選ぶ
 
+製品の同期点は `5cb0687de6eb0a9641beed2e7a16e6f486628bdb`。[検査別の範囲と破壊例](maintenance-5cb0687.md) と各基準 JSON に結果を記録した。
+
 リポジトリ直下で Python 3.12 の開発環境を使う。確認した版は Python 3.12.10、Node.js 24.22.3、Playwright 1.64.1。ブラウザー検査は Microsoft Edge を使う。
 
 ```powershell
@@ -22,8 +24,22 @@ description: LinguaBridge の変更に対応する有界検証を選び、反例
 .venv/Scripts/python.exe -m pytest -q tests/unit/test_inference_process.py tests/integration/test_serving.py
 ```
 
-- [推論起動](../../../scripts/formal/inference_startup_baseline.json) は準備待ちの60列と実プロセス8条件を確認する。準備期限切れの子を回収した次の要求だけ、再準備中は残り時間を保つ。未解放の warmup では、`slow_recovery` を記録した子が発話3・4を処理し、英中両方に字幕が届くことを確認する。要求1秒・準備5秒は検証用の条件。5種類の破壊のうち `charge_recovery_to_request` で発話3が欠け、復元後は通ることを確認する。
+- [推論起動](../../../scripts/formal/inference_startup_baseline.json) は準備待ちの60列と実プロセス8条件を確認する。[子プロセスの再準備](../../../server/inference_process.py) では、終了した子の回収後やアイドル解放後に再起動を始める要求に残り時間があれば、準備中はその残り時間を保つ。初回の準備や待ち行列には同じ猶予を仮定しない。未解放の warmup では、`slow_recovery` を記録した子が発話3・4を処理し、英中両方に字幕が届くことを確認する。要求1秒・準備5秒は検証用の条件。5種類の破壊のうち `charge_recovery_to_request` で発話3が欠け、復元後は通ることを確認する。
 - [先生再参加](../../../scripts/formal/teacher_page_rejoin_baseline.json) は10条件、4破壊と復元を確認する。切断と停止が重なる順序は上の `test_shutdown_preserves_peer_close_and_closes_open_websocket` が固定する。切断中の接続は1000を保ち、別の接続は1012で閉じる。再読み込みは実モデルでも `teacher_page_rejoin.py --real --case reload live running` と `reload paused running` を試す。
+
+## 音声と字幕の境界
+
+```powershell
+.venv/Scripts/python.exe scripts/formal/run.py --name vad-segmentation turn-assembly teacher-lifecycle client-delivery --run
+```
+
+発話の開始と継続の判定を分け、強制分割後に残る音声も数える。先生の交代は旧接続の終了を保留したまま新しい先生が操作できるかを調べる。字幕は送信した JSON と描画後のカードの両方を調べる。受信済みでも画面の更新は次のフレームまで遅れ得る。
+
+実モデルを使う追加検査はリポジトリ直下から `.venv/Scripts/python.exe scripts/formal/<ファイル名>` で実行する。ローカルのモデルと日本語音声の fixture が必要。英中の実翻訳が必要な検査では、日本語原文への代替表示を翻訳成功に数えない。
+
+- `classroom_language_demand.py --real` と `idle_inference_recovery.py --real` で言語別の配信と再起動を確認する。3言語の順番と直前2件の文脈は制御した検査で確認する。
+- `asr_overload_real.py`、`live_audio_gap_real.py`、`morph_silence_real.py`、`translation_backpressure_real.py` で過負荷と無音後の回復を確認する。
+- `lesson_audio_boundary_real.py` と `teacher_audio_resume_real.py` はそれぞれ `--action end` と `--action pause` を実行する。終了後は時刻の起点をリセットし、一時停止後は維持する。
 
 ## 基準を更新する
 

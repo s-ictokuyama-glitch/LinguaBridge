@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
+SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 JOIN, TEACHER = "4831", "604831"
 DEPTH = 8
 TIMES = (0.0, 59.9, 60.0, 60.1, 120.1)

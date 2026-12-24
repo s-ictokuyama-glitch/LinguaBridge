@@ -1,9 +1,77 @@
 {
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "status": "PASS",
-  "scenarios": 129768,
-  "inputs_at_or_above_limit": 3924,
+  "scenarios": 133340,
+  "inputs_at_or_above_limit": 4032,
+  "hysteresis_cases": 1024,
   "mutations": [
+    {
+      "name": "ignore_continuation",
+      "frames": [
+        0.6,
+        0.4
+      ],
+      "cuts": [],
+      "detected": true,
+      "violation": {
+        "property": "hysteresis",
+        "probabilities": [
+          0.6,
+          0.4
+        ],
+        "expected": [
+          true,
+          true
+        ],
+        "actual": [
+          false,
+          true
+        ]
+      }
+    },
+    {
+      "name": "keep_all_silence",
+      "frames": "vsssv",
+      "cuts": [],
+      "detected": true,
+      "violation": {
+        "property": "silence_handoff",
+        "expected": [
+          6,
+          false,
+          750
+        ],
+        "actual": [
+          8,
+          false,
+          750
+        ]
+      }
+    },
+    {
+      "name": "discard_handoff",
+      "frames": "vsssv",
+      "cuts": [],
+      "detected": true,
+      "violation": {
+        "property": "pcm_partition",
+        "segment": 2,
+        "expected": {
+          "start": 0.75,
+          "pcm": [
+            6,
+            -7
+          ]
+        },
+        "actual": {
+          "start": 1.0,
+          "pcm": [
+            2008,
+            -2009
+          ]
+        }
+      }
+    },
     {
       "name": "drop_carry",
       "frames": "vvsvv",

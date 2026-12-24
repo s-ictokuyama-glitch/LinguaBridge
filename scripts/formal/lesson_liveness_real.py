@@ -86,7 +86,8 @@ async def run(args):
         'status': 'RUNNING',
         'python': platform.python_version(),
         'dependencies': {name: importlib.metadata.version(name) for name in (
-            'numpy', 'onnxruntime', 'llama-cpp-python', 'faster-whisper',
+            'numpy', 'onnxruntime', 'llama-cpp-python',
+            *(('faster-whisper',) if config.asr.engine == 'faster-whisper' else ()),
         )},
         'input': str(wav_path.resolve()),
         'input_sha256': hashlib.sha256(wav_path.read_bytes()).hexdigest(),
@@ -154,7 +155,7 @@ async def run(args):
             expected = [(f['seq'], f['ja']) for f in finals]
             for lang, frames in captions.items():
                 assert [(f['seq'], f['ja']) for f in frames] == expected, (iteration, lang, expected, frames)
-                assert all(f['lang'] == lang and f['text'].strip() for f in frames)
+                assert all(f['lang'] == lang and f['text'].strip() and not f['untranslated'] for f in frames)
                 assert students[lang].closed is None
             assert pipeline.asr_dropped_segments == 0
             assert pipeline.queue_depth == 0
@@ -180,7 +181,7 @@ async def run(args):
                 'name': f'real-model-{args.repeats}',
                 'language': lang,
                 'frames': socket.frames,
-                'expected': [{key: frame[key] for key in ('seq', 'ja', 'text', 'lang')}
+                'expected': [{key: frame[key] for key in ('seq', 'ja', 'text', 'lang', 'untranslated')}
                              for frame in socket.frames if frame['type'] == 'caption'],
             } for lang, socket in students.items()])
         save()

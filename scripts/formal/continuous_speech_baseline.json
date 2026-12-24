@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "python": "3.12.10",
   "violations": [],
   "bounded": {
@@ -9,9 +9,9 @@
     "failed": 0,
     "failures": [],
     "quiet_period_frames": [
-      876,
-      907,
-      938
+      438,
+      469,
+      500
     ],
     "chunk_samples": [
       511,
@@ -23,7 +23,7 @@
       "hold_asr",
       "hold_mt"
     ],
-    "trigger_frames": 938
+    "trigger_frames": 500
   },
   "sustained": {
     "status": "PASS",
@@ -32,15 +32,15 @@
     "asr_service_s": 0.2,
     "mt_service_s": 0.2,
     "peaks": {
-      "audio_seconds": 29.024,
+      "audio_seconds": 15.008,
       "mt_jobs": 1,
-      "segment_frames": 937,
-      "pending_parts": 1,
+      "segment_frames": 499,
+      "pending_parts": 0,
       "history": 50,
-      "cache": 102
+      "cache": 398
     },
-    "asr_calls": 105,
-    "captions_per_language": 53,
+    "asr_calls": 201,
+    "captions_per_language": 201,
     "continuation": true
   },
   "mutations": [
@@ -53,21 +53,21 @@
         "expected": [
           [
             0,
-            464384
+            240128
           ],
           [
-            464384,
-            928768
+            240128,
+            480256
           ]
         ],
         "actual": [
           [
             0,
-            464384
+            240128
           ]
         ],
         "trace": [
-          "frames=1846, quiet_period=907",
+          "frames=970, quiet_period=469",
           "chunk=511, release=hold_mt"
         ]
       }
@@ -78,10 +78,10 @@
       "detected": true,
       "violation": {
         "property": "segment_bound",
-        "expected": "fewer than 938 frames",
-        "actual": 938,
+        "expected": "fewer than 500 frames",
+        "actual": 500,
         "trace": [
-          "frames=1846, quiet_period=907",
+          "frames=970, quiet_period=469",
           "chunk=511, release=hold_mt"
         ]
       }
@@ -92,10 +92,10 @@
       "detected": true,
       "violation": {
         "property": "segment_bound",
-        "expected": "fewer than 938 frames",
-        "actual": 938,
+        "expected": "fewer than 500 frames",
+        "actual": 500,
         "trace": [
-          "frames=1846, quiet_period=907",
+          "frames=970, quiet_period=469",
           "chunk=511, release=hold_mt"
         ]
       }
@@ -107,20 +107,23 @@
       "violation": {
         "property": "turn_progress",
         "expected": {
+          "count": 2,
+          "first_difference": 0,
+          "item": [
+            1,
+            "【0:240128】温度が高いので"
+          ]
+        },
+        "actual": {
           "count": 1,
           "first_difference": 0,
           "item": [
             1,
-            "【0:464384】温度が高いので【464384:928768】温度が高いので"
+            "【0:240128】温度が高いので【240128:480256】温度が高いので"
           ]
         },
-        "actual": {
-          "count": 0,
-          "first_difference": 0,
-          "item": null
-        },
         "trace": [
-          "frames=1846, quiet_period=907",
+          "frames=970, quiet_period=469",
           "chunk=511, release=hold_mt"
         ]
       }
@@ -132,12 +135,12 @@
       "violation": {
         "property": "bilingual_delivery",
         "expected": {
-          "count": 1,
+          "count": 2,
           "first_difference": 0,
           "item": [
             1,
-            "【0:464384】温度が高いので【464384:928768】温度が高いので",
-            "en:【0:464384】温度が高いので【464384:928768】温度が高いので",
+            "【0:240128】温度が高いので",
+            "en:【0:240128】温度が高いので",
             "en"
           ]
         },
@@ -147,7 +150,7 @@
           "item": null
         },
         "trace": [
-          "frames=1846, quiet_period=907",
+          "frames=970, quiet_period=469",
           "chunk=511, release=hold_mt"
         ]
       }
@@ -167,7 +170,7 @@
           "mt_running": true
         },
         "trace": [
-          "frames=1846, quiet_period=907",
+          "frames=970, quiet_period=469",
           "chunk=511, release=hold_mt"
         ]
       }
@@ -184,7 +187,7 @@
         },
         "actual": 0,
         "trace": [
-          "continuous PCM 61.1s"
+          "continuous PCM 18.0s"
         ]
       }
     },
@@ -195,23 +198,23 @@
       "violation": {
         "property": "retained_state_bound",
         "expected": {
-          "audio_seconds": 30.016,
+          "audio_seconds": 16.032,
           "mt_jobs": 1,
-          "segment_frames": 937,
-          "pending_parts": 1,
+          "segment_frames": 499,
+          "pending_parts": 0,
           "history": 50,
           "cache": 512
         },
         "actual": {
           "audio_seconds": 0.0,
           "mt_jobs": 0,
-          "segment_frames": 39,
-          "pending_parts": 2,
+          "segment_frames": 37,
+          "pending_parts": 1,
           "history": 0,
           "cache": 0
         },
         "trace": [
-          "continuous PCM 59.2s"
+          "continuous PCM 16.1s"
         ]
       }
     },
@@ -224,7 +227,7 @@
         "expected": 0,
         "actual": 1,
         "trace": [
-          "continuous PCM 30.0s"
+          "continuous PCM 15.9s"
         ]
       }
     }
@@ -234,7 +237,7 @@
   "configuration": {
     "vad.engine": "silero",
     "vad.threshold": 0.5,
-    "vad.max_utterance_s": 30,
+    "vad.max_utterance_s": 16,
     "turn.strategy": "morph",
     "turn.classifier": "surface",
     "turn.morph.max_turn_s": 30.0,

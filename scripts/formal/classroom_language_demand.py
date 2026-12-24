@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from scripts.formal.lesson_liveness import (
     ControlledExecutor, Recognition, Socket, Translation, Violation, callbacks, japanese,
 )
-from server.config import load_config
+from server.config import Language, load_config
 from server.connection import Connection
 from server.inference import InferenceRunner, InferenceSucceeded
 from server.lesson import Lesson
@@ -29,7 +29,12 @@ from server.ws_protocol import JoinMessage
 PACKET = 3200
 FILES = ("03", "02", "07", "05")
 CUTS = ("asr", "mt0", "mt1")
-LANG = {"E": "en", "Z": "zh"}
+LANG = {"E": "en", "Z": "zh", "F": "fr"}
+
+
+class ContextTranslation(Translation):
+    def translate(self, text, lang, context=()):
+        return super().translate(text, lang)
 
 
 @dataclass(frozen=True)
@@ -50,6 +55,7 @@ class Case:
 
 
 def all_cases():
+    yield Case("EZF", "111", "111", "asr")
     masks = ["".join(bits) for bits in product("01", repeat=3)]
     for values in product(("EEZ", "ZZE"), masks, masks, CUTS):
         case = Case(*values)
@@ -130,6 +136,9 @@ async def start_lesson(lesson, connection, timeout):
 
 async def exercise(config, case, models=None):
     native = models is not None
+    multilingual = "F" in case.seats
+    if multilingual:
+        config.languages.append(Language(code="fr", label="Français"))
     timeout = 120 if native else 5
     if native:
         from scripts.formal.lesson_audio_boundary_real import read_fixture
@@ -146,9 +155,10 @@ async def exercise(config, case, models=None):
             waves.append(pcm + bytes(-len(pcm) % 25600))
     else:
         config.vad.engine, config.vad.threshold = "energy", 300
-        pipeline = Pipeline(Roster(config.limits), config, Recognition(), Translation())
+        pipeline = Pipeline(Roster(config.limits), config, Recognition(), ContextTranslation())
         lesson = Lesson(pipeline, config, join_code="0412")
-        waves = [(1000 + seq).to_bytes(2, "little") * 3200 + bytes(10 * PACKET) for seq in range(1, 5)]
+        waves = [(1000 + seq).to_bytes(2, "little") * 3200 + bytes(10 * PACKET)
+                 for seq in range(1, 7 if multilingual else 5)]
 
     reached, release = asyncio.Event(), asyncio.Event()
     recognized, requested, translated = [], [], {}
@@ -163,14 +173,14 @@ async def exercise(config, case, models=None):
             if kind == "asr":
                 asr_attempts += 1
             else:
-                requested.append(operation.args)
+                requested.append(operation.args if len(operation.args) == 3 else (*operation.args, ()))
             outcome = await run(operation, timeout=timeout)
             if isinstance(outcome, InferenceSucceeded):
                 if kind == "asr":
                     recognized.append(outcome.value.text)
                     hold = case.cut == "asr" and len(recognized) == 1
                 else:
-                    ja, lang = operation.args
+                    ja, lang = operation.args[:2]
                     translated[ja, lang] = outcome.value
                     hold = (case.cut, len(requested)) in (("mt0", 1), ("mt1", 2))
                 if hold:
@@ -226,7 +236,11 @@ async def exercise(config, case, models=None):
         finals = [(m["seq"], m["ja"]) for m in teacher.frames if m["type"] == "asr_final"]
         equal("teacher_finals", list(enumerate(texts, 1)), finals, trace)
         expected_calls = [(ja, lang) for ja, langs in zip(texts, demand, strict=True) for lang in langs]
-        equal("translations_per_language", sorted(expected_calls), sorted(requested), trace)
+        equal("translations_per_language", sorted(expected_calls), sorted(r[:2] for r in requested), trace)
+        expected_contexts = [(ja, lang, tuple(texts[max(0, i - 2):i]))
+                             for i, (ja, langs) in enumerate(zip(texts, demand, strict=True))
+                             for lang in langs]
+        equal("translation_context", sorted(expected_contexts), sorted(requested), trace)
         equal("model_results", sorted(expected_calls), sorted(k for k, v in translated.items() if v.strip()), trace)
         translations = translated if native else {(ja, lang): f"{lang}:{ja}" for ja, lang in expected_calls}
         students.verify(texts, translations, trace)
@@ -270,12 +284,15 @@ async def exercise(config, case, models=None):
             verify(demand)
 
             returned = await students.change(case.before, "return")
-            for seq in (3, 4):
+            for seq in range(3, len(waves) + 1):
                 students.expect(returned, seq)
                 demand.append(case.languages(case.before))
                 await feed(waves[seq - 1])
             await drain()
             verify(demand)
+            if multilingual and all(langs == set(LANG.values()) for langs in demand):
+                first = [lang for _, lang, _ in requested[::3]]
+                equal("language_rotation", sorted(list(LANG.values()) * 2), sorted(first), trace)
         return dict(asr_calls=asr_attempts, mt_calls=len(requested),
                     captions=students.received_count(), texts=recognized)
     finally:
@@ -341,6 +358,7 @@ async def search(cases, models, *, long_lesson=False):
             "silero", "haas-onnx", "hy-mt2"):
         raise ValueError("the native replay requires the shipping models")
     results, failures = [], {}
+    result_three_languages = None
     passed = failed = 0
     by_cut = Counter()
     for case in cases:
@@ -348,6 +366,8 @@ async def search(cases, models, *, long_lesson=False):
         try:
             result = await asyncio.wait_for(exercise(config.model_copy(deep=True), case, models),
                                             timeout=600 if models is not None else 15)
+            if "F" in case.seats:
+                result_three_languages = result
             if len(case.seats) >= 64:
                 results.append(dict(cut=case.cut, **result))
             passed += 1
@@ -356,6 +376,8 @@ async def search(cases, models, *, long_lesson=False):
             failures.setdefault(error.detail["property"], error.detail)
     report = dict(status="FAIL" if failed else "PASS", passed=passed, failed=failed, by_cut=dict(by_cut),
                   full_class=results, first_counterexamples=failures)
+    if result_three_languages:
+        report["three_languages"] = result_three_languages
     if long_lesson:
         try:
             report["lesson"] = await asyncio.wait_for(sustained(config), 90)
@@ -384,7 +406,7 @@ def main():
         if (not case.seats or set(case.seats) - LANG.keys() or case.cut not in CUTS
                 or any(len(m) != len(case.seats) or set(m) - {"0", "1"} or m.count("1") > 64
                        for m in (case.before, case.after)) or not case.feasible()):
-            parser.error("expected E/Z seats, matching attendance masks, and a reachable asr/mt0/mt1 cut")
+            parser.error("expected E/Z/F seats, matching attendance masks, and a reachable asr/mt0/mt1 cut")
         cases = [case]
     if args.real:
         cases = full_class()

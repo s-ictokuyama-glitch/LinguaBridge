@@ -32,7 +32,7 @@ from server.publication import Publication
 from server.serving import ListenerSpec, start_listeners
 
 
-SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
+SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 PATHS = ("socket", "reload", "takeover")
 STATES = ("live", "paused")
 MEDIA = ("running", "suspended", "ended")
@@ -92,13 +92,14 @@ class Classroom:
         await acknowledge_input(teacher)
         pipeline = self.app.state.pipeline
         await pipeline.drain(timeout=120 if self.real else 5)
-        # FIFO markers follow all queued captions. DOM reads then see every card,
-        # including unexpected duplicates or a caption sent while paused.
+        # The FIFO marker orders WebSocket messages. student.js batches the DOM
+        # update in a later animation frame, independent of the expected count.
         self.barrier += 1
         pipeline.roster.broadcast(dict(type="probe_barrier", id=self.barrier))
         rows = {}
         for lang, student in self.students.items():
-            await student.wait_for_function("id => probe.barrier === id", arg=self.barrier)
+            await student.wait_for_function(
+                "id => probe.barrier === id && state.renderRafId === null", arg=self.barrier)
             rows[lang] = await student.locator("#cards .card").evaluate_all(CARD_ROWS)
         return rows
 
@@ -264,7 +265,7 @@ async def mutations(browser, baseline):
          'el.startBtn.disabled = ', 'el.startBtn.disabled = s === "paused" || ',
          {"resume_state", "first_captions", "following_captions"}),
         ("lost_third_card", ("socket", "live", "running"), "student.js",
-         '  card.dataset.seq = String(msg.seq);', '  if (msg.seq === 3 && msg.lang === "zh") return;\n  card.dataset.seq = String(msg.seq);',
+         '    case "caption": {', '    case "caption": {\n      if (msg.seq === 3 && msg.lang === "zh") return;',
          {"following_captions"}),
         ("resume_manual_pause", ("reload", "paused", "running"), "teacher.js",
          '      applySessionState(msg.session_state);',

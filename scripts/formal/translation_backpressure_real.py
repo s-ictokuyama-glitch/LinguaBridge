@@ -46,7 +46,7 @@ async def classroom(config, recordings, *, congested):
     async def slow_translation(operation, *, timeout):
         outcome = await run_model(operation, timeout=timeout)
         if isinstance(outcome, InferenceSucceeded):
-            ja, lang = operation.args
+            ja, lang = operation.args[:2]
             translations[lang].append((ja, outcome.value))
             if congested and not first_result.is_set():
                 first_result.set()
@@ -168,7 +168,7 @@ async def check(models_dir):
         raise Violation("admitted_recordings", expected, received, FILES)
     return dict(status="PASS", control=control, congested=actual,
                 input_pcm_sha256={k: hashlib.sha256(v).hexdigest() for k, v in recordings.items()},
-                versions={p: version(p) for p in ("onnxruntime", "llama-cpp-python", "faster-whisper")})
+                versions={p: version(p) for p in ("onnxruntime", "llama-cpp-python")})
 
 
 if __name__ == "__main__":

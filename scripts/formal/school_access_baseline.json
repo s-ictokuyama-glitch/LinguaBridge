@@ -10,18 +10,18 @@
     },
     "limits": {
       "depth": 8,
-      "states": 4891,
-      "transitions": 28586,
+      "states": 6139,
+      "transitions": 32276,
       "states_by_shortest_depth": {
         "0": 1,
         "1": 9,
         "2": 39,
         "3": 115,
         "4": 270,
-        "5": 535,
-        "6": 903,
-        "7": 1317,
-        "8": 1702
+        "5": 545,
+        "6": 985,
+        "7": 1635,
+        "8": 2540
       },
       "times": [
         0.0,
@@ -30,7 +30,7 @@
         60.1,
         120.1
       ],
-      "deadline_boundary_cases": 960
+      "deadline_boundary_cases": 60
     },
     "join-wiring": {
       "cases": 13
@@ -200,7 +200,8 @@
         },
         "actual": {
           "status": 200,
-          "disclose": true
+          "disclose": true,
+          "join_code": true
         }
       }
     },
@@ -222,7 +223,8 @@
         },
         "actual": {
           "status": 200,
-          "disclose": true
+          "disclose": true,
+          "join_code": true
         }
       }
     },
@@ -244,7 +246,8 @@
         },
         "actual": {
           "status": 200,
-          "disclose": true
+          "disclose": true,
+          "join_code": true
         }
       }
     },
@@ -291,7 +294,8 @@
         },
         "actual": {
           "status": 200,
-          "disclose": true
+          "disclose": true,
+          "join_code": true
         }
       }
     },
@@ -338,7 +342,8 @@
         },
         "actual": {
           "status": 200,
-          "disclose": true
+          "disclose": true,
+          "join_code": true
         }
       }
     },
@@ -385,7 +390,8 @@
         },
         "actual": {
           "status": 200,
-          "disclose": true
+          "disclose": true,
+          "join_code": true
         }
       }
     },
@@ -407,7 +413,8 @@
         },
         "actual": {
           "status": 200,
-          "disclose": false
+          "disclose": false,
+          "join_code": false
         }
       }
     },
@@ -429,7 +436,8 @@
         },
         "actual": {
           "status": 200,
-          "disclose": false
+          "disclose": false,
+          "join_code": false
         }
       }
     },
@@ -451,7 +459,8 @@
         },
         "actual": {
           "status": 200,
-          "disclose": false
+          "disclose": false,
+          "join_code": false
         }
       }
     },
@@ -476,8 +485,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ],
         "actual": [
@@ -492,57 +507,34 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ]
       }
     },
-    "roles_not_summed": {
+    "roles_cross_blocked": {
       "detected": true,
-      "expected_property": "limit_accounting",
+      "expected_property": "join_outcome",
       "status": "FAIL",
       "violation": {
-        "property": "limit_accounting",
+        "property": "join_outcome",
         "trace": [
+          "192.168.5.10 join student wrong",
           "192.168.5.10 join student wrong",
           "192.168.5.10 join student wrong",
           "192.168.5.10 join student wrong",
           "192.168.5.10 join student wrong",
           "192.168.5.10 join teacher wrong"
         ],
-        "expected": [
-          [
-            [
-              0,
-              0
-            ],
-            [
-              0,
-              0
-            ]
-          ],
-          [
-            60.0,
-            null
-          ]
-        ],
-        "actual": [
-          [
-            [
-              4,
-              1
-            ],
-            [
-              0,
-              0
-            ]
-          ],
-          [
-            null,
-            null
-          ]
-        ]
+        "expected": "bad_code",
+        "actual": "rate_limited"
       }
     },
     "threshold_late": {
@@ -570,8 +562,14 @@
             ]
           ],
           [
-            60.0,
-            null
+            [
+              60.0,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ],
         "actual": [
@@ -586,8 +584,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ]
       }
@@ -614,8 +618,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ],
         "actual": [
@@ -630,8 +640,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ]
       }
@@ -658,8 +674,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ],
         "actual": [
@@ -674,8 +696,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ]
       }
@@ -744,8 +772,14 @@
             ]
           ],
           [
-            60.0,
-            null
+            [
+              60.0,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ],
         "actual": [
@@ -760,8 +794,14 @@
             ]
           ],
           [
-            59.0,
-            null
+            [
+              59.0,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ]
       }
@@ -806,8 +846,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ],
         "actual": [
@@ -822,8 +868,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ]
       }
@@ -849,8 +901,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ],
         "actual": [
@@ -865,8 +923,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ]
       }
@@ -892,8 +956,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ],
         "actual": [
@@ -908,8 +978,14 @@
             ]
           ],
           [
-            null,
-            null
+            [
+              null,
+              null
+            ],
+            [
+              null,
+              null
+            ]
           ]
         ]
       }
@@ -943,18 +1019,18 @@
       },
       "limits": {
         "depth": 8,
-        "states": 4891,
-        "transitions": 28586,
+        "states": 6139,
+        "transitions": 32276,
         "states_by_shortest_depth": {
           "0": 1,
           "1": 9,
           "2": 39,
           "3": 115,
           "4": 270,
-          "5": 535,
-          "6": 903,
-          "7": 1317,
-          "8": 1702
+          "5": 545,
+          "6": 985,
+          "7": 1635,
+          "8": 2540
         },
         "times": [
           0.0,
@@ -963,7 +1039,7 @@
           60.1,
           120.1
         ],
-        "deadline_boundary_cases": 960
+        "deadline_boundary_cases": 60
       },
       "join-wiring": {
         "cases": 13
@@ -974,7 +1050,7 @@
       }
     }
   },
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "product_root": ".",
   "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
   "dependencies": {

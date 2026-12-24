@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "python": "3.12.10",
   "violations": [],
   "decode": {
@@ -473,13 +473,13 @@
         "property": "caption_continuation",
         "expected": [
           "光です。",
-          "ですですですですですですですですですです。",
+          "あいうえおかきくけこ。",
           "光です。",
-          "ですですですですですですですですですです。",
+          "あいうえおかきくけこ。",
           "光です。",
-          "ですですですですですですですですですです。",
+          "あいうえおかきくけこ。",
           "光です。",
-          "ですですですですですですですですですです。",
+          "あいうえおかきくけこ。",
           "光です。"
         ],
         "actual": [],
@@ -502,7 +502,7 @@
     }
   ],
   "restored_matches": true,
-  "source_sha256": "8646ffbc75e5647b3665eb33cb2895aff7c3a2b7ff602c694c2a23f1eca81aaf",
+  "source_sha256": "3b919664ba2b3c4a9ef69e5300ec67bd515c18ef794024caf36e828513f683b4",
   "decoding_sha256": "e535e51bed8729c3d1c5acb5d016feae774f8b13160f2dccbcd4841ad6ecd5be",
   "bounds": {
     "encoded_frames": [

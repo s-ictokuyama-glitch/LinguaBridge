@@ -80,7 +80,7 @@ async def check(action, models_dir):
     return {"status": "PASS" if all(properties.values()) else "FAIL", "action": action,
             "properties": properties, "wire": wire, "lessons": lessons,
             "input_sha256": {k: hashlib.sha256(v).hexdigest() for k, v in fixtures.items()},
-            "versions": {pkg: version(pkg) for pkg in ("onnxruntime", "llama-cpp-python", "faster-whisper")}}
+            "versions": {pkg: version(pkg) for pkg in ("onnxruntime", "llama-cpp-python")}}
 
 
 if __name__ == "__main__":

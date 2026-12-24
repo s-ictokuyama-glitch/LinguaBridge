@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "depth": 6,
   "callback_rounds": 16,
   "attempted": 19531,
@@ -55,8 +55,8 @@
       "asr_calls": 2,
       "mt_calls": 4,
       "captions": {
-        "en": 1,
-        "zh": 1
+        "en": 2,
+        "zh": 2
       },
       "cache_hits": 0,
       "history_size": 2
@@ -102,13 +102,13 @@
           "feed_pcm(3)",
           "drain_with_eventual_inference_completion",
           "asr_ok(3)",
-          "mt_ok(('授業の発話3です。', 'en'))",
           "mt_ok(('授業の発話3です。', 'zh'))",
+          "mt_ok(('授業の発話3です。', 'en'))",
           "feed_pcm(4)",
           "drain_with_eventual_inference_completion",
           "asr_ok(4)",
-          "mt_ok(('授業の発話4です。', 'en'))",
           "mt_ok(('授業の発話4です。', 'zh'))",
+          "mt_ok(('授業の発話4です。', 'en'))",
           "feed_pcm(5)",
           "drain_with_eventual_inference_completion",
           "asr_ok(5)",
@@ -122,13 +122,13 @@
           "feed_pcm(7)",
           "drain_with_eventual_inference_completion",
           "asr_ok(7)",
-          "mt_ok(('授業の発話7です。', 'en'))",
           "mt_ok(('授業の発話7です。', 'zh'))",
+          "mt_ok(('授業の発話7です。', 'en'))",
           "feed_pcm(8)",
           "drain_with_eventual_inference_completion",
           "asr_ok(8)",
-          "mt_ok(('授業の発話8です。', 'en'))",
           "mt_ok(('授業の発話8です。', 'zh'))",
+          "mt_ok(('授業の発話8です。', 'en'))",
           "feed_pcm(9)",
           "drain_with_eventual_inference_completion",
           "asr_ok(9)",
@@ -142,13 +142,13 @@
           "feed_pcm(11)",
           "drain_with_eventual_inference_completion",
           "asr_ok(11)",
-          "mt_ok(('授業の発話11です。', 'en'))",
           "mt_ok(('授業の発話11です。', 'zh'))",
+          "mt_ok(('授業の発話11です。', 'en'))",
           "feed_pcm(12)",
           "drain_with_eventual_inference_completion",
           "asr_ok(12)",
-          "mt_ok(('授業の発話12です。', 'en'))",
           "mt_ok(('授業の発話12です。', 'zh'))",
+          "mt_ok(('授業の発話12です。', 'en'))",
           "feed_pcm(13)",
           "drain_with_eventual_inference_completion",
           "asr_ok(13)",
@@ -162,8 +162,8 @@
           "feed_pcm(15)",
           "drain_with_eventual_inference_completion",
           "asr_ok(15)",
-          "mt_ok(('授業の発話15です。', 'en'))",
           "mt_ok(('授業の発話15です。', 'zh'))",
+          "mt_ok(('授業の発話15です。', 'en'))",
           "feed_pcm(16)",
           "drain_with_eventual_inference_completion",
           "asr_ok(16)"
@@ -206,7 +206,8 @@
             "seq": 130,
             "ja": "授業の発話130です。",
             "text": "en:授業の発話130です。",
-            "lang": "en"
+            "lang": "en",
+            "untranslated": false
           }
         },
         "actual": {
@@ -500,258 +501,258 @@
           "mt_ok(('授業の発話1です。', 'zh'))",
           "mt_ok(('授業の発話2です。', 'en'))",
           "mt_ok(('授業の発話2です。', 'zh'))",
-          "mt_ok(('授業の発話3です。', 'en'))",
           "mt_ok(('授業の発話3です。', 'zh'))",
-          "mt_ok(('授業の発話4です。', 'en'))",
+          "mt_ok(('授業の発話3です。', 'en'))",
           "mt_ok(('授業の発話4です。', 'zh'))",
+          "mt_ok(('授業の発話4です。', 'en'))",
           "mt_ok(('授業の発話5です。', 'en'))",
           "mt_ok(('授業の発話5です。', 'zh'))",
           "mt_ok(('授業の発話6です。', 'en'))",
           "mt_ok(('授業の発話6です。', 'zh'))",
-          "mt_ok(('授業の発話7です。', 'en'))",
           "mt_ok(('授業の発話7です。', 'zh'))",
-          "mt_ok(('授業の発話8です。', 'en'))",
+          "mt_ok(('授業の発話7です。', 'en'))",
           "mt_ok(('授業の発話8です。', 'zh'))",
+          "mt_ok(('授業の発話8です。', 'en'))",
           "mt_ok(('授業の発話9です。', 'en'))",
           "mt_ok(('授業の発話9です。', 'zh'))",
           "mt_ok(('授業の発話10です。', 'en'))",
           "mt_ok(('授業の発話10です。', 'zh'))",
-          "mt_ok(('授業の発話11です。', 'en'))",
           "mt_ok(('授業の発話11です。', 'zh'))",
-          "mt_ok(('授業の発話12です。', 'en'))",
+          "mt_ok(('授業の発話11です。', 'en'))",
           "mt_ok(('授業の発話12です。', 'zh'))",
+          "mt_ok(('授業の発話12です。', 'en'))",
           "mt_ok(('授業の発話13です。', 'en'))",
           "mt_ok(('授業の発話13です。', 'zh'))",
           "mt_ok(('授業の発話14です。', 'en'))",
           "mt_ok(('授業の発話14です。', 'zh'))",
-          "mt_ok(('授業の発話15です。', 'en'))",
           "mt_ok(('授業の発話15です。', 'zh'))",
-          "mt_ok(('授業の発話16です。', 'en'))",
+          "mt_ok(('授業の発話15です。', 'en'))",
           "mt_ok(('授業の発話16です。', 'zh'))",
+          "mt_ok(('授業の発話16です。', 'en'))",
           "mt_ok(('授業の発話17です。', 'en'))",
           "mt_ok(('授業の発話17です。', 'zh'))",
           "mt_ok(('授業の発話18です。', 'en'))",
           "mt_ok(('授業の発話18です。', 'zh'))",
-          "mt_ok(('授業の発話19です。', 'en'))",
           "mt_ok(('授業の発話19です。', 'zh'))",
-          "mt_ok(('授業の発話20です。', 'en'))",
+          "mt_ok(('授業の発話19です。', 'en'))",
           "mt_ok(('授業の発話20です。', 'zh'))",
+          "mt_ok(('授業の発話20です。', 'en'))",
           "mt_ok(('授業の発話21です。', 'en'))",
           "mt_ok(('授業の発話21です。', 'zh'))",
           "mt_ok(('授業の発話22です。', 'en'))",
           "mt_ok(('授業の発話22です。', 'zh'))",
-          "mt_ok(('授業の発話23です。', 'en'))",
           "mt_ok(('授業の発話23です。', 'zh'))",
-          "mt_ok(('授業の発話24です。', 'en'))",
+          "mt_ok(('授業の発話23です。', 'en'))",
           "mt_ok(('授業の発話24です。', 'zh'))",
+          "mt_ok(('授業の発話24です。', 'en'))",
           "mt_ok(('授業の発話25です。', 'en'))",
           "mt_ok(('授業の発話25です。', 'zh'))",
           "mt_ok(('授業の発話26です。', 'en'))",
           "mt_ok(('授業の発話26です。', 'zh'))",
-          "mt_ok(('授業の発話27です。', 'en'))",
           "mt_ok(('授業の発話27です。', 'zh'))",
-          "mt_ok(('授業の発話28です。', 'en'))",
+          "mt_ok(('授業の発話27です。', 'en'))",
           "mt_ok(('授業の発話28です。', 'zh'))",
+          "mt_ok(('授業の発話28です。', 'en'))",
           "mt_ok(('授業の発話29です。', 'en'))",
           "mt_ok(('授業の発話29です。', 'zh'))",
           "mt_ok(('授業の発話30です。', 'en'))",
           "mt_ok(('授業の発話30です。', 'zh'))",
-          "mt_ok(('授業の発話31です。', 'en'))",
           "mt_ok(('授業の発話31です。', 'zh'))",
-          "mt_ok(('授業の発話32です。', 'en'))",
+          "mt_ok(('授業の発話31です。', 'en'))",
           "mt_ok(('授業の発話32です。', 'zh'))",
+          "mt_ok(('授業の発話32です。', 'en'))",
           "mt_ok(('授業の発話33です。', 'en'))",
           "mt_ok(('授業の発話33です。', 'zh'))",
           "mt_ok(('授業の発話34です。', 'en'))",
           "mt_ok(('授業の発話34です。', 'zh'))",
-          "mt_ok(('授業の発話35です。', 'en'))",
           "mt_ok(('授業の発話35です。', 'zh'))",
-          "mt_ok(('授業の発話36です。', 'en'))",
+          "mt_ok(('授業の発話35です。', 'en'))",
           "mt_ok(('授業の発話36です。', 'zh'))",
+          "mt_ok(('授業の発話36です。', 'en'))",
           "mt_ok(('授業の発話37です。', 'en'))",
           "mt_ok(('授業の発話37です。', 'zh'))",
           "mt_ok(('授業の発話38です。', 'en'))",
           "mt_ok(('授業の発話38です。', 'zh'))",
-          "mt_ok(('授業の発話39です。', 'en'))",
           "mt_ok(('授業の発話39です。', 'zh'))",
-          "mt_ok(('授業の発話40です。', 'en'))",
+          "mt_ok(('授業の発話39です。', 'en'))",
           "mt_ok(('授業の発話40です。', 'zh'))",
+          "mt_ok(('授業の発話40です。', 'en'))",
           "mt_ok(('授業の発話41です。', 'en'))",
           "mt_ok(('授業の発話41です。', 'zh'))",
           "mt_ok(('授業の発話42です。', 'en'))",
           "mt_ok(('授業の発話42です。', 'zh'))",
-          "mt_ok(('授業の発話43です。', 'en'))",
           "mt_ok(('授業の発話43です。', 'zh'))",
-          "mt_ok(('授業の発話44です。', 'en'))",
+          "mt_ok(('授業の発話43です。', 'en'))",
           "mt_ok(('授業の発話44です。', 'zh'))",
+          "mt_ok(('授業の発話44です。', 'en'))",
           "mt_ok(('授業の発話45です。', 'en'))",
           "mt_ok(('授業の発話45です。', 'zh'))",
           "mt_ok(('授業の発話46です。', 'en'))",
           "mt_ok(('授業の発話46です。', 'zh'))",
-          "mt_ok(('授業の発話47です。', 'en'))",
           "mt_ok(('授業の発話47です。', 'zh'))",
-          "mt_ok(('授業の発話48です。', 'en'))",
+          "mt_ok(('授業の発話47です。', 'en'))",
           "mt_ok(('授業の発話48です。', 'zh'))",
+          "mt_ok(('授業の発話48です。', 'en'))",
           "mt_ok(('授業の発話49です。', 'en'))",
           "mt_ok(('授業の発話49です。', 'zh'))",
           "mt_ok(('授業の発話50です。', 'en'))",
           "mt_ok(('授業の発話50です。', 'zh'))",
-          "mt_ok(('授業の発話51です。', 'en'))",
           "mt_ok(('授業の発話51です。', 'zh'))",
-          "mt_ok(('授業の発話52です。', 'en'))",
+          "mt_ok(('授業の発話51です。', 'en'))",
           "mt_ok(('授業の発話52です。', 'zh'))",
+          "mt_ok(('授業の発話52です。', 'en'))",
           "mt_ok(('授業の発話53です。', 'en'))",
           "mt_ok(('授業の発話53です。', 'zh'))",
           "mt_ok(('授業の発話54です。', 'en'))",
           "mt_ok(('授業の発話54です。', 'zh'))",
-          "mt_ok(('授業の発話55です。', 'en'))",
           "mt_ok(('授業の発話55です。', 'zh'))",
-          "mt_ok(('授業の発話56です。', 'en'))",
+          "mt_ok(('授業の発話55です。', 'en'))",
           "mt_ok(('授業の発話56です。', 'zh'))",
+          "mt_ok(('授業の発話56です。', 'en'))",
           "mt_ok(('授業の発話57です。', 'en'))",
           "mt_ok(('授業の発話57です。', 'zh'))",
           "mt_ok(('授業の発話58です。', 'en'))",
           "mt_ok(('授業の発話58です。', 'zh'))",
-          "mt_ok(('授業の発話59です。', 'en'))",
           "mt_ok(('授業の発話59です。', 'zh'))",
-          "mt_ok(('授業の発話60です。', 'en'))",
+          "mt_ok(('授業の発話59です。', 'en'))",
           "mt_ok(('授業の発話60です。', 'zh'))",
+          "mt_ok(('授業の発話60です。', 'en'))",
           "mt_ok(('授業の発話61です。', 'en'))",
           "mt_ok(('授業の発話61です。', 'zh'))",
           "mt_ok(('授業の発話62です。', 'en'))",
           "mt_ok(('授業の発話62です。', 'zh'))",
-          "mt_ok(('授業の発話63です。', 'en'))",
           "mt_ok(('授業の発話63です。', 'zh'))",
-          "mt_ok(('授業の発話64です。', 'en'))",
+          "mt_ok(('授業の発話63です。', 'en'))",
           "mt_ok(('授業の発話64です。', 'zh'))",
+          "mt_ok(('授業の発話64です。', 'en'))",
           "mt_ok(('授業の発話65です。', 'en'))",
           "mt_ok(('授業の発話65です。', 'zh'))",
           "mt_ok(('授業の発話66です。', 'en'))",
           "mt_ok(('授業の発話66です。', 'zh'))",
-          "mt_ok(('授業の発話67です。', 'en'))",
           "mt_ok(('授業の発話67です。', 'zh'))",
-          "mt_ok(('授業の発話68です。', 'en'))",
+          "mt_ok(('授業の発話67です。', 'en'))",
           "mt_ok(('授業の発話68です。', 'zh'))",
+          "mt_ok(('授業の発話68です。', 'en'))",
           "mt_ok(('授業の発話69です。', 'en'))",
           "mt_ok(('授業の発話69です。', 'zh'))",
           "mt_ok(('授業の発話70です。', 'en'))",
           "mt_ok(('授業の発話70です。', 'zh'))",
-          "mt_ok(('授業の発話71です。', 'en'))",
           "mt_ok(('授業の発話71です。', 'zh'))",
-          "mt_ok(('授業の発話72です。', 'en'))",
+          "mt_ok(('授業の発話71です。', 'en'))",
           "mt_ok(('授業の発話72です。', 'zh'))",
+          "mt_ok(('授業の発話72です。', 'en'))",
           "mt_ok(('授業の発話73です。', 'en'))",
           "mt_ok(('授業の発話73です。', 'zh'))",
           "mt_ok(('授業の発話74です。', 'en'))",
           "mt_ok(('授業の発話74です。', 'zh'))",
-          "mt_ok(('授業の発話75です。', 'en'))",
           "mt_ok(('授業の発話75です。', 'zh'))",
-          "mt_ok(('授業の発話76です。', 'en'))",
+          "mt_ok(('授業の発話75です。', 'en'))",
           "mt_ok(('授業の発話76です。', 'zh'))",
+          "mt_ok(('授業の発話76です。', 'en'))",
           "mt_ok(('授業の発話77です。', 'en'))",
           "mt_ok(('授業の発話77です。', 'zh'))",
           "mt_ok(('授業の発話78です。', 'en'))",
           "mt_ok(('授業の発話78です。', 'zh'))",
-          "mt_ok(('授業の発話79です。', 'en'))",
           "mt_ok(('授業の発話79です。', 'zh'))",
-          "mt_ok(('授業の発話80です。', 'en'))",
+          "mt_ok(('授業の発話79です。', 'en'))",
           "mt_ok(('授業の発話80です。', 'zh'))",
+          "mt_ok(('授業の発話80です。', 'en'))",
           "mt_ok(('授業の発話81です。', 'en'))",
           "mt_ok(('授業の発話81です。', 'zh'))",
           "mt_ok(('授業の発話82です。', 'en'))",
           "mt_ok(('授業の発話82です。', 'zh'))",
-          "mt_ok(('授業の発話83です。', 'en'))",
           "mt_ok(('授業の発話83です。', 'zh'))",
-          "mt_ok(('授業の発話84です。', 'en'))",
+          "mt_ok(('授業の発話83です。', 'en'))",
           "mt_ok(('授業の発話84です。', 'zh'))",
+          "mt_ok(('授業の発話84です。', 'en'))",
           "mt_ok(('授業の発話85です。', 'en'))",
           "mt_ok(('授業の発話85です。', 'zh'))",
           "mt_ok(('授業の発話86です。', 'en'))",
           "mt_ok(('授業の発話86です。', 'zh'))",
-          "mt_ok(('授業の発話87です。', 'en'))",
           "mt_ok(('授業の発話87です。', 'zh'))",
-          "mt_ok(('授業の発話88です。', 'en'))",
+          "mt_ok(('授業の発話87です。', 'en'))",
           "mt_ok(('授業の発話88です。', 'zh'))",
+          "mt_ok(('授業の発話88です。', 'en'))",
           "mt_ok(('授業の発話89です。', 'en'))",
           "mt_ok(('授業の発話89です。', 'zh'))",
           "mt_ok(('授業の発話90です。', 'en'))",
           "mt_ok(('授業の発話90です。', 'zh'))",
-          "mt_ok(('授業の発話91です。', 'en'))",
           "mt_ok(('授業の発話91です。', 'zh'))",
-          "mt_ok(('授業の発話92です。', 'en'))",
+          "mt_ok(('授業の発話91です。', 'en'))",
           "mt_ok(('授業の発話92です。', 'zh'))",
+          "mt_ok(('授業の発話92です。', 'en'))",
           "mt_ok(('授業の発話93です。', 'en'))",
           "mt_ok(('授業の発話93です。', 'zh'))",
           "mt_ok(('授業の発話94です。', 'en'))",
           "mt_ok(('授業の発話94です。', 'zh'))",
-          "mt_ok(('授業の発話95です。', 'en'))",
           "mt_ok(('授業の発話95です。', 'zh'))",
-          "mt_ok(('授業の発話96です。', 'en'))",
+          "mt_ok(('授業の発話95です。', 'en'))",
           "mt_ok(('授業の発話96です。', 'zh'))",
+          "mt_ok(('授業の発話96です。', 'en'))",
           "mt_ok(('授業の発話97です。', 'en'))",
           "mt_ok(('授業の発話97です。', 'zh'))",
           "mt_ok(('授業の発話98です。', 'en'))",
           "mt_ok(('授業の発話98です。', 'zh'))",
-          "mt_ok(('授業の発話99です。', 'en'))",
           "mt_ok(('授業の発話99です。', 'zh'))",
-          "mt_ok(('授業の発話100です。', 'en'))",
+          "mt_ok(('授業の発話99です。', 'en'))",
           "mt_ok(('授業の発話100です。', 'zh'))",
+          "mt_ok(('授業の発話100です。', 'en'))",
           "mt_ok(('授業の発話101です。', 'en'))",
           "mt_ok(('授業の発話101です。', 'zh'))",
           "mt_ok(('授業の発話102です。', 'en'))",
           "mt_ok(('授業の発話102です。', 'zh'))",
-          "mt_ok(('授業の発話103です。', 'en'))",
           "mt_ok(('授業の発話103です。', 'zh'))",
-          "mt_ok(('授業の発話104です。', 'en'))",
+          "mt_ok(('授業の発話103です。', 'en'))",
           "mt_ok(('授業の発話104です。', 'zh'))",
+          "mt_ok(('授業の発話104です。', 'en'))",
           "mt_ok(('授業の発話105です。', 'en'))",
           "mt_ok(('授業の発話105です。', 'zh'))",
           "mt_ok(('授業の発話106です。', 'en'))",
           "mt_ok(('授業の発話106です。', 'zh'))",
-          "mt_ok(('授業の発話107です。', 'en'))",
           "mt_ok(('授業の発話107です。', 'zh'))",
-          "mt_ok(('授業の発話108です。', 'en'))",
+          "mt_ok(('授業の発話107です。', 'en'))",
           "mt_ok(('授業の発話108です。', 'zh'))",
+          "mt_ok(('授業の発話108です。', 'en'))",
           "mt_ok(('授業の発話109です。', 'en'))",
           "mt_ok(('授業の発話109です。', 'zh'))",
           "mt_ok(('授業の発話110です。', 'en'))",
           "mt_ok(('授業の発話110です。', 'zh'))",
-          "mt_ok(('授業の発話111です。', 'en'))",
           "mt_ok(('授業の発話111です。', 'zh'))",
-          "mt_ok(('授業の発話112です。', 'en'))",
+          "mt_ok(('授業の発話111です。', 'en'))",
           "mt_ok(('授業の発話112です。', 'zh'))",
+          "mt_ok(('授業の発話112です。', 'en'))",
           "mt_ok(('授業の発話113です。', 'en'))",
           "mt_ok(('授業の発話113です。', 'zh'))",
           "mt_ok(('授業の発話114です。', 'en'))",
           "mt_ok(('授業の発話114です。', 'zh'))",
-          "mt_ok(('授業の発話115です。', 'en'))",
           "mt_ok(('授業の発話115です。', 'zh'))",
-          "mt_ok(('授業の発話116です。', 'en'))",
+          "mt_ok(('授業の発話115です。', 'en'))",
           "mt_ok(('授業の発話116です。', 'zh'))",
+          "mt_ok(('授業の発話116です。', 'en'))",
           "mt_ok(('授業の発話117です。', 'en'))",
           "mt_ok(('授業の発話117です。', 'zh'))",
           "mt_ok(('授業の発話118です。', 'en'))",
           "mt_ok(('授業の発話118です。', 'zh'))",
-          "mt_ok(('授業の発話119です。', 'en'))",
           "mt_ok(('授業の発話119です。', 'zh'))",
-          "mt_ok(('授業の発話120です。', 'en'))",
+          "mt_ok(('授業の発話119です。', 'en'))",
           "mt_ok(('授業の発話120です。', 'zh'))",
+          "mt_ok(('授業の発話120です。', 'en'))",
           "mt_ok(('授業の発話121です。', 'en'))",
           "mt_ok(('授業の発話121です。', 'zh'))",
           "mt_ok(('授業の発話122です。', 'en'))",
           "mt_ok(('授業の発話122です。', 'zh'))",
-          "mt_ok(('授業の発話123です。', 'en'))",
           "mt_ok(('授業の発話123です。', 'zh'))",
-          "mt_ok(('授業の発話124です。', 'en'))",
+          "mt_ok(('授業の発話123です。', 'en'))",
           "mt_ok(('授業の発話124です。', 'zh'))",
+          "mt_ok(('授業の発話124です。', 'en'))",
           "mt_ok(('授業の発話125です。', 'en'))",
           "mt_ok(('授業の発話125です。', 'zh'))",
           "mt_ok(('授業の発話126です。', 'en'))",
           "mt_ok(('授業の発話126です。', 'zh'))",
-          "mt_ok(('授業の発話127です。', 'en'))",
           "mt_ok(('授業の発話127です。', 'zh'))",
-          "mt_ok(('授業の発話128です。', 'en'))",
+          "mt_ok(('授業の発話127です。', 'en'))",
           "mt_ok(('授業の発話128です。', 'zh'))",
+          "mt_ok(('授業の発話128です。', 'en'))",
           "mt_ok(('授業の発話129です。', 'en'))"
         ],
         "witness": "capacity"
@@ -792,7 +793,8 @@
             "seq": 1,
             "ja": "授業の発話1です。",
             "text": "en:授業の発話1です。",
-            "lang": "en"
+            "lang": "en",
+            "untranslated": false
           }
         },
         "actual": {
@@ -802,7 +804,8 @@
             "seq": 1,
             "ja": "授業の発話1です。",
             "text": "wrong translation",
-            "lang": "en"
+            "lang": "en",
+            "untranslated": false
           }
         },
         "trace": [
@@ -854,6 +857,7 @@
       {
         "name": "distinct",
         "language": "en",
+        "initial_cards": 90,
         "cards": 601,
         "last_seq": 601,
         "visible": true
@@ -861,6 +865,7 @@
       {
         "name": "distinct",
         "language": "zh",
+        "initial_cards": 90,
         "cards": 601,
         "last_seq": 601,
         "visible": true
@@ -868,6 +873,7 @@
       {
         "name": "repeated",
         "language": "en",
+        "initial_cards": 65,
         "cards": 65,
         "last_seq": 65,
         "visible": true
@@ -875,6 +881,7 @@
       {
         "name": "repeated",
         "language": "zh",
+        "initial_cards": 65,
         "cards": 65,
         "last_seq": 65,
         "visible": true
@@ -882,6 +889,7 @@
       {
         "name": "capacity",
         "language": "en",
+        "initial_cards": 90,
         "cards": 141,
         "last_seq": 141,
         "visible": true
@@ -889,6 +897,7 @@
       {
         "name": "capacity",
         "language": "zh",
+        "initial_cards": 90,
         "cards": 141,
         "last_seq": 141,
         "visible": true
@@ -896,6 +905,7 @@
       {
         "name": "asr_timeout",
         "language": "en",
+        "initial_cards": 1,
         "cards": 1,
         "last_seq": 1,
         "visible": true
@@ -903,6 +913,7 @@
       {
         "name": "asr_timeout",
         "language": "zh",
+        "initial_cards": 1,
         "cards": 1,
         "last_seq": 1,
         "visible": true
@@ -910,20 +921,23 @@
       {
         "name": "mt_timeout",
         "language": "en",
-        "cards": 1,
+        "initial_cards": 2,
+        "cards": 2,
         "last_seq": 2,
         "visible": true
       },
       {
         "name": "mt_timeout",
         "language": "zh",
-        "cards": 1,
+        "initial_cards": 2,
+        "cards": 2,
         "last_seq": 2,
         "visible": true
       },
       {
         "name": "held_drain",
         "language": "en",
+        "initial_cards": 2,
         "cards": 2,
         "last_seq": 2,
         "visible": true
@@ -931,6 +945,7 @@
       {
         "name": "held_drain",
         "language": "zh",
+        "initial_cards": 2,
         "cards": 2,
         "last_seq": 2,
         "visible": true
@@ -946,41 +961,62 @@
             "property": "caption_display",
             "screen": "distinct",
             "language": "en",
-            "first_difference": 16,
-            "expected_count": 601,
+            "first_difference": 0,
+            "remaining": 511,
+            "expected_count": 90,
             "actual_count": 16,
             "expected": [
               {
-                "seq": 17,
-                "ja": "授業の発話17です。",
-                "text": "en:授業の発話17です。",
-                "lang": "en"
+                "seq": 512,
+                "ja": "授業の発話512です。",
+                "text": "en:授業の発話512です。",
+                "lang": "en",
+                "untranslated": false
               }
             ],
-            "actual": []
+            "actual": [
+              {
+                "seq": 1,
+                "ja": "授業の発話1です。",
+                "text": "en:授業の発話1です。",
+                "lang": "en",
+                "untranslated": false
+              }
+            ]
           },
           {
             "property": "caption_display",
             "screen": "distinct",
             "language": "zh",
-            "first_difference": 16,
-            "expected_count": 601,
+            "first_difference": 0,
+            "remaining": 511,
+            "expected_count": 90,
             "actual_count": 16,
             "expected": [
               {
-                "seq": 17,
-                "ja": "授業の発話17です。",
-                "text": "zh:授業の発話17です。",
-                "lang": "zh"
+                "seq": 512,
+                "ja": "授業の発話512です。",
+                "text": "zh:授業の発話512です。",
+                "lang": "zh",
+                "untranslated": false
               }
             ],
-            "actual": []
+            "actual": [
+              {
+                "seq": 1,
+                "ja": "授業の発話1です。",
+                "text": "zh:授業の発話1です。",
+                "lang": "zh",
+                "untranslated": false
+              }
+            ]
           },
           {
             "property": "caption_display",
             "screen": "repeated",
             "language": "en",
             "first_difference": 16,
+            "remaining": 0,
             "expected_count": 65,
             "actual_count": 16,
             "expected": [
@@ -988,7 +1024,8 @@
                 "seq": 17,
                 "ja": "授業の発話1です。",
                 "text": "en:授業の発話1です。",
-                "lang": "en"
+                "lang": "en",
+                "untranslated": false
               }
             ],
             "actual": []
@@ -998,6 +1035,7 @@
             "screen": "repeated",
             "language": "zh",
             "first_difference": 16,
+            "remaining": 0,
             "expected_count": 65,
             "actual_count": 16,
             "expected": [
@@ -1005,7 +1043,8 @@
                 "seq": 17,
                 "ja": "授業の発話1です。",
                 "text": "zh:授業の発話1です。",
-                "lang": "zh"
+                "lang": "zh",
+                "untranslated": false
               }
             ],
             "actual": []
@@ -1014,35 +1053,55 @@
             "property": "caption_display",
             "screen": "capacity",
             "language": "en",
-            "first_difference": 16,
-            "expected_count": 141,
+            "first_difference": 0,
+            "remaining": 51,
+            "expected_count": 90,
             "actual_count": 16,
             "expected": [
               {
-                "seq": 17,
-                "ja": "授業の発話17です。",
-                "text": "en:授業の発話17です。",
-                "lang": "en"
+                "seq": 52,
+                "ja": "授業の発話52です。",
+                "text": "en:授業の発話52です。",
+                "lang": "en",
+                "untranslated": false
               }
             ],
-            "actual": []
+            "actual": [
+              {
+                "seq": 1,
+                "ja": "授業の発話1です。",
+                "text": "en:授業の発話1です。",
+                "lang": "en",
+                "untranslated": false
+              }
+            ]
           },
           {
             "property": "caption_display",
             "screen": "capacity",
             "language": "zh",
-            "first_difference": 16,
-            "expected_count": 141,
+            "first_difference": 0,
+            "remaining": 51,
+            "expected_count": 90,
             "actual_count": 16,
             "expected": [
               {
-                "seq": 17,
-                "ja": "授業の発話17です。",
-                "text": "zh:授業の発話17です。",
-                "lang": "zh"
+                "seq": 52,
+                "ja": "授業の発話52です。",
+                "text": "zh:授業の発話52です。",
+                "lang": "zh",
+                "untranslated": false
               }
             ],
-            "actual": []
+            "actual": [
+              {
+                "seq": 1,
+                "ja": "授業の発話1です。",
+                "text": "zh:授業の発話1です。",
+                "lang": "zh",
+                "untranslated": false
+              }
+            ]
           }
         ]
       },
@@ -1058,6 +1117,17 @@
             "actual": false
           },
           {
+            "property": "caption_display",
+            "screen": "distinct",
+            "language": "en",
+            "first_difference": 90,
+            "remaining": 511,
+            "expected_count": 90,
+            "actual_count": 90,
+            "expected": [],
+            "actual": []
+          },
+          {
             "property": "caption_visibility",
             "screen": "distinct",
             "language": "zh",
@@ -1065,6 +1135,17 @@
             "actual": false
           },
           {
+            "property": "caption_display",
+            "screen": "distinct",
+            "language": "zh",
+            "first_difference": 90,
+            "remaining": 511,
+            "expected_count": 90,
+            "actual_count": 90,
+            "expected": [],
+            "actual": []
+          },
+          {
             "property": "caption_visibility",
             "screen": "repeated",
             "language": "en",
@@ -1086,11 +1167,207 @@
             "actual": false
           },
           {
+            "property": "caption_display",
+            "screen": "capacity",
+            "language": "en",
+            "first_difference": 90,
+            "remaining": 51,
+            "expected_count": 90,
+            "actual_count": 90,
+            "expected": [],
+            "actual": []
+          },
+          {
             "property": "caption_visibility",
             "screen": "capacity",
             "language": "zh",
             "expected": true,
             "actual": false
+          },
+          {
+            "property": "caption_display",
+            "screen": "capacity",
+            "language": "zh",
+            "first_difference": 90,
+            "remaining": 51,
+            "expected_count": 90,
+            "actual_count": 90,
+            "expected": [],
+            "actual": []
+          }
+        ]
+      },
+      {
+        "name": "lose_older_page",
+        "detected": true,
+        "violations": [
+          {
+            "property": "caption_display",
+            "screen": "distinct",
+            "language": "en",
+            "first_difference": 0,
+            "remaining": 461,
+            "expected_count": 140,
+            "actual_count": 91,
+            "expected": [
+              {
+                "seq": 462,
+                "ja": "授業の発話462です。",
+                "text": "en:授業の発話462です。",
+                "lang": "en",
+                "untranslated": false
+              }
+            ],
+            "actual": [
+              {
+                "seq": 511,
+                "ja": "授業の発話511です。",
+                "text": "en:授業の発話511です。",
+                "lang": "en",
+                "untranslated": false
+              }
+            ]
+          },
+          {
+            "property": "caption_display",
+            "screen": "distinct",
+            "language": "zh",
+            "first_difference": 0,
+            "remaining": 461,
+            "expected_count": 140,
+            "actual_count": 91,
+            "expected": [
+              {
+                "seq": 462,
+                "ja": "授業の発話462です。",
+                "text": "zh:授業の発話462です。",
+                "lang": "zh",
+                "untranslated": false
+              }
+            ],
+            "actual": [
+              {
+                "seq": 511,
+                "ja": "授業の発話511です。",
+                "text": "zh:授業の発話511です。",
+                "lang": "zh",
+                "untranslated": false
+              }
+            ]
+          },
+          {
+            "property": "caption_display",
+            "screen": "capacity",
+            "language": "en",
+            "first_difference": 0,
+            "remaining": 1,
+            "expected_count": 140,
+            "actual_count": 91,
+            "expected": [
+              {
+                "seq": 2,
+                "ja": "授業の発話2です。",
+                "text": "en:授業の発話2です。",
+                "lang": "en",
+                "untranslated": false
+              }
+            ],
+            "actual": [
+              {
+                "seq": 51,
+                "ja": "授業の発話51です。",
+                "text": "en:授業の発話51です。",
+                "lang": "en",
+                "untranslated": false
+              }
+            ]
+          },
+          {
+            "property": "caption_display",
+            "screen": "capacity",
+            "language": "zh",
+            "first_difference": 0,
+            "remaining": 1,
+            "expected_count": 140,
+            "actual_count": 91,
+            "expected": [
+              {
+                "seq": 2,
+                "ja": "授業の発話2です。",
+                "text": "zh:授業の発話2です。",
+                "lang": "zh",
+                "untranslated": false
+              }
+            ],
+            "actual": [
+              {
+                "seq": 51,
+                "ja": "授業の発話51です。",
+                "text": "zh:授業の発話51です。",
+                "lang": "zh",
+                "untranslated": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "mislabel_original",
+        "detected": true,
+        "violations": [
+          {
+            "property": "caption_display",
+            "screen": "mt_timeout",
+            "language": "en",
+            "first_difference": 0,
+            "remaining": 0,
+            "expected_count": 2,
+            "actual_count": 2,
+            "expected": [
+              {
+                "seq": 1,
+                "ja": "授業の発話1です。",
+                "text": "授業の発話1です。",
+                "lang": "ja",
+                "untranslated": true
+              }
+            ],
+            "actual": [
+              {
+                "seq": 1,
+                "ja": "授業の発話1です。",
+                "text": "授業の発話1です。",
+                "lang": "en",
+                "untranslated": true
+              }
+            ]
+          },
+          {
+            "property": "caption_display",
+            "screen": "mt_timeout",
+            "language": "zh",
+            "first_difference": 0,
+            "remaining": 0,
+            "expected_count": 2,
+            "actual_count": 2,
+            "expected": [
+              {
+                "seq": 1,
+                "ja": "授業の発話1です。",
+                "text": "授業の発話1です。",
+                "lang": "ja",
+                "untranslated": true
+              }
+            ],
+            "actual": [
+              {
+                "seq": 1,
+                "ja": "授業の発話1です。",
+                "text": "授業の発話1です。",
+                "lang": "zh",
+                "untranslated": true
+              }
+            ]
           }
         ]
       }
@@ -1102,8 +1379,7 @@
     "dependencies": {
       "numpy": "2.5.4",
       "onnxruntime": "1.31.0",
-      "llama-cpp-python": "0.3.33",
-      "faster-whisper": "1.2.1"
+      "llama-cpp-python": "0.3.33"
     },
     "input": "tests/fixtures/ja/03.wav",
     "input_sha256": "af625e035c2b036a445fbd1346956a9782cf4bee583c37c87b3a3e2dc0226cce",
@@ -1242,8 +1518,8 @@
     },
     "scope": "create_app process backend, real ASR/MT/VAD/Turn, captured ClientSender socket messages; no browser or real network",
     "child_pids": [
-      1664,
-      30536
+      15268,
+      436
     ],
     "pipeline_stop_returned": true,
     "all_children_reaped": true,
@@ -1272,7 +1548,10 @@
         "haas_onnx": {
           "model": "haas-ja-onecompression",
           "quantization": "int8",
-          "cpu_threads": 6
+          "cpu_threads": 6,
+          "device": "cpu",
+          "hotwords_file": null,
+          "hotwords_score": 3.0
         }
       },
       "mt": {
@@ -1280,21 +1559,29 @@
         "hy_mt2": {
           "gguf_path": "hy-mt2/Hy-MT2-1.8B-Q4_K_M.gguf",
           "threads": 4,
+          "threads_batch": null,
+          "n_batch": 512,
           "temperature": 0.0,
-          "max_tokens_cap": 512
+          "max_tokens_cap": 512,
+          "offload": "cpu",
+          "n_gpu_layers": 0
         },
         "nllb": {
           "model_dir": "nllb-200-distilled-600M-ct2",
           "tokenizer_dir": "nllb-tokenizer",
           "beam_size": 1
         },
-        "cache_size": 0
+        "cache_size": 0,
+        "context_utterances": 2,
+        "glossary_file": null,
+        "filler_removal": true
       },
       "vad": {
         "engine": "silero",
         "threshold": 0.5,
+        "continue_threshold": 0.35,
         "min_silence_ms": 500,
-        "max_utterance_s": 30,
+        "max_utterance_s": 16,
         "pre_roll_ms": 240
       },
       "turn": {
@@ -1305,7 +1592,8 @@
           "start_speech_ms": 96,
           "force_silence_ms": 1000,
           "max_turn_s": 30.0,
-          "max_segments": 12
+          "max_segments": 12,
+          "early_turn_s": 12.0
         }
       }
     },
@@ -1317,7 +1605,7 @@
             "type": "asr_final",
             "seq": 1,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 156,
+            "asr_ms": 188,
             "turn_id": 1
           }
         ],
@@ -1329,7 +1617,9 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 1016
+              "delay_ms": 688,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:52:03.877972+09:00"
             }
           ],
           "zh": [
@@ -1339,7 +1629,9 @@
               "ja": "教科書の42ページを開いてください",
               "text": "请打开教科书的第42页。",
               "lang": "zh",
-              "delay_ms": 1797
+              "delay_ms": 1391,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:52:03.877972+09:00"
             }
           ]
         },
@@ -1360,7 +1652,7 @@
             "type": "asr_final",
             "seq": 16,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 125,
+            "asr_ms": 110,
             "turn_id": 16
           }
         ],
@@ -1372,7 +1664,9 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 905
+              "delay_ms": 1313,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:52:24.367829+09:00"
             }
           ],
           "zh": [
@@ -1380,9 +1674,11 @@
               "type": "caption",
               "seq": 16,
               "ja": "教科書の42ページを開いてください",
-              "text": "请打开教科书的第42页。",
+              "text": "请打开教科书的第42页",
               "lang": "zh",
-              "delay_ms": 1516
+              "delay_ms": 688,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:52:24.367829+09:00"
             }
           ]
         },
@@ -1403,7 +1699,7 @@
             "type": "asr_final",
             "seq": 17,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 172,
+            "asr_ms": 125,
             "turn_id": 17
           }
         ],
@@ -1415,7 +1711,9 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 1313
+              "delay_ms": 530,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:52:25.732802+09:00"
             }
           ],
           "zh": [
@@ -1423,9 +1721,11 @@
               "type": "caption",
               "seq": 17,
               "ja": "教科書の42ページを開いてください",
-              "text": "请打开教科书的第42页。",
+              "text": "请打开教科书的第42页",
               "lang": "zh",
-              "delay_ms": 2407
+              "delay_ms": 1171,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:52:25.732802+09:00"
             }
           ]
         },
@@ -1446,7 +1746,7 @@
             "type": "asr_final",
             "seq": 32,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 125,
+            "asr_ms": 108,
             "turn_id": 32
           }
         ],
@@ -1458,7 +1758,9 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 717
+              "delay_ms": 1453,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:52:45.030906+09:00"
             }
           ],
           "zh": [
@@ -1466,9 +1768,11 @@
               "type": "caption",
               "seq": 32,
               "ja": "教科書の42ページを開いてください",
-              "text": "请打开教科书的第42页。",
+              "text": "请打开教科书的第42页",
               "lang": "zh",
-              "delay_ms": 2108
+              "delay_ms": 687,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:52:45.030906+09:00"
             }
           ]
         },
@@ -1489,6 +1793,7 @@
         {
           "name": "real-model-32",
           "language": "en",
+          "initial_cards": 32,
           "cards": 32,
           "last_seq": 32,
           "visible": true
@@ -1496,6 +1801,7 @@
         {
           "name": "real-model-32",
           "language": "zh",
+          "initial_cards": 32,
           "cards": 32,
           "last_seq": 32,
           "visible": true
@@ -1512,6 +1818,7 @@
               "screen": "real-model-32",
               "language": "en",
               "first_difference": 16,
+              "remaining": 0,
               "expected_count": 32,
               "actual_count": 16,
               "expected": [
@@ -1519,7 +1826,8 @@
                   "seq": 17,
                   "ja": "教科書の42ページを開いてください",
                   "text": "Please open page 42 of the textbook.",
-                  "lang": "en"
+                  "lang": "en",
+                  "untranslated": false
                 }
               ],
               "actual": []
@@ -1529,14 +1837,16 @@
               "screen": "real-model-32",
               "language": "zh",
               "first_difference": 16,
+              "remaining": 0,
               "expected_count": 32,
               "actual_count": 16,
               "expected": [
                 {
                   "seq": 17,
                   "ja": "教科書の42ページを開いてください",
-                  "text": "请打开教科书的第42页。",
-                  "lang": "zh"
+                  "text": "请打开教科书的第42页",
+                  "lang": "zh",
+                  "untranslated": false
                 }
               ],
               "actual": []

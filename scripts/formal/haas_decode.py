@@ -19,7 +19,7 @@ import tempfile
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
+SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 BLANK, MAX_SYMBOLS = 3072, 10
 DURATIONS = (0, 1, 2, 3, 4)
 DECODING_SHA256 = "e535e51bed8729c3d1c5acb5d016feae774f8b13160f2dccbcd4841ad6ecd5be"

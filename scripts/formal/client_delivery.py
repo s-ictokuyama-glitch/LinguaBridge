@@ -14,9 +14,9 @@ import tempfile
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
+SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 OPERATIONS = ("send", "send_history", "dispatch", "success", "error", "timeout", "close", "abort")
-WITNESSES = ("real_timeout", "isolation", "stall_before_drain", "stall_during_drain")
+WITNESSES = ("real_timeout", "isolation", "stall_before_drain", "stall_during_drain", "encoded")
 
 
 class Violation(Exception):
@@ -209,12 +209,40 @@ async def stalled_close(name):
         await sender.aclose(drain_timeout_s=0)
 
 
+async def encoded_fanout(roster):
+    class TextSocket(Socket):
+        async def send_text(self, text):
+            self.sent.append(json.loads(text))
+
+    class JsonSocket(Socket):
+        async def send_json(self, payload):
+            self.sent.append(payload)
+
+    sockets = [TextSocket(), JsonSocket(), TextSocket()]
+    messages = [
+        {"type": "caption", "seq": seq, "text": f'日本語 "{seq}"\n'}
+        for seq in (1, 2, 3)
+    ]
+    try:
+        for socket, lang in zip(sockets, ("en", "en", "zh"), strict=True):
+            await roster.add(socket, "student", lang)
+        roster.broadcast(messages[0])
+        roster.send_language("en", messages[1])
+        roster.broadcast(messages[2])
+    finally:
+        await roster.aclose()
+    require("encoded_delivery", ["broadcast", "en", "broadcast"],
+            [messages, messages, messages[::2]], [s.sent for s in sockets])
+
+
 async def witness(name):
     from server.delivery import ClientSender
     from server.config import LimitsConfig
     from server.roster import Roster
 
     trace = [name]
+    if name == "encoded":
+        return await encoded_fanout(Roster(LimitsConfig(send_queue_max=4)))
     if name in ("stall_before_drain", "stall_during_drain"):
         return await stalled_close(name)
     if name == "real_timeout":
@@ -289,6 +317,8 @@ async def check(depth, case=None, only_witness=None):
 
 def mutation_check():
     mutations = (
+        ("wrong_encoded_text", "encoded_delivery", ("--witness", "encoded"),
+         "delivery.py", "send_text(payload.text)", "send_text('{}')"),
         ("unbounded_close", "close_deadline", ("--witness", "stall_before_drain"),
          "delivery.py", "asyncio.timeout(self._send_timeout_s)", "asyncio.timeout(None)"),
         ("skip_close_join", "close_reaped", ("--witness", "stall_during_drain"),

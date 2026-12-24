@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "tools": {
     "python": "3.12.10",
     "node": "v24.22.3"
@@ -192,7 +192,14 @@
           "property": "pcm_samples",
           "expected": 1001,
           "actual": [
-            500
+            -39,
+            0,
+            3,
+            60,
+            439,
+            497,
+            500,
+            520
           ],
           "trace": [
             "worklet_pcm_time=0.0s"
@@ -212,7 +219,8 @@
               "seq": 1,
               "ja": "授業の発話1です。",
               "text": "en:授業の発話1です。",
-              "lang": "en"
+              "lang": "en",
+              "untranslated": false
             }
           },
           "actual": {
@@ -222,7 +230,8 @@
               "seq": 1,
               "ja": "授業の発話1です。",
               "text": "wrong translation",
-              "lang": "en"
+              "lang": "en",
+              "untranslated": false
             }
           },
           "trace": [
@@ -236,11 +245,11 @@
     "restored_translation": "PASS"
   },
   "source_sha256": {
-    "web/teacher.js": "623baf9fb4b696d40afcc1ec926d1c20275770b20c6e22404fa177b2d81eea6e",
-    "web/audio-worklet.js": "8ee0bed0e46b109a821da554d32bebf0a4d460f361d0562761d15e56ba63cd37",
-    "server/connection.py": "f2428f8ff939d06f77aef62e371e3418c4f122cea792493973ff364803ed8f09",
-    "server/lesson.py": "9aeacd88aa19d8562fd64e04cd191a94f94d61df5325a2ee542e93731c0cb954",
-    "server/pipeline.py": "51c20a1b6d36c5759efa57a608380dd5f7883e0b454ccd5a423db5539cc0e2bc",
-    "server/caption_delivery.py": "79755e291d361c2aeca69bf2943c8949ffd5e881b0bcb4af5e3b54ac875e33d3"
+    "web/teacher.js": "0d587edc00f3546edca067c75f1a5412d8f61c79d08b08ae2c28ccfd38327a60",
+    "web/audio-worklet.js": "f9fb824bd3a07adec230a3d8c68a7b8924e1aabc763dda55571325cd086a3157",
+    "server/connection.py": "cc82f9ba93c12d868025464c72f73f874f554940acf9094bc54f164c11995bf5",
+    "server/lesson.py": "17bd58284d1f47e1dad0239dee43237d06967a8554fc93674e97893bf8e969b8",
+    "server/pipeline.py": "ad75f749bdcf5aeb02185663f25627d28799686e499d810e3207bfcdbc356e2e",
+    "server/caption_delivery.py": "ed7ed6bba06cb5f5d55ae127a08d5e71a393928eb251e248347b8c1a9b706771"
   }
 }

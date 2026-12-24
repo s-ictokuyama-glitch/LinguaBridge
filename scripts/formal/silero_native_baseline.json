@@ -2,7 +2,6 @@
   "status": "PASS",
   "versions": {
     "numpy": "2.5.4",
-    "faster-whisper": "1.2.1",
     "onnxruntime": "1.31.0"
   },
   "model": "silero_vad_v6.onnx",
@@ -90,7 +89,7 @@
   ],
   "reset_replay_equal": true,
   "scope": "14 fixed synthetic frames; adapter equivalence, not speech accuracy or runtime performance",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "mutations": [
     {
       "name": "native_normalization",

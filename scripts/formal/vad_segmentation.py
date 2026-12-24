@@ -9,12 +9,13 @@ import runpy
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 VAD_SOURCE = ROOT / "server/audio/vad.py"
-SYNC_COMMIT = "e98a3f94653314749b89b861323d2de94bf6db94"
+SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 AMPLITUDE = {"s": 0, "q": 1000, "v": 2000}
 SAMPLE_RATE = 8
 FRAME_SAMPLES = 2
@@ -46,6 +47,13 @@ def check_case(vad, frames: str, cuts: tuple[int, ...], *, tail: bool) -> dict |
         segments.append(final)
     duplicate = segmenter.flush()
 
+    if frames[1:4] == "sss":
+        # Three quiet frames close the first segment. Two stay with it and
+        # one becomes pre-roll for the immediately following utterance.
+        expected = (3 * FRAME_SAMPLES, False, 750)
+        actual = (segments[0].pcm.size, segments[0].forced, segments[0].vad_wait_ms) if segments else None
+        if actual != expected:
+            return dict(property="silence_handoff", expected=expected, actual=actual)
     consumed = 0
     for index, segment in enumerate(segments):
         end = consumed + segment.pcm.size
@@ -70,13 +78,38 @@ def check_case(vad, frames: str, cuts: tuple[int, ...], *, tail: bool) -> dict |
     return None
 
 
+def hysteresis(vad, probabilities):
+    adapter = vad["SileroVAD"](0.5, continue_threshold=0.35, session=object())
+    segmenter = vad["VoiceSegmenter"](adapter, frame_ms=32, min_silence_ms=64, pre_roll_ms=0)
+    quiet = 0
+    opened = False
+    with patch.object(adapter, "speech_probability", side_effect=probabilities):
+        for index, probability in enumerate(probabilities):
+            speech = probability > (0.35 if opened else 0.5)
+            quiet = quiet + 1 if opened and not speech else 0
+            opened = speech or (opened and quiet < 2)
+            events = segmenter.feed(np.zeros(512, dtype=np.int16))
+            activity = any(isinstance(e, vad["SpeechActivity"]) for e in events)
+            if (activity, segmenter.is_open) != (speech, opened):
+                return dict(property="hysteresis", probabilities=probabilities[:index + 1],
+                            expected=[speech, opened], actual=[activity, segmenter.is_open])
+    return None
+
+
 def check(vad) -> dict:
+    levels = (0.35, 0.4, 0.5, 0.6)
+    for probabilities in itertools.product(levels, repeat=5):
+        violation = hysteresis(vad, probabilities)
+        if violation:
+            return dict(status="FAIL", violation=violation)
     scenarios = 0
     inputs_at_or_above_limit = 0
     for size in range(1, MAX_FRAMES + 1):
         for symbols in itertools.product(AMPLITUDE, repeat=size):
             frames = "".join(symbols)
-            if frames[0] == "s" or frames[-1] == "s" or "sss" in frames:
+            if frames[0] == "s" or frames[-1] == "s":
+                continue
+            if "sss" in frames and not (frames[1:4] == "sss" and frames[4] != "s"):
                 continue
             if size * FRAME_SAMPLES >= LIMIT_SAMPLES:
                 inputs_at_or_above_limit += 1
@@ -93,11 +126,18 @@ def check(vad) -> dict:
                         return dict(status="FAIL", scenarios=scenarios, violation=dict(
                             frames=frames, cuts=cuts, tail=tail, **violation,
                         ))
-    return dict(status="PASS", scenarios=scenarios, inputs_at_or_above_limit=inputs_at_or_above_limit)
+    return dict(status="PASS", scenarios=scenarios, inputs_at_or_above_limit=inputs_at_or_above_limit,
+                hysteresis_cases=len(levels) ** 5)
 
 
 def mutation_check(vad) -> list[dict]:
     mutations = (
+        ("ignore_continuation", "hysteresis", (0.6, 0.4), (),
+         "self._detect_speech(frame, bool(self._frames))", "self._detect_speech(frame, False)"),
+        ("keep_all_silence", "silence_handoff", "vsssv", (),
+         "handoff = min(self._silence_run // 2, self._pre_roll_frames)", "handoff = 0"),
+        ("discard_handoff", "pcm_partition", "vsssv", (),
+         "self._pre_roll.extend(handoff_frames)", "pass"),
         ("drop_carry", "pcm_partition", "vvsvv", (),
          "self._frames = carried", "self._frames = []"),
         ("duplicate_carry", "pcm_partition", "vvsvv", (),
@@ -115,7 +155,12 @@ def mutation_check(vad) -> list[dict]:
     source = VAD_SOURCE.read_text(encoding="utf-8")
     results = []
     for name, property_name, frames, cuts, original, broken in mutations:
-        if check_case(vad, frames, cuts, tail=False) is not None:
+        def witness(module):
+            if property_name == "hysteresis":
+                return hysteresis(module, frames)
+            return check_case(module, frames, cuts, tail=False)
+
+        if witness(vad) is not None:
             raise RuntimeError(f"mutation witness fails on original code: {name}")
         if source.count(original) != 1:
             raise RuntimeError(f"mutation site changed: {name}")
@@ -126,7 +171,7 @@ def mutation_check(vad) -> list[dict]:
             scratch.write(source.replace(original, broken))
             scratch.close()
             mutant = runpy.run_path(scratch.name)
-        violation = check_case(mutant, frames, cuts, tail=False)
+        violation = witness(mutant)
         if violation is None or violation["property"] != property_name:
             raise RuntimeError(f"mutation missed {property_name}: {name}: {violation}")
         results.append(dict(name=name, frames=frames, cuts=cuts, detected=True,

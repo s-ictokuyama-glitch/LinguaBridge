@@ -1,8 +1,8 @@
 {
   "status": "PASS",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "node": "v24.22.3",
-  "source_sha256": "82bedc76b98e6e23c312cf2e16fa89f8ef74ffa383934202087b92b6e5603cf5",
+  "source_sha256": "cd44fa8147641d05bb8b0ae16cb5f13935a041ecb6068f393e0a1e00e73814e7",
   "bounds": {
     "initial_states": 4,
     "selections": 2,
@@ -232,5 +232,5 @@
     "restored": "PASS",
     "restored_matches": true
   },
-  "elapsed_seconds": 24.1184935
+  "elapsed_seconds": 36.075945
 }

@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "python": "3.12.10",
   "depth": 4,
   "attempted": 2801,
@@ -67,7 +67,7 @@
       "language_changes": 600,
       "stats_frames": 1504,
       "peaks": {
-        "audio_seconds": 1.7,
+        "audio_seconds": 1.5,
         "asr_events": 1,
         "mt_jobs": 2,
         "history": 50,
@@ -76,7 +76,7 @@
         "replays": 1,
         "replay_entries": 1,
         "refreshes": 1,
-        "refresh_entries": 18,
+        "refresh_entries": 16,
         "students": 3,
         "send_queue": 1,
         "tasks": 8
@@ -238,7 +238,9 @@
               "ja": "【1】体積が増えます。",
               "text": "zh:【1】体積が増えます。",
               "lang": "zh",
-              "delay_ms": 0
+              "delay_ms": 0,
+              "untranslated": false,
+              "created_at": "2026-12-24T23:46:37.607670+09:00"
             }
           ]
         ],

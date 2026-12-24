@@ -33,7 +33,7 @@
         }
       },
       "resumed": {
-        "binary": 30,
+        "binary": 29,
         "audio": "running",
         "tracks": [
           "live"
@@ -41,9 +41,9 @@
         "micReady": true,
         "lesson": "live",
         "pcm": {
-          "frames": 15,
-          "nonzero_frames": 12,
-          "peak": 32139
+          "frames": 14,
+          "nonzero_frames": 13,
+          "peak": 30820
         },
         "captions": {
           "en": 1,
@@ -60,8 +60,8 @@
         "lesson": "paused",
         "pcm": {
           "frames": 15,
-          "nonzero_frames": 12,
-          "peak": 32139
+          "nonzero_frames": 14,
+          "peak": 30820
         },
         "captions": {
           "en": 2,
@@ -115,8 +115,8 @@
         "lesson": "live",
         "pcm": {
           "frames": 15,
-          "nonzero_frames": 15,
-          "peak": 32118
+          "nonzero_frames": 14,
+          "peak": 30823
         },
         "captions": {
           "en": 1,
@@ -133,8 +133,8 @@
         "lesson": "paused",
         "pcm": {
           "frames": 15,
-          "nonzero_frames": 15,
-          "peak": 32118
+          "nonzero_frames": 14,
+          "peak": 30823
         },
         "captions": {
           "en": 2,
@@ -179,7 +179,7 @@
         }
       },
       "resumed": {
-        "binary": 29,
+        "binary": 30,
         "audio": "running",
         "tracks": [
           "live"
@@ -187,9 +187,9 @@
         "micReady": true,
         "lesson": "live",
         "pcm": {
-          "frames": 14,
-          "nonzero_frames": 8,
-          "peak": 32767
+          "frames": 15,
+          "nonzero_frames": 10,
+          "peak": 31154
         },
         "captions": {
           "en": 1,
@@ -206,8 +206,8 @@
         "lesson": "paused",
         "pcm": {
           "frames": 15,
-          "nonzero_frames": 8,
-          "peak": 32767
+          "nonzero_frames": 10,
+          "peak": 31154
         },
         "captions": {
           "en": 2,
@@ -221,15 +221,15 @@
     }
   ],
   "playwright": "1.64.1",
-  "browser": "159.0.4402.55",
+  "browser": "159.0.4402.72",
   "status": "PASS",
   "source_sha256": {
-    "web/teacher.js": "623baf9fb4b696d40afcc1ec926d1c20275770b20c6e22404fa177b2d81eea6e",
-    "web/audio-worklet.js": "8ee0bed0e46b109a821da554d32bebf0a4d460f361d0562761d15e56ba63cd37",
-    "server/connection.py": "f2428f8ff939d06f77aef62e371e3418c4f122cea792493973ff364803ed8f09",
-    "server/pipeline.py": "51c20a1b6d36c5759efa57a608380dd5f7883e0b454ccd5a423db5539cc0e2bc",
-    "scripts/qa_native_browser.py": "9faee2fe150448632e27537f9e0cd28b984f5f1f1439ac95a315213c74077d3b",
+    "web/teacher.js": "0d587edc00f3546edca067c75f1a5412d8f61c79d08b08ae2c28ccfd38327a60",
+    "web/audio-worklet.js": "f9fb824bd3a07adec230a3d8c68a7b8924e1aabc763dda55571325cd086a3157",
+    "server/connection.py": "cc82f9ba93c12d868025464c72f73f874f554940acf9094bc54f164c11995bf5",
+    "server/pipeline.py": "ad75f749bdcf5aeb02185663f25627d28799686e499d810e3207bfcdbc356e2e",
+    "scripts/qa_native_browser.py": "e4f472864c46ba578d73da9f898e89fec1b5f5a09703bc3a937950ee6197301e",
     "scripts/qa_teacher_capture.js": "dae21ceda2ca29d30f14993c30815bec740550bc08aa0aaf7db84d041a3a4f17"
   },
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 }

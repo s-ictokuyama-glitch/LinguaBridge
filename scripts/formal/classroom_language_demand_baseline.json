@@ -1,9 +1,9 @@
 {
   "status": "PASS",
-  "passed": 290,
+  "passed": 291,
   "failed": 0,
   "by_cut": {
-    "asr": 129,
+    "asr": 130,
     "mt0": 112,
     "mt1": 49
   },
@@ -34,6 +34,19 @@
     }
   ],
   "first_counterexamples": {},
+  "three_languages": {
+    "asr_calls": 6,
+    "mt_calls": 18,
+    "captions": 18,
+    "texts": [
+      "授業の発話1です。",
+      "授業の発話2です。",
+      "授業の発話3です。",
+      "授業の発話4です。",
+      "授業の発話5です。",
+      "授業の発話6です。"
+    ]
+  },
   "lesson": {
     "minutes": 50,
     "packets": 30000,
@@ -42,6 +55,62 @@
     "captions": 23040
   },
   "mutations": {
+    "fixed_language_order": {
+      "detected": true,
+      "property": "language_rotation",
+      "expected": {
+        "count": 6,
+        "item": [
+          "fr"
+        ]
+      },
+      "actual": {
+        "count": 6,
+        "item": [
+          "en"
+        ]
+      },
+      "trace": [
+        "EZF",
+        "111",
+        "111",
+        "asr",
+        "first difference at index 2"
+      ]
+    },
+    "drop_context": {
+      "detected": true,
+      "property": "translation_context",
+      "expected": {
+        "count": 4,
+        "item": [
+          [
+            "授業の発話2です。",
+            "en",
+            [
+              "授業の発話1です。"
+            ]
+          ]
+        ]
+      },
+      "actual": {
+        "count": 4,
+        "item": [
+          [
+            "授業の発話2です。",
+            "en",
+            []
+          ]
+        ]
+      },
+      "trace": [
+        "EEZ",
+        "111",
+        "111",
+        "asr",
+        "first difference at index 2"
+      ]
+    },
     "skip_empty_class": {
       "detected": true,
       "property": "model_checkpoint",
@@ -117,14 +186,10 @@
         "first difference at index 0"
       ]
     },
-    "send_to_late_joiner": {
+    "drop_inflight_joiner": {
       "detected": true,
       "property": "student_captions",
       "expected": {
-        "count": 0,
-        "item": []
-      },
-      "actual": {
         "count": 1,
         "item": [
           [
@@ -134,6 +199,10 @@
             "en:授業の発話1です。"
           ]
         ]
+      },
+      "actual": {
+        "count": 0,
+        "item": []
       },
       "trace": [
         "EEZ",
@@ -201,5 +270,5 @@
     }
   },
   "restored_matches": true,
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 }

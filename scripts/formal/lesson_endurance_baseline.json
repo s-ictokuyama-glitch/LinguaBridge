@@ -1,5 +1,5 @@
 {
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94",
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
   "python": "3.12.10",
   "coverage": {
     "deadline_cases": 6,
@@ -122,17 +122,17 @@
       {
         "status": "PASS",
         "seconds": 3000,
-        "voice_seconds": 29.0,
+        "voice_seconds": 14.0,
         "asr_service_seconds": 0.1,
         "mt_service_seconds": 0.2,
-        "inputs": 100,
-        "captions_per_language": 100,
+        "inputs": 200,
+        "captions_per_language": 200,
         "max_caption_after_speech_s": 0.5,
         "peaks": {
-          "audio_seconds": 29.1,
+          "audio_seconds": 14.1,
           "mt_jobs": 1,
           "history": 50,
-          "cache": 200,
+          "cache": 400,
           "receipts": 100,
           "tasks": 7
         }
@@ -140,17 +140,17 @@
       {
         "status": "PASS",
         "seconds": 3000,
-        "voice_seconds": 29.0,
+        "voice_seconds": 14.0,
         "asr_service_seconds": 0.1,
         "mt_service_seconds": 1.5,
-        "inputs": 100,
-        "captions_per_language": 100,
+        "inputs": 200,
+        "captions_per_language": 200,
         "max_caption_after_speech_s": 3.1,
         "peaks": {
-          "audio_seconds": 29.1,
+          "audio_seconds": 14.1,
           "mt_jobs": 1,
           "history": 50,
-          "cache": 200,
+          "cache": 400,
           "receipts": 100,
           "tasks": 7
         }
@@ -158,17 +158,17 @@
       {
         "status": "PASS",
         "seconds": 3000,
-        "voice_seconds": 29.0,
+        "voice_seconds": 14.0,
         "asr_service_seconds": 0.4,
         "mt_service_seconds": 0.2,
-        "inputs": 100,
-        "captions_per_language": 100,
+        "inputs": 200,
+        "captions_per_language": 200,
         "max_caption_after_speech_s": 0.8,
         "peaks": {
-          "audio_seconds": 29.1,
+          "audio_seconds": 14.1,
           "mt_jobs": 1,
           "history": 50,
-          "cache": 200,
+          "cache": 400,
           "receipts": 100,
           "tasks": 7
         }
@@ -176,17 +176,17 @@
       {
         "status": "PASS",
         "seconds": 3000,
-        "voice_seconds": 29.0,
+        "voice_seconds": 14.0,
         "asr_service_seconds": 0.4,
         "mt_service_seconds": 1.5,
-        "inputs": 100,
-        "captions_per_language": 100,
+        "inputs": 200,
+        "captions_per_language": 200,
         "max_caption_after_speech_s": 3.4,
         "peaks": {
-          "audio_seconds": 29.1,
+          "audio_seconds": 14.1,
           "mt_jobs": 1,
           "history": 50,
-          "cache": 200,
+          "cache": 400,
           "receipts": 100,
           "tasks": 7
         }
@@ -207,8 +207,8 @@
       "expected": "second utterance reaches both languages and every child is reaped",
       "pipeline_stop_returned": true,
       "scope": "real process backend; finite test watchdogs, not a recovery latency SLO",
-      "initial_startup_s": 0.5,
-      "old_pid": 5340,
+      "initial_startup_s": 0.437,
+      "old_pid": 29116,
       "old_pid_reaped_after_timeout": null,
       "actual": {
         "en": true,
@@ -261,11 +261,11 @@
       ],
       "notices": [],
       "stop_while_blocked": true,
-      "stop_hang_pid": 5340,
+      "stop_hang_pid": 29116,
       "stop_hang_pid_alive": true,
       "child_pids": [
-        5340,
-        10004
+        8488,
+        29116
       ],
       "all_children_reaped": true,
       "process_exit": {
@@ -285,14 +285,14 @@
       "expected": "second utterance reaches both languages and every child is reaped",
       "pipeline_stop_returned": true,
       "scope": "real process backend; finite test watchdogs, not a recovery latency SLO",
-      "initial_startup_s": 0.469,
-      "old_pid": 31592,
+      "initial_startup_s": 0.5,
+      "old_pid": 29648,
       "old_pid_reaped_after_timeout": true,
       "actual": {
         "en": true,
         "zh": true
       },
-      "recovery_elapsed_s": 0.343,
+      "recovery_elapsed_s": 0.61,
       "expected_captions": {
         "en": [
           {
@@ -341,12 +341,12 @@
         "asr_timeout"
       ],
       "stop_while_blocked": true,
-      "stop_hang_pid": 21236,
+      "stop_hang_pid": 25400,
       "stop_hang_pid_alive": true,
       "child_pids": [
-        15232,
-        21236,
-        31592
+        25400,
+        28632,
+        29648
       ],
       "all_children_reaped": true,
       "process_exit": {
@@ -366,14 +366,14 @@
       "expected": "second utterance reaches both languages and every child is reaped",
       "pipeline_stop_returned": true,
       "scope": "real process backend; finite test watchdogs, not a recovery latency SLO",
-      "initial_startup_s": 0.562,
-      "old_pid": 27024,
+      "initial_startup_s": 0.469,
+      "old_pid": 26752,
       "old_pid_reaped_after_timeout": null,
       "actual": {
         "en": true,
         "zh": true
       },
-      "recovery_elapsed_s": 0.015,
+      "recovery_elapsed_s": 0.0,
       "expected_captions": {
         "en": [
           {
@@ -420,11 +420,11 @@
       ],
       "notices": [],
       "stop_while_blocked": true,
-      "stop_hang_pid": 27024,
+      "stop_hang_pid": 26752,
       "stop_hang_pid_alive": true,
       "child_pids": [
-        888,
-        27024
+        14460,
+        26752
       ],
       "all_children_reaped": true,
       "process_exit": {
@@ -444,14 +444,14 @@
       "expected": "second utterance reaches both languages and every child is reaped",
       "pipeline_stop_returned": true,
       "scope": "real process backend; finite test watchdogs, not a recovery latency SLO",
-      "initial_startup_s": 0.531,
-      "old_pid": 12980,
+      "initial_startup_s": 0.407,
+      "old_pid": 26648,
       "old_pid_reaped_after_timeout": true,
       "actual": {
         "en": true,
         "zh": true
       },
-      "recovery_elapsed_s": 0.25,
+      "recovery_elapsed_s": 0.344,
       "expected_captions": {
         "en": [
           {
@@ -500,12 +500,12 @@
         "mt_timeout"
       ],
       "stop_while_blocked": true,
-      "stop_hang_pid": 5240,
+      "stop_hang_pid": 24136,
       "stop_hang_pid_alive": true,
       "child_pids": [
-        5240,
-        11228,
-        12980
+        20064,
+        24136,
+        26648
       ],
       "all_children_reaped": true,
       "process_exit": {
@@ -588,7 +588,7 @@
       "violation": {
         "property": "retained_state_bound",
         "expected": {
-          "audio_seconds": 30.0,
+          "audio_seconds": 60.0,
           "mt_jobs": 256,
           "history": 50,
           "cache": 512,
@@ -622,7 +622,8 @@
             "seq": 1,
             "ja": "授業の発話1です。",
             "text": "en:授業の発話1です。",
-            "lang": "en"
+            "lang": "en",
+            "untranslated": false
           }
         },
         "actual": {
@@ -632,7 +633,8 @@
             "seq": 1,
             "ja": "授業の発話1です。",
             "text": "wrong translation",
-            "lang": "en"
+            "lang": "en",
+            "untranslated": false
           }
         },
         "trace": [

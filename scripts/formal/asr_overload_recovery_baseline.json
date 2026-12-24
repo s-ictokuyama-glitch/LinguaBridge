@@ -8,56 +8,60 @@
       1,
       2,
       3,
+      4,
+      6,
+      8
+    ],
+    "dropped": [
       5,
       7
     ],
-    "dropped": [
-      4,
-      6
-    ],
-    "dropped_seconds": 20,
+    "dropped_seconds": 30,
     "teacher_notices": 2,
-    "captions_per_language": 5
+    "captions_per_language": 6
   },
   "first_counterexamples": [],
   "mutations": {
     "forget_active": {
-      "capacity": 30,
+      "capacity": 60,
       "steps": [
-        10,
-        10,
-        10,
-        10,
+        15,
+        15,
+        15,
+        15,
+        15,
         "release",
-        10,
-        10
+        15,
+        15
       ],
       "property": "dropped_audio",
       "expected": [
         1,
-        10
+        15
       ],
       "actual": [
         0,
         0.0
       ],
       "trace": [
-        "pcm(1, 10s)",
-        "pcm(2, 10s)",
-        "pcm(3, 10s)",
-        "pcm(4, 10s)"
+        "pcm(1, 15s)",
+        "pcm(2, 15s)",
+        "pcm(3, 15s)",
+        "pcm(4, 15s)",
+        "pcm(5, 15s)"
       ]
     },
     "drop_at_equality": {
-      "capacity": 30,
+      "capacity": 60,
       "steps": [
-        10,
-        10,
-        10,
-        10,
+        15,
+        15,
+        15,
+        15,
+        15,
         "release",
-        10,
-        10
+        15,
+        15
       ],
       "property": "dropped_audio",
       "expected": [
@@ -66,129 +70,140 @@
       ],
       "actual": [
         1,
-        10.0
+        15.0
       ],
       "trace": [
-        "pcm(1, 10s)",
-        "pcm(2, 10s)",
-        "pcm(3, 10s)"
+        "pcm(1, 15s)",
+        "pcm(2, 15s)",
+        "pcm(3, 15s)",
+        "pcm(4, 15s)"
       ]
     },
     "never_readmit": {
-      "capacity": 30,
+      "capacity": 60,
       "steps": [
-        10,
-        10,
-        10,
-        10,
+        15,
+        15,
+        15,
+        15,
+        15,
         "release",
-        10,
-        10
+        15,
+        15
       ],
       "property": "dropped_audio",
       "expected": [
         1,
-        10
+        15
       ],
       "actual": [
         2,
-        20.0
+        30.0
       ],
       "trace": [
-        "pcm(1, 10s)",
-        "pcm(2, 10s)",
-        "pcm(3, 10s)",
-        "pcm(4, 10s)",
+        "pcm(1, 15s)",
+        "pcm(2, 15s)",
+        "pcm(3, 15s)",
+        "pcm(4, 15s)",
+        "pcm(5, 15s)",
         "release(1)",
-        "pcm(5, 10s)"
+        "pcm(6, 15s)"
       ]
     },
     "trim_asr_input": {
-      "capacity": 30,
+      "capacity": 60,
       "steps": [
-        10,
-        10,
-        10,
-        10,
+        15,
+        15,
+        15,
+        15,
+        15,
         "release",
-        10,
-        10
+        15,
+        15
       ],
       "property": "asr_input",
       "expected": [
         1,
-        160000
+        240000
       ],
       "actual": [
         1,
-        159999
+        239999
       ],
       "trace": [
-        "pcm(1, 10s)",
-        "pcm(2, 10s)",
-        "pcm(3, 10s)",
-        "pcm(4, 10s)",
+        "pcm(1, 15s)",
+        "pcm(2, 15s)",
+        "pcm(3, 15s)",
+        "pcm(4, 15s)",
+        "pcm(5, 15s)",
         "release(1)"
       ]
     },
     "retain_charge": {
-      "capacity": 30,
+      "capacity": 60,
       "steps": [
-        10,
-        10,
-        10,
-        10,
+        15,
+        15,
+        15,
+        15,
+        15,
         "release",
-        10,
-        10
+        15,
+        15
       ],
       "property": "drained_audio",
       "expected": 0,
-      "actual": 20.0,
+      "actual": 30.0,
       "trace": [
-        "pcm(1, 10s)",
-        "pcm(2, 10s)",
-        "pcm(3, 10s)",
-        "pcm(4, 10s)",
+        "pcm(1, 15s)",
+        "pcm(2, 15s)",
+        "pcm(3, 15s)",
+        "pcm(4, 15s)",
+        "pcm(5, 15s)",
         "release(1)",
-        "pcm(5, 10s)",
-        "pcm(6, 10s)",
+        "pcm(6, 15s)",
+        "pcm(7, 15s)",
         "release(2)",
         "release(3)",
-        "release(5)"
+        "release(4)",
+        "release(6)"
       ]
     },
     "lose_notice": {
-      "capacity": 30,
+      "capacity": 60,
       "steps": [
-        10,
-        10,
-        10,
-        10,
+        15,
+        15,
+        15,
+        15,
+        15,
         "release",
-        10,
-        10
+        15,
+        15
       ],
       "property": "teacher_notice",
       "expected": 1,
       "actual": 0,
       "trace": [
-        "pcm(1, 10s)",
-        "pcm(2, 10s)",
-        "pcm(3, 10s)",
-        "pcm(4, 10s)"
+        "pcm(1, 15s)",
+        "pcm(2, 15s)",
+        "pcm(3, 15s)",
+        "pcm(4, 15s)",
+        "pcm(5, 15s)"
       ]
     },
     "lose_boundary": {
-      "capacity": 30,
+      "capacity": 60,
       "steps": [
-        10,
-        10,
-        10,
-        10,
+        15,
+        15,
+        15,
+        15,
+        15,
         "release",
-        10,
-        10
+        15,
+        15
       ],
       "property": "teacher_finals",
       "expected": [
@@ -206,38 +221,49 @@
         ],
         [
           4,
-          "条件5が異なるので"
+          "条件4が異なるので"
+        ],
+        [
+          5,
+          "条件6が異なるので"
         ]
       ],
       "actual": [
         [
           1,
-          "条件1が異なるので条件2が異なるので条件3が異なるので"
+          "条件1が異なるので条件2が異なるので"
+        ],
+        [
+          2,
+          "条件3が異なるので条件4が異なるので"
         ]
       ],
       "trace": [
-        "pcm(1, 10s)",
-        "pcm(2, 10s)",
-        "pcm(3, 10s)",
-        "pcm(4, 10s)",
+        "pcm(1, 15s)",
+        "pcm(2, 15s)",
+        "pcm(3, 15s)",
+        "pcm(4, 15s)",
+        "pcm(5, 15s)",
         "release(1)",
-        "pcm(5, 10s)",
-        "pcm(6, 10s)",
+        "pcm(6, 15s)",
+        "pcm(7, 15s)",
         "release(2)",
         "release(3)",
-        "release(5)"
+        "release(4)",
+        "release(6)"
       ]
     },
     "skip_chinese": {
-      "capacity": 30,
+      "capacity": 60,
       "steps": [
-        10,
-        10,
-        10,
-        10,
+        15,
+        15,
+        15,
+        15,
+        15,
         "release",
-        10,
-        10
+        15,
+        15
       ],
       "property": "captions_zh",
       "expected": [
@@ -261,15 +287,15 @@
         ],
         [
           4,
-          "条件5が異なるので",
+          "条件4が異なるので",
           "zh",
-          "zh:条件5が異なるので"
+          "zh:条件4が異なるので"
         ],
         [
           5,
-          "条件7が異なるので",
+          "条件6が異なるので",
           "zh",
-          "zh:条件7が異なるので"
+          "zh:条件6が異なるので"
         ]
       ],
       "actual": [
@@ -293,28 +319,27 @@
         ],
         [
           4,
-          "条件5が異なるので",
+          "条件4が異なるので",
           "zh",
-          "zh:条件5が異なるので"
+          "zh:条件4が異なるので"
         ]
       ],
       "trace": [
-        "pcm(1, 10s)",
-        "pcm(2, 10s)",
-        "pcm(3, 10s)",
-        "pcm(4, 10s)",
+        "pcm(1, 15s)",
+        "pcm(2, 15s)",
+        "pcm(3, 15s)",
+        "pcm(4, 15s)",
+        "pcm(5, 15s)",
         "release(1)",
-        "pcm(5, 10s)",
-        "pcm(6, 10s)",
+        "pcm(6, 15s)",
+        "pcm(7, 15s)",
         "release(2)",
         "release(3)",
-        "release(5)",
-        "after drain",
-        "pcm(7, 1s)",
-        "release(7)"
+        "release(4)",
+        "release(6)"
       ]
     }
   },
   "restored_matches": true,
-  "sync_commit": "e98a3f94653314749b89b861323d2de94bf6db94"
+  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 }
