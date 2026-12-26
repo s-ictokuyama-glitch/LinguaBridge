@@ -113,6 +113,29 @@ class TestEngineAgnosticHallucinationFilter:
         )
         assert hallucination_reason(ASRResult(text=text), audio_s=16.0) is None
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "".join(
+                f"{i}番の答えは{answer}です"
+                for i, answer in enumerate(("丸", "丸", "バツ", "バツ", "丸", "丸", "バツ"), 8)
+            ),
+            "".join(f"ここが東経{i}度です。" for i in range(15, 91, 15)) + "以上です。",
+            "".join(
+                f"{city}の面積を確認してください。"
+                for city in ("札幌", "青森", "秋田", "山形", "盛岡", "仙台", "福島")
+            ),
+        ],
+        ids=["answers", "closing-remarks", "cities"],
+    )
+    def test_compressible_sentences_with_distinct_content_pass(self, text: str):
+        assert hallucination_reason(ASRResult(text=text), audio_s=16.0) is None
+        assert "chars_per_second" in (hallucination_reason(ASRResult(text=text), audio_s=0.4) or "")
+
+    def test_repeated_answers_with_a_short_intro_are_still_a_loop(self):
+        text = "では、" + "8番の答えは丸です。" * 6
+        assert "text_compression_ratio" in (hallucination_reason(ASRResult(text=text)) or "")
+
     @pytest.mark.parametrize("phrase", ["ここが東経15度です。", "ここが東経15度です。ここが東経30度です。"])
     def test_repeating_the_same_numbers_is_still_a_loop(self, phrase: str):
         assert hallucination_reason(ASRResult(text=phrase * 6), audio_s=14.0) is not None
