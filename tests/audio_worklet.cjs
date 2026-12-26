@@ -275,6 +275,15 @@ for (const rate of [16000, 44100, 48000]) {
     const inverted = a.map((v, i) => -v - b[i]);
     expectMix([a, loud, inverted, b], inverted.map((v, i) => (loud[i] - 2 * v) / 4));
   });
+
+  test(`${rate} Hz keeps both independent inverted pairs and all duplicates`, () => {
+    const inverseA = a.map((v) => -v);
+    const inverseB = b.map((v) => -v);
+    const both = a.map((v, i) => (v + b[i]) / 2);
+    expectMix([a, inverseA, b, inverseB], both);
+    expectMix([a, b, inverseA, inverseB], both);
+    expectMix([a, inverseA, inverseA], a);
+  });
 }
 
 for (const rate of [16000, 44100, 48000, 88200, 96000]) {
