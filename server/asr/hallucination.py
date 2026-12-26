@@ -45,7 +45,7 @@ _STRIP_PATTERN = re.compile(r"[\s。、．，!！?？・…〜~\-\.「」『』�
 _SINGLE_CHAR_RUN_PATTERN = re.compile(rf"([^\d])\1{{{SINGLE_CHAR_RUN_LIMIT - 1},}}")
 _REPETITION_MOTIF_PATTERN = re.compile(r"(.{1,6})\1{5,}")
 _DIGIT_PATTERN = re.compile(r"\d+")
-_KANJI_NUMBER = re.compile(r"[〇零一二三四五六七八九十百千万億兆]+")
+_ANSWER_LABEL = re.compile(r"[〇零一二三四五六七八九十百千万億兆]+|[a-zａ-ｚ0-9０-９]+")
 
 
 def sanitize_asr_text(text: str) -> str:
@@ -81,8 +81,8 @@ def _has_distinct_short_items(text: str, norm: str) -> bool:
     items = [part.lower() for part in _STRIP_PATTERN.split(text) if part]
     if len(set(items)) < 3:
         return False
-    # 漢数字は同じ解答が続いても一問ずつ数える。音列だけは折り返しの重複を一拍にまとめる。
-    if not all(_KANJI_NUMBER.fullmatch(item) for item in items):
+    # 漢数字と英数字の解答は区切りごとに一問と数える。音列だけは折り返しの重複を一拍にまとめる。
+    if not all(_ANSWER_LABEL.fullmatch(item) for item in items):
         if any(len(item) % width for item in items):
             return False
         if len(items) % 2 == 0 and items == items[::-1]:
