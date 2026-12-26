@@ -221,7 +221,7 @@ class CaptionDelivery:
             if client is None or client.lang is None:
                 continue
             for utterance in pending:
-                if ((utterance.seq in client.switch_seqs or client.lang in utterance.interrupted_switches)
+                if ((utterance.seq in client.switch_seqs or utterance.interrupted_switches[client.lang] > 0)
                         and client.lang not in utterance.translations
                         and recorded(utterance.seq)):
                     self._recording_switches[client_id] = utterance.seq
@@ -686,7 +686,7 @@ class CaptionDelivery:
                 if client_id == client.id:
                     for utterance in pending:
                         if utterance.seq in client.switch_seqs and client.lang not in utterance.translations:
-                            utterance.interrupted_switches.add(client.lang)
+                            utterance.interrupted_switches[client.lang] += 1
             client.switch_seqs.clear()
         self._replays.pop(client.id, None)
         self._remove_refresh(client.id)
@@ -767,8 +767,9 @@ class CaptionDelivery:
             await self.roster.retry(client)
             return
         for utterance in missing:
-            if client.lang in utterance.interrupted_switches:
-                utterance.interrupted_switches.remove(client.lang)
+            # 同じ言語へ切り替えた人数分を残し、一人の取消で他の生徒の保存を失わない。
+            if utterance.interrupted_switches[client.lang] > 0:
+                utterance.interrupted_switches[client.lang] -= 1
                 client.switch_seqs.add(utterance.seq)
         self._replays[client.id] = deque(missing)
         self._mt_idle.clear()
