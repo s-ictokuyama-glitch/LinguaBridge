@@ -258,6 +258,29 @@ for (const rate of [16000, 44100, 48000]) {
     expectMix([left, right], a, 1600);
   });
 
+  test(`${rate} Hz extra channels cannot mask sustained reverse polarity`, () => {
+    const left = a.map((v, i) => v + b[i] / 2);
+    const right = a.map((v, i) => -v + b[i] / 2);
+    expectMix([left, new Float32Array(a.length), right], a.map((v) => 2 * v / 3), 1600);
+    expectMix([other, right, left], a.map((v, i) => (other[i] - 2 * v) / 3), 1600);
+  });
+
+  test(`${rate} Hz aligning a difference signal keeps the weaker voice too`, () => {
+    const weak = a.map((v) => v / 4);
+    const difference = weak.map((v, i) => v - b[i]);
+    const both = difference.map((v) => 2 * v / 3);
+    expectMix([weak, b, difference], both, 1600);
+    expectMix([b, difference, weak], both.map((v) => -v), 1600);
+  });
+
+  test(`${rate} Hz correcting a pair cannot silence the mix with another inverted input`, () => {
+    const negative = a.map((v) => -v);
+    const inverted = a.map((v, i) => -2 * v - b[i]);
+    const both = a.map((v, i) => v + b[i] / 2);
+    expectMix([a, negative, b, inverted], both, 1600);
+    expectMix([inverted, b, a, negative], both.map((v) => -v), 1600);
+  });
+
   test(`${rate} Hz retains both distinct voices when a mic carries their inverted sum`, () => {
     const inverted = a.map((v, i) => -v - b[i]);
     const both = inverted.map((v) => -2 * v / 3);
@@ -303,16 +326,26 @@ for (const rate of [16000, 44100, 48000, 88200, 96000]) {
   });
 }
 
-test("brief negative correlation in independent stereo noise leaves the average unchanged", () => {
-  let seed = 271828;
-  const noise = () => Float32Array.from({ length: 32000 }, () => {
+function independentNoise(count, seed) {
+  return Array.from({ length: count }, () => Float32Array.from({ length: 32000 }, () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return ((seed >>> 20) - 2048) / 4096;
-  });
-  const left = noise();
-  const right = noise();
+  }));
+}
+
+test("brief negative correlation in independent stereo noise leaves the average unchanged", () => {
+  const [left, right] = independentNoise(2, 271828);
   const expected = convert(16000, left.map((v, i) => (v + right[i]) / 2), [128]);
   const mixed = convertChannels(16000, [left, right], [128]);
+  assert.equal(mixed.length, 32000);
+  assert.equal(mixed.findIndex((v, i) => v !== expected[i]), -1);
+});
+
+test("brief negative correlation in independent multichannel noise leaves every sample unchanged", () => {
+  const channels = independentNoise(8, 314159);
+  const mean = channels[0].map((_, i) => channels.reduce((sum, ch) => sum + ch[i], 0) / channels.length);
+  const expected = convert(16000, mean, [128]);
+  const mixed = convertChannels(16000, channels, [128]);
   assert.equal(mixed.length, 32000);
   assert.equal(mixed.findIndex((v, i) => v !== expected[i]), -1);
 });
