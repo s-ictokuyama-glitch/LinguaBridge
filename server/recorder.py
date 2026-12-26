@@ -186,6 +186,11 @@ class SessionRecorder:
             by_seq[utt.seq] = _merge_entry(by_seq.get(utt.seq), self._entry(utt))
         return [by_seq[seq] for seq in sorted(by_seq)]
 
+    def seal(self) -> None:
+        """最後の書き出し中に追記がなかったことを確認したら、以後の変更を止める。"""
+        with self._lock:
+            self._written = True
+
     def write(self, *, final: bool = True) -> Path | None:
         """蓄積した発話を書き出す。空なら None（何も書かない）。
 
@@ -231,7 +236,8 @@ class SessionRecorder:
                         else None
                     ),
                 )
-        self._written = final
+        if final:
+            self.seal()
         return session_dir
 
     def _write_markdown(self, path: Path, title: str, entries: list[dict[str, Any]], getter) -> None:

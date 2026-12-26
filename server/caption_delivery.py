@@ -233,12 +233,14 @@ class CaptionDelivery:
         self._ending_recorded = recorded
         try:
             yield
-            while self._collect_recorded_switches():
-                self._switches_finished.clear()
-                await self._switches_finished.wait()
         finally:
             self._ending_recorded = None
             self._recording_switches.clear()
+
+    async def wait_recorded_switches(self) -> None:
+        while self._collect_recorded_switches():
+            self._switches_finished.clear()
+            await self._switches_finished.wait()
 
     def _finish_recording_switch(self, client_id: str) -> None:
         if self._recording_switches.pop(client_id, None) is not None and not self._recording_switches:

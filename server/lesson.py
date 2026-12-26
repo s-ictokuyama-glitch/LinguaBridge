@@ -59,6 +59,7 @@ class Lesson:
         self._recording_wait_s = recording_wait_s
         self._recorder = self._new_recorder()
         self._recording_changed = False
+        self._recording_revision = 0
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recording")
         self._recording_executor = executor
         self._recording_executor_finalizer = weakref.finalize(self, executor.shutdown, wait=False)
@@ -74,6 +75,7 @@ class Lesson:
                                self._config.language_codes)
 
     def _submit_live_append(self, fn: Callable[[], object]) -> None:
+        self._recording_revision += 1
         self._recording_changed = True
 
         def _run() -> None:
@@ -183,7 +185,15 @@ class Lesson:
     async def _finish_recording(self) -> Path | None:
         async with self.pipeline.captions.finish_recorded_switches(self._recorder.is_recorded):
             await self.pipeline.drain(timeout=None, include_replays=False)
-        saved = await self._write_recording(final=True)
+            await self.pipeline.captions.wait_recorded_switches()
+            while True:
+                # ディスク書き込み中にも切断前の切替訳を引き継ぐ生徒が戻り得る。
+                revision = self._recording_revision
+                saved = await self._write_recording(final=False)
+                await self.pipeline.captions.wait_recorded_switches()
+                if self._recording_revision == revision:
+                    self._recorder.seal()
+                    break
         if saved is not None:
             logger.info("授業記録を保存しました: %s", saved)
         return saved
