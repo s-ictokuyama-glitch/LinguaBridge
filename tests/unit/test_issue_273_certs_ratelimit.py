@@ -117,6 +117,30 @@ def test_both_files_must_be_synced_before_changing_the_certificate_pair(tmp_path
     assert not list(tmp_path.glob(".cert-*"))
 
 
+@pytest.mark.parametrize("damaged", [1, 2, 3], ids=["certificate", "key", "manifest"])
+def test_auto_renewal_keeps_pair_if_backup_is_incomplete(tmp_path, monkeypatch, damaged):
+    config = ServerConfig(cert_dir=str(tmp_path))
+    write_pair(tmp_path, ip="192.168.50.10")
+    paths = config.cert_path(), config.key_path()
+    original = [path.read_bytes() for path in paths]
+    sync = os.fsync
+    count = 0
+
+    def truncate_on_sync(fd):
+        nonlocal count
+        count += 1
+        if count == damaged:
+            os.ftruncate(fd, 0)
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", truncate_on_sync)
+    with pytest.raises(OSError, match="退避"):
+        ensure_self_signed_certificate(config, "192.168.50.20")
+
+    assert [path.read_bytes() for path in paths] == original
+    assert not list((tmp_path / "backups").rglob("manifest.json"))
+
+
 @pytest.mark.parametrize("operation", ["auto", "manual", "restore"])
 @pytest.mark.parametrize("check_backup", [False, True])
 def test_certificate_renewal_preserves_individual_key_access(tmp_path, operation, check_backup):
