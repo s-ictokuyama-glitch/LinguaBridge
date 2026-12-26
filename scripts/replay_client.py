@@ -496,6 +496,25 @@ class Results:
             frames_rejected=last["audio_frames_rejected"],
         )
 
+    def record_student_caption(self, sid: str, msg: Caption, history_head: int) -> bool:
+        """生徒が受け取った発話と、遅延を測れるライブ翻訳を分ける。"""
+        if msg.lang != self.student_langs[sid]:
+            self.errors.append(f"生徒 {sid} の字幕言語が不一致 (seq={msg.seq})")
+            return False
+        if msg.seq < 1 or msg.delay_ms < 0 or not msg.text.strip():
+            self.errors.append(f"生徒 {sid} に不正な字幕 (seq={msg.seq})")
+            return False
+        received = self.student_seqs[sid]
+        replayed = msg.seq <= history_head and msg.delay_ms == 0
+        if msg.seq in received:
+            if not replayed:
+                self.errors.append(f"生徒 {sid} に字幕を重複配信 (seq={msg.seq})")
+            return False
+        received.add(msg.seq)
+        if not replayed or msg.untranslated:
+            self.record_caption(msg.model_dump())
+        return True
+
     def record_caption(self, msg: dict) -> None:
         if msg.get("untranslated"):
             lang = msg["lang"]
@@ -503,25 +522,19 @@ class Results:
             if self.untranslated_by_lang[lang] == 1:
                 self.errors.append(f"未訳の字幕を受信 ({lang})")
             return
-        if self.first_caption_at is None and msg["delay_ms"] > 0:
-            self.first_caption_at = time.monotonic()  # 復元再送(delay_ms=0)は初回に数えない
         key = (msg["seq"], msg["lang"])
-        # 同一(seq,lang)は5生徒に同じ delay_ms で配信される。加えて再接続復元の
-        # caption は delay_ms=0（歴史的再送、pipeline側で0固定）で届きうる。ライブ配信は
-        # 復元ジョブより優先度が高く必ず先に届くため、setdefault(初回優先)で
-        # ライブの実遅延を採り、後着の復元0で過小評価しない。
-        if key not in self.captions and self.audio_started_at is not None and msg["delay_ms"] > 0:
-            # ドリフトは「初めて見た (seq,lang)」だけで数える。5生徒に同じ caption が
-            # 配られるぶんを混ぜると、生徒数が窓の重みになってしまう。
-            # **復元再送（delay_ms=0）は除く**（`first_caption_at` と同じ理由）。
-            # 0秒を窓に混ぜると最初の窓の中央値が 0 に落ち、相対閾値
-            # （increase > first * 0.5）が常に真になってドリフト判定が壊れる
-            received_elapsed = time.monotonic() - self.audio_started_at
+        if key in self.captions:
+            return  # 同じ言語の生徒数で遅延分布が偏らないようにする。
+        received_at = time.monotonic()
+        if self.first_caption_at is None:
+            self.first_caption_at = received_at
+        if self.audio_started_at is not None:
+            received_elapsed = received_at - self.audio_started_at
             # `delay_ms` は発話確定から受信まで。受信が目標時刻後でも、発話が
             # 観測区間内なら終盤バックログとして最後の窓へ残す。
             closed_elapsed = max(0.0, received_elapsed - msg["delay_ms"] / 1000)
             self.lat_samples.append((closed_elapsed, msg["delay_ms"]))
-        self.captions.setdefault(key, msg["delay_ms"])
+        self.captions[key] = msg["delay_ms"]
 
 
 # ---- クライアント ----
@@ -764,16 +777,18 @@ async def run_student(port: int, code: str, lang: str, results: Results, sid: st
                     join["last_seq"] = last_seq
                 await ws.send(json.dumps(join))
                 backoff = 1.0  # 接続成功でバックオフ回復
+                history_head = 0
                 async for raw in ws:
                     if results.stop.is_set():
                         return
                     msg = parse_server_message(raw)
                     if isinstance(msg, Caption):
-                        results.record_caption(msg.model_dump())
-                        results.student_seqs[sid].add(msg.seq)
+                        if not results.record_student_caption(sid, msg, history_head):
+                            continue
                         last_seq = max(last_seq, msg.seq)
                         _finish_injected_restore(results, sid)
                     elif isinstance(msg, Joined):
+                        history_head = msg.seq_head
                         # TCP接続やjoin送信だけでは復帰成功ではない。サーバーが返した
                         # 復元可能範囲を固定し、その全caption到着までイベントを閉じない。
                         need_reconnect = False
