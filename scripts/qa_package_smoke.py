@@ -144,8 +144,9 @@ async def _run_live_ws_smoke(
 
     def connect():
         owned_server_port(proc, ws_url)
-        options = {"proxy": None} if "proxy" in inspect.signature(websockets.connect).parameters else {}
-        return websockets.connect(ws_url, open_timeout=10, **options)
+        if "proxy" in inspect.signature(websockets.connect).parameters:
+            return websockets.connect(ws_url, open_timeout=10, proxy=None)
+        return websockets.connect(ws_url, open_timeout=10)
 
     async with connect() as teacher_ws, connect() as en_ws, connect() as zh_ws:
         await teacher_ws.send(json.dumps({"type": "join", "role": "teacher", "code": teacher_code}))
