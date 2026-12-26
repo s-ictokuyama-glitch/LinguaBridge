@@ -148,6 +148,7 @@ def test_process_inference_runner_accepts_positional_context_arg(tmp_path: Path)
 
 def test_cache_normalization_and_context_glossary_separation() -> None:
     assert normalize_source_for_cache("  ＨＴＴＰ　２００  ") == "HTTP 200"
+    assert normalize_source_for_cache("ｶﾞｽ") == "ガス"
     assert normalize_source_for_cache("光合成　\t 実験") == "光合成 実験"
     assert hash_context(()) == ""
     assert hash_context(("　Ａ　",)) == hash_context(("A",))
@@ -250,6 +251,36 @@ def test_caption_delivery_normalized_cache_hit_on_identical_context() -> None:
             assert delivery.metrics().cache.hits == 1
         finally:
             await delivery.stop()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("context_size", [0, 1])
+def test_translation_cache_keeps_exponents_in_text_and_context(context_size):
+    async def scenario():
+        config = AppConfig(mt=MtConfig(context_utterances=context_size, cache_size=32))
+        roster = Roster()
+        socket = RecordingSocket()
+        await roster.add(socket, "student", "en")
+        mt = RecordingContextEngine()
+        delivery = CaptionDelivery(roster, config, mt, lambda *_: asyncio.sleep(0))
+        delivery.start()
+        texts = ["2³を計算します。", "23を計算します。"]
+        if context_size:
+            texts = [texts[0], "この値です。", texts[1], "この値です。"]
+        try:
+            for i, text in enumerate(texts):
+                u = delivery.history.append(t_start=i, t_end=i + 1, text_ja=text, asr_ms=1)
+                await delivery.publish(u, closed_at=0)
+                await delivery.drain(timeout=3)
+        finally:
+            await delivery.stop()
+            await roster.aclose()
+
+        assert mt.calls == [
+            (text, "en", tuple(texts[max(0, i - context_size):i])) for i, text in enumerate(texts)
+        ]
+        assert [m["text"].split("] ", 1)[1] for m in socket.sent if m["type"] == "caption"] == texts
 
     asyncio.run(scenario())
 
