@@ -1726,6 +1726,8 @@ def _runtime_assets(
                 read_set=read_set,
             )
         )
+        if hotwords_file := config.asr.haas_onnx.hotwords_file:
+            files.append(_runtime_file(root / hotwords_file, "Haas-ja hotwords"))
 
     if mt_engine == "hy-mt2":
         files.extend(
@@ -1735,6 +1737,8 @@ def _runtime_assets(
                 read_set=read_set,
             )
         )
+        if glossary_file := config.mt.glossary_file:
+            files.append(_runtime_file(root / glossary_file, "Hy-MT2用語集"))
     elif mt_engine == "nllb":
         files.extend(
             _tree_files(
