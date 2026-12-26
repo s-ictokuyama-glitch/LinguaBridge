@@ -71,10 +71,14 @@ def build_prompt(
     if context:
         prev = "\n".join(context)
         parts.append(f"Previous utterances (context only, do not translate):\n{prev}")
-    parts.append(
-        f"Translate ONLY the following text into {lang_label}. Note that you should "
-        f"only output the translated result without any additional explanation: {text_ja}"
-    )
+        # 短い応答の代わりに過去の説明を訳さないよう、指示と対象を別段落にする。
+        parts.append("---")
+        parts.append(f"Translate ONLY the following text into {lang_label}, without explanation:\n\n{text_ja}")
+    else:
+        parts.append(
+            f"Translate ONLY the following text into {lang_label}. Note that you should "
+            f"only output the translated result without any additional explanation: {text_ja}"
+        )
     return "\n\n".join(parts)
 
 
