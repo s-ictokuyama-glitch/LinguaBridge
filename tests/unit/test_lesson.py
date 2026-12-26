@@ -587,13 +587,17 @@ async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path
                 assert release.wait(5)
             return translate(text, lang)
 
+        async def end_while_translating():
+            assert await asyncio.wait_for(lesson.control("end"), 2) is None
+            await wait_for(teacher, "session", state="ended")
+            assert (await wait_for(teacher, "error"))["code"] == "recording_pending"
+
         monkeypatch.setattr(mt, "translate", slow_chinese)
         try:
             await lesson.set_lang(client, "zh")
             assert await asyncio.to_thread(entered.wait, 2)
             if rejoin == "during_save":
-                assert await lesson.control("end") is None
-                await wait_for(teacher, "error", code="recording_pending")
+                await end_while_translating()
             if rejoin:
                 old = client
                 if rejoin == "after_leave":
@@ -601,16 +605,16 @@ async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path
                 client, student = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
                 if rejoin != "after_leave":
                     await lesson.leave(old)
-            ending = asyncio.create_task(lesson.control("end"))
-            await wait_for(teacher, "session", state="ended")
             if cancel:
+                ending = asyncio.create_task(lesson.control("end"))
+                await wait_for(teacher, "session", state="ended")
                 await lesson.leave(client)
                 assert await asyncio.wait_for(ending, 2) is not None
             else:
-                assert await asyncio.wait_for(ending, 2) is None
+                await end_while_translating()
                 release.set()
                 chinese = await wait_for(student, "caption", seq=1, lang="zh")
-            await lesson.control("start")
+            await asyncio.wait_for(lesson.control("start"), 2)
             assert lesson.state == "live"
         finally:
             release.set()
