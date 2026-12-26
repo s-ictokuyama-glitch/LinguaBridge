@@ -475,6 +475,27 @@ def unsupported_fs_operation(*args, **kwargs):
     raise _make_unsupported_fs_error()
 
 
+@pytest.mark.parametrize("hardlinks", [True, False])
+def test_failed_permission_transfer_never_publishes_with_default_access(tmp_path, monkeypatch, hardlinks):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "一。", {}))
+    directory = rec.write(final=False)
+    target = directory / "transcript.jsonl"
+    restrict_recording_file(target)
+    access = file_access(target)
+    previous = recording_files(directory)
+    rec.add(make_utterance(2, "二。", {}))
+    if not hardlinks:
+        monkeypatch.setattr(Path, "hardlink_to", unsupported_fs_operation)
+    monkeypatch.setattr(recording_io, "create_protected", unsupported_fs_operation)
+    with pytest.raises(OSError):
+        rec.write()
+    assert recording_files(directory) == previous
+    assert file_access(target) == access
+
+
 def test_backup_and_restore_copies_keep_access_before_writing(tmp_path, monkeypatch):
     from server import recording_files as recording_io
 
@@ -521,6 +542,8 @@ def test_exfat_fallback_writes_and_rolls_back_without_hardlinks_or_acls(
     assert directory is not None
     previous = recording_files(directory)
 
+    # 権限の引き継ぎに失敗した NTFS と、権限を持たない exFAT を区別する。
+    monkeypatch.setattr(recording_io, "supports_file_permissions", lambda path: False, raising=False)
     monkeypatch.setattr(Path, "hardlink_to", unsupported_fs_operation)
     monkeypatch.setattr(recording_io, "create_protected", unsupported_fs_operation)
     monkeypatch.setattr(recording_io, "replace_existing", unsupported_fs_operation)
