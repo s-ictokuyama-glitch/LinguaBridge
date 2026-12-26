@@ -565,6 +565,44 @@ async def test_shutdown_keeps_captions_delivered_while_saving_a_partial_record(t
     ]
 
 
+@pytest.mark.parametrize("route", ["switch", "join"])
+@run_async
+async def test_history_requested_after_end_during_publication_is_not_recorded(
+    tmp_path, monkeypatch, route,
+):
+    from threading import Event
+
+    writing, finish = Event(), Event()
+    async with classroom(recording_config(tmp_path)) as lesson:
+        client, student = await join(lesson)
+        await lesson.control("start")
+        await speak(lesson)
+        await wait_for(student, "caption", seq=1, lang="en")
+        publish = lesson._recorder._write_markdown
+
+        def hold(*args, **kwargs):
+            writing.set()
+            assert finish.wait(8)
+            return publish(*args, **kwargs)
+
+        monkeypatch.setattr(lesson._recorder, "_write_markdown", hold)
+        ending = asyncio.create_task(lesson.control("end"))
+        try:
+            assert await asyncio.to_thread(writing.wait, 3)
+            if route == "switch":
+                await lesson.set_lang(client, "zh")
+            else:
+                _, student = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+            shown = await wait_for(student, "caption", seq=1, lang="zh")
+            assert not shown["untranslated"]
+        finally:
+            finish.set()
+            await asyncio.wait_for(ending, 3)
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    assert set(json.loads(saved.read_text(encoding="utf-8"))["translations"]) == {"en"}
+    assert not saved.with_name("transcript.zh.md").exists()
+
+
 @pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
 @pytest.mark.parametrize("cancel_first", [True, False])
 @run_async
