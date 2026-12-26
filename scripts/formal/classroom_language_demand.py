@@ -141,12 +141,12 @@ async def exercise(config, case, models=None):
         config.languages.append(Language(code="fr", label="Français"))
     timeout = 120 if native else 5
     if native:
+        from scripts.formal.isolated_publication import isolated_publication
         from scripts.formal.lesson_audio_boundary_real import read_fixture
         from server.main import create_app
-        from server.publication import Publication
 
         config.models.dir = models
-        app = create_app(config, Publication(config.server))
+        app = create_app(config, isolated_publication(config.server))
         lesson, pipeline = app.state.lesson, app.state.pipeline
         waves = []
         for file in FILES:

@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 from server.config import load_config
 from server.main import create_app
 from server.inference_process import ProcessInferenceRunner
-from server.publication import Publication
+from scripts.formal.isolated_publication import isolated_publication
 from scripts.formal.lesson_endurance import pid_exists
 
 
@@ -107,7 +107,7 @@ async def run(args):
     pipeline = None
     try:
         print('building real engines', flush=True)
-        pipeline = create_app(config, Publication(config.server)).state.pipeline
+        pipeline = create_app(config, isolated_publication(config.server)).state.pipeline
         roster = pipeline.roster
         teacher = Socket()
         students = {lang: Socket() for lang in ('en', 'zh')}

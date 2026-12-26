@@ -12,17 +12,17 @@ import wave
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.formal.isolated_publication import isolated_publication
 from scripts.formal.lesson_endurance import pid_exists
 from scripts.formal.lesson_liveness_real import Socket
 from server.audio.vad import Segment, SileroVAD
 from server.config import load_config
 from server.inference_process import ProcessInferenceRunner
 from server.main import create_app
-from server.publication import Publication
 
 
 async def check_case(config, inputs, overloaded):
-    pipeline = create_app(config, Publication(config.server)).state.pipeline
+    pipeline = create_app(config, isolated_publication(config.server)).state.pipeline
     teacher = Socket()
     students = {lang: Socket() for lang in ('en', 'zh')}
     row = {'offers': [], 'phases': {}}

@@ -55,10 +55,10 @@ async def real_lesson(directory, models):
     from classroom_language_demand import start_lesson
     from lesson_audio_boundary_real import read_fixture
     from lesson_liveness import Socket
+    from scripts.formal.isolated_publication import isolated_publication
     from server.config import load_config
     from server.connection import Connection
     from server.main import create_app
-    from server.publication import Publication
 
     config = load_config(ROOT / "config.yaml")
     if models:
@@ -82,7 +82,7 @@ async def real_lesson(directory, models):
     if wire["status"] == "FAIL":
         return wire
 
-    app = create_app(config, Publication(config.server))
+    app = create_app(config, isolated_publication(config.server))
     pipeline, live = app.state.pipeline, app.state.lesson
     teacher = Socket()
     connection = Connection(teacher, "127.0.0.1", live, config.limits)

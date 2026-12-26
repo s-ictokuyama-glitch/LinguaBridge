@@ -11,12 +11,12 @@ import sys
 from unittest.mock import patch
 
 from lesson_audio_boundary_real import ROOT, read_fixture
+from scripts.formal.isolated_publication import isolated_publication
 from scripts.formal.lesson_liveness import Socket, Violation
 from server.config import load_config
 from server.inference import InferenceSucceeded
 from server.inference_process import ProcessInferenceRunner
 from server.main import create_app
-from server.publication import Publication
 
 
 FILES = ("03", "02", "01", "07", "05")
@@ -24,7 +24,7 @@ LANGUAGES = ("en", "zh")
 
 
 async def classroom(config, recordings, *, congested):
-    pipeline = create_app(config, Publication(config.server)).state.pipeline
+    pipeline = create_app(config, isolated_publication(config.server)).state.pipeline
     teacher = Socket()
     students = {lang: Socket() for lang in LANGUAGES}
     mt = pipeline.captions._mt_runner
