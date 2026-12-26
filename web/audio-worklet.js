@@ -69,6 +69,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     }
     this.ring = new Float32Array(RING_SIZE);
     this.polarities = new Array(32);
+    this.channelNorms = new Array(32);
+    this.mix = new Float64Array(RING_SIZE);
     this.writeIndex = 0;
     this.totalInput = 0;
     this.outSampleIndex = 0;
@@ -155,13 +157,30 @@ class PCM16Downsampler extends AudioWorkletProcessor {
   }
 
   updateChannelPolarities(channels) {
+    const norms = this.channelNorms;
     for (let c = 0; c < channels.length; c++) {
       const channel = channels[c];
       this.polarities[c] = 1;
-      if (!channel) continue;
+      let power = 0;
+      if (channel) {
+        for (let i = 0; i < channel.length; i++) power += channel[i] * channel[i];
+      }
+      norms[c] = Math.sqrt(power);
+      if (!power) continue;
+      // 入力のゲインをそろえた場合の和と差の電力の合計は 4 * power。
+      // 和が差の 1% 未満になる可能性がなくなった時点で、そのペアの走査を打ち切る。
+      const limit = 4 * power / 101;
       for (let j = 0; j < c; j++) {
         const previous = channels[j];
-        if (previous?.length === channel.length && stereoPolarity(previous, channel) < 0) {
+        if (!norms[j] || previous.length !== channel.length) continue;
+        const gain = norms[c] / norms[j];
+        let sumPower = 0;
+        for (let i = 0; i < channel.length; i++) {
+          const sum = channel[i] + gain * previous[i];
+          sumPower += sum * sum;
+          if (sumPower >= limit) break;
+        }
+        if (sumPower < limit) {
           this.polarities[c] = -this.polarities[j];
           break;
         }
@@ -203,13 +222,17 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         }
       } else {
         const invCount = 1 / chCount;
-        for (let i = offset; i < end; i++) {
-          let sum = 0;
-          for (let c = 0; c < chCount; c++) {
-            const ch = channels[c];
-            if (ch && i < ch.length) sum += this.polarities[c] * ch[i];
-          }
-          ring[this.writeIndex] = sum * invCount;
+        const mix = this.mix;
+        for (let i = 0; i < count; i++) mix[i] = ch0[offset + i];
+        for (let c = 1; c < chCount; c++) {
+          const ch = channels[c];
+          if (!ch) continue;
+          const available = Math.min(count, ch.length - offset);
+          const sign = this.polarities[c];
+          for (let i = 0; i < available; i++) mix[i] += sign * ch[offset + i];
+        }
+        for (let i = 0; i < count; i++) {
+          ring[this.writeIndex] = mix[i] * invCount;
           this.writeIndex = (this.writeIndex + 1) & RING_MASK;
         }
       }
