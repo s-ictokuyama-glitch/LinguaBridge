@@ -525,6 +525,42 @@ def test_pending_restore_rejects_swapped_recording(tmp_path, monkeypatch, hardli
     assert [entry["seq"] for entry in load_jsonl_entries(target)] == [1, 2, 3]
 
 
+def test_same_path_swap_during_restore_copy_preserves_replacement(tmp_path, monkeypatch):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "一。", {}))
+    directory = rec.write(final=False)
+    target = directory / "transcript.jsonl"
+    offline = tmp_path / "offline"
+    rec.add(make_utterance(2, "二。", {}))
+    publish, copy = recording_io.replace_existing, shutil.copy2
+
+    def interrupt_publish(stage, destination):
+        publish(stage, destination)
+        raise OSError("interrupted publication")
+
+    def swap_during_restore(source, destination):
+        result = copy(source, destination)
+        if source.parent != directory:
+            target.rename(offline)
+            target.write_bytes(b"other lesson")
+        return result
+
+    monkeypatch.setattr(Path, "hardlink_to", unsupported_fs_operation)
+    with monkeypatch.context() as patch:
+        patch.setattr(recording_io, "replace_existing", interrupt_publish)
+        patch.setattr(shutil, "copy2", swap_during_restore)
+        with pytest.raises(OSError, match="interrupted publication"):
+            rec.write()
+    assert target.read_bytes() == b"other lesson"
+
+    target.rename(tmp_path / "other")
+    offline.rename(target)
+    assert rec.write() == directory
+    assert [entry["seq"] for entry in load_jsonl_entries(target)] == [1, 2]
+
+
 def test_live_append_flushes_incrementally_and_compacts_on_write(tmp_path):
     rec = SessionRecorder(tmp_path, ["en", "zh"])
     u1 = make_utterance(1, "最初の発話。", {})
