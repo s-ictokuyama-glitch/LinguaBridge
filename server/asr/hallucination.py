@@ -68,6 +68,19 @@ def _is_repetition_loop(norm: str) -> bool:
     return False
 
 
+def _has_distinct_short_items(text: str) -> bool:
+    """解答や号令の列挙を、区切りを消した結果だけで反復と判定しない。"""
+    items = [part for part in _STRIP_PATTERN.split(text.lower()) if part]
+    if sum(len(item) <= 6 for item in items) < 3:
+        return False
+    # 「右、左」のように項目の並びごと繰り返すだけならループ判定を残す。
+    for width in range(1, len(items) // 2 + 1):
+        repeats, remainder = divmod(len(items), width)
+        if not remainder and items == items[:width] * repeats:
+            return False
+    return True
+
+
 def _text_compression_ratio(text: str) -> float | None:
     utf8 = text.encode("utf-8")
     if len(utf8) < TEXT_COMPRESSION_MIN_BYTES:
@@ -115,12 +128,13 @@ def hallucination_reason(result: ASRResult, *, audio_s: float | None = None) -> 
     if norm in KNOWN_HALLUCINATIONS:
         return "known_phrase"
     if _is_repetition_loop(norm):
-        return "repetition_loop"
-    text_ratio = _text_compression_ratio(cleaned)
-    if (
-        text_ratio is not None
+        if not _has_distinct_short_items(cleaned):
+            return "repetition_loop"
+    elif (
+        (text_ratio := _text_compression_ratio(cleaned)) is not None
         and text_ratio > TEXT_COMPRESSION_RATIO_LIMIT
         and _is_repeated_phrase(norm)
+        and not _has_distinct_short_items(cleaned)
     ):
         return f"text_compression_ratio={text_ratio:.2f}"
     if audio_s is not None and audio_s > 0:
