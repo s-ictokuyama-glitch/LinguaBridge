@@ -287,6 +287,14 @@ async def test_teacher_arrives_while_previous_audio_is_flushing(tmp_path, closin
         await asyncio.wait_for(replacement, 3)
 
         if closing:
+            # 交代先の一時停止が終了より遅く処理されても、開始までは旧時限を復元できる。
+            _, rejoined = await join(lesson, last_seq=0, lesson_id=first_id)
+            initial = await wait_for(rejoined, "joined")
+            assert initial["session_state"] == "ended"
+            assert initial["lesson_id"] == first_id
+            assert initial["seq_head"] == 1
+            caption = await wait_for(rejoined, "caption", seq=1)
+            assert caption["ja"] == FakeASREngine.PHRASES[1000]
             await lesson.control("start")
         assert lesson.state == "live" and not lesson.auto_paused
         assert (lesson.lesson_id != first_id) == closing
@@ -625,8 +633,11 @@ async def test_three_lessons_keep_separate_recordings(tmp_path, between_lessons)
     async with classroom(recording_config(tmp_path)) as lesson:
         for key in [1000, 2000, 3000]:
             if key != 1000:
+                previous = lesson.lesson_id
                 for action in between_lessons:
                     await lesson.control(action)
+                    assert lesson.state == "ended"
+                    assert lesson.lesson_id == previous
             await lesson.control("start")
             await speak(lesson, key)
             saved = await lesson.control("end")
