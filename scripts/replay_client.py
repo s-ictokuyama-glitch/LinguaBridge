@@ -481,19 +481,11 @@ class Results:
         }
 
     def dropped_audio(self) -> DroppedAudio:
-        """試験中に失われた音声（サーバーの通算計数器の最終値）。
-
-        stats は2秒ごとに来るので最後のサンプルが通算値になる。
-        1件も stats を受けていないなら「失われていない」ではなく
-        「観測していない」だが、その場合は caption も 0 件で別途落ちる。
-        """
-        if not self.stats_samples:
-            return DroppedAudio()
-        last = self.stats_samples[-1]
+        """一度観測した音声破棄は、後の累計値がリセットされても残す。"""
         return DroppedAudio(
-            segments=last["asr_dropped_segments"],
-            seconds=last["asr_dropped_seconds"],
-            frames_rejected=last["audio_frames_rejected"],
+            segments=max((s["asr_dropped_segments"] for s in self.stats_samples), default=0),
+            seconds=max((s["asr_dropped_seconds"] for s in self.stats_samples), default=0.0),
+            frames_rejected=max((s["audio_frames_rejected"] for s in self.stats_samples), default=0),
         )
 
     def record_student_caption(self, sid: str, msg: Caption, history_head: int) -> bool:
@@ -566,9 +558,10 @@ def _record_teacher_message(msg: ServerMessage, results: Results) -> None:
         results.published_seqs.add(msg.seq)  # 復元判定の真値（#35）
         results.final_at[msg.turn_id] = time.monotonic()
     elif isinstance(msg, Stats):
+        start = results.audio_started_at
         results.stats_samples.append(
             {
-                "at_s": round(time.monotonic() - (results.audio_started_at or 0), 1),
+                "at_s": time.monotonic() - start if start is not None else None,
                 "students": msg.students,
                 "langs": msg.langs,
                 "queue_depth": msg.queue_depth,
@@ -755,8 +748,14 @@ def continuous_delivery_summary(results: Results) -> dict[str, dict]:
 
 
 def measurement_errors(results: Results, delivery: dict[str, dict]) -> list[str]:
-    """授業全体で先生の確定発話と各生徒の字幕を照合する。"""
+    """授業全体で音声破棄の観測と各生徒への字幕配信を確認する。"""
     errors = results.errors.copy()
+    last_stats = results.stats_samples[-1]["at_s"] if results.stats_samples else None
+    if last_stats is None or last_stats < results.measurement_seconds:
+        errors.append("音声送信終了後の統計が未着で、音声破棄の累計を確認できない")
+    for code in ("audio_dropped", "asr_timeout", "mt_timeout"):
+        if results.notices.get(code):
+            errors.append(f"先生が {code} の通知を受信")
     published = results.published_seqs
     if not published:
         errors.append("先生の確定発話が未着")
@@ -1362,7 +1361,8 @@ def run_engine_test(
     ]
     measurement_stats = [
         sample for sample in results.stats_samples
-        if 0 <= float(sample["at_s"]) <= results.measurement_seconds
+        if sample["at_s"] is not None
+        and 0 <= float(sample["at_s"]) <= results.measurement_seconds
     ]
     rss_values = [float(s["rss_mb"]) for s in measurement_resources if s["rss_mb"] is not None]
     thread_values = [
