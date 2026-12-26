@@ -191,6 +191,14 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         ("大きな、小さな。", "あの、大きな、小さな。"),
         ("あら、おや。", "あら、まあ、おや。"),
         ("「あら、おや」を読みます。", "「あら、まあ、おや」を読みます。"),
+        pytest.param("あら、おやは感動詞です。", "あら、まあ、おやは感動詞です。", id="subject"),
+        pytest.param("あら、おやを書きます。", "まあ、あら、おやを書きます。", id="leading"),
+        pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
+        pytest.param("感動詞は、あら、おやです。", "感動詞は、まあ、あら、おやです。", id="embedded"),
+        pytest.param(
+            "アレを一語ずつひらがなで書きなさい。", "あの、アレを一語ずつひらがなで書きなさい。",
+            id="katakana",
+        ),
     ],
 )
 def test_different_lists_with_identical_context_keep_distinct_translations(tmp_path, short, full):
@@ -221,10 +229,16 @@ def test_different_lists_with_identical_context_keep_distinct_translations(tmp_p
         finally:
             await pipeline.stop()
         saved = recorder.write(final=True)
+        rows = [
+            json.loads(line) for line in (saved / "transcript.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        assert [row["ja"] for row in rows] == spoken
         for lang, student in students.items():
             captions = [message for message in student.sent if message["type"] == "caption"]
+            expected = [f"[{lang}] {text}" for text in spoken]
             assert [message["ja"] for message in captions] == spoken
-            assert [message["text"] for message in captions] == [f"[{lang}] {text}" for text in spoken]
+            assert [message["text"] for message in captions] == expected
+            assert [row["translations"][lang]["text"] for row in rows] == expected
             assert f"[{lang}] {full}" in (saved / f"transcript.{lang}.md").read_text(encoding="utf-8")
         assert sorted(mt.calls[-2:]) == [(full, "en"), (full, "zh")]
 
