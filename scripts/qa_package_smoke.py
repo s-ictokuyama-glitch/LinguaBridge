@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.build_package import (  # noqa: E402
-    copy_code, owned_server_port, plan_bundle, probe_server, server_ports, write_distribution_config,
+    BuildError, copy_code, owned_server_port, plan_bundle, probe_server, server_ports, write_distribution_config,
 )
 from scripts.evaluation_outputs import check_output_paths  # noqa: E402
 from server.config import load_config  # noqa: E402
@@ -212,8 +212,18 @@ def run_smoke(
             encoding="utf-8",
         )
 
+        config_path = app / "config.yaml"
+        config = load_config(config_path, override=override, data_root=data)
+        if config.vad.engine != "silero":
+            raise BuildError(f"実モデルの検証には silero が必要です（vad.engine: {config.vad.engine}）")
+        if not stage_current:
+            if Path(config.models.dir) != Path("models"):
+                raise BuildError("配布パッケージの models.dir は app 配下の models/ にしてください")
+            plan_bundle(config_path, override=override, models_dir=app / "models")
+
         log_path = tmp / "server.log"
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+        env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
         if stage_current:
             env["PYTHONPATH"] = str(app)
 
@@ -225,7 +235,7 @@ def run_smoke(
                     "-m",
                     "server.main",
                     "--config",
-                    str(app / "config.yaml"),
+                    str(config_path),
                     "--config-override",
                     str(override),
                     "--data-root",
@@ -270,6 +280,7 @@ def run_smoke(
         return {
             "status": "PASS" if not lingering else "FAIL",
             "mode": mode,
+            "engines": {"asr": config.asr.engine, "mt": config.mt.engine, "vad": config.vad.engine},
             "wav": str(wav_path),
             "ready": ready_body,
             "live": live,
