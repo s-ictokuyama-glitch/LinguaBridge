@@ -572,7 +572,7 @@ async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path
     from threading import Event
 
     entered, release = Event(), Event()
-    async with classroom(recording_config(tmp_path), recording_wait_s=0.2) as lesson:
+    async with classroom(recording_config(tmp_path)) as lesson:
         client, student = await join(lesson)
         _, teacher = await join(lesson, role="teacher")
         await lesson.control("start")
@@ -588,7 +588,9 @@ async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path
             return translate(text, lang)
 
         async def end_while_translating():
-            assert await asyncio.wait_for(lesson.control("end"), 2) is None
+            with monkeypatch.context() as patch:
+                patch.setattr(lesson, "_recording_wait_s", 0.2)
+                assert await asyncio.wait_for(lesson.control("end"), 2) is None
             await wait_for(teacher, "session", state="ended")
             assert (await wait_for(teacher, "error"))["code"] == "recording_pending"
 
