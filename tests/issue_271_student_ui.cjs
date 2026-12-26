@@ -319,6 +319,31 @@ test("DOM_CAP trims live cards to 90, DocumentFragment batches bursts in 1 rAF, 
   assert.equal(h.run("state.following"), true);
 });
 
+for (const timing of ["before", "after"]) {
+  test(`final caption just ${timing} end reaches the DOM before a same-frame lesson change`, async () => {
+    const h = makeHarness();
+    await h.run("init()");
+    h.run('state.lang = "en"; state.code = "1234"; connect(null)');
+    const socket = h.sockets[0];
+    socket.emit("open");
+    const receive = (msg) => socket.emit("message", { data: JSON.stringify(msg) });
+    receive({ type: "joined", session_state: "live", lesson_id: "old", history_from: 1 });
+    const end = { type: "session", state: "ended", lesson_id: "old" };
+    const final = { type: "caption", seq: 1, lang: "en", ja: "最後", text: "Last" };
+    if (timing === "after") receive(end);
+    receive(final);
+    if (timing === "before") receive(end);
+    const cards = h.getEl("cards");
+    assert.equal(cards.querySelector(".card")?.querySelector(".text").textContent, "Last");
+    receive({ type: "session", state: "live", lesson_id: "new" });
+    assert.equal(cards.children.length, 0);
+    receive({ type: "caption", seq: 1, lang: "en", ja: "最初", text: "First" });
+    assert.equal(cards.children.length, 0);
+    h.flushRaf();
+    assert.deepEqual(cards.children.map((node) => node.querySelector(".text").textContent), ["First"]);
+  });
+}
+
 test("tail progress transitions speaking -> translating -> idle on caption, and clears on non-live / timeout", async () => {
   const h = makeHarness({ withRaf: false });
   await h.run("init()");
