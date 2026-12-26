@@ -371,6 +371,15 @@ test("late final captions extend the visible window without rescanning every ret
   assert.equal(cards.children[1].dataset.seq, "9");
   assert.equal(cards.children[0].id, "load-older-btn");
   assert.ok(cards.children.at(-1).classList.contains("latest"));
+
+  // 切替による全画面の更新がまだなら、新着分だけの描画では旧言語が残る。
+  h.getEl("lang-select").value = "zh";
+  h.getEl("lang-select").dispatch("change");
+  receive({ ...caption(99), lang: "zh", text: "说明99" });
+  assert.ok(cards.children.slice(1).every((node) => node.dataset.lang === "zh"));
+  assert.equal(cards.children[1].querySelector(".text").textContent, "説明10");
+  receive({ ...caption(10), lang: "zh", text: "说明10" });
+  assert.equal(cards.children[1].querySelector(".text").textContent, "说明10");
   receive({ type: "session", state: "live", lesson_id: "new" });
   h.flushRaf();
   assert.equal(cards.children.length, 0);

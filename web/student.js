@@ -730,7 +730,7 @@ function handleMessage(msg) {
         }
       }
       // 終了通知より遅れた訳は、次の描画フレームまでに時限が替わっても反映する。
-      if (state.ended) flushCaptionRender();
+      if (state.ended) flushCaptionRender({ appendLatest: isNewLatest });
       else scheduleCaptionRender();
       break;
     }
@@ -888,7 +888,17 @@ function scheduleCaptionRender() {
   flushCaptionRender();
 }
 
+function removeCaptionCard(seq) {
+  const card = state.renderedCards.get(seq);
+  if (!card) return;
+  card.remove();
+  state.renderedCards.delete(seq);
+  if (state.latestCard === card) state.latestCard = null;
+}
+
 function flushCaptionRender(options = {}) {
+  // 追従中の末尾追加だけなら窓は最大1件ずれる。言語変更などの描画待ちは全件反映する。
+  const appendOnly = options.appendLatest && state.following && state.renderRafId === null;
   safeCancelRaf(state.renderRafId);
   state.renderRafId = null;
 
@@ -906,15 +916,15 @@ function flushCaptionRender(options = {}) {
   const prevScrollHeight = preserveScrollHeight ? el.cards.scrollHeight : 0;
   const prevScrollTop = preserveScrollHeight ? el.cards.scrollTop : 0;
 
-  const visible = captions.slice(state.visibleStart);
-  const visibleSeqs = new Set(visible.map((c) => c.seq));
+  const visible = captions.slice(appendOnly ? -1 : state.visibleStart);
 
   // 表示窓外の古いカードをDOMから除去（メモリ上の配列は保持）
-  for (const [seq, card] of state.renderedCards) {
-    if (!visibleSeqs.has(seq)) {
-      card.remove();
-      state.renderedCards.delete(seq);
-      if (state.latestCard === card) state.latestCard = null;
+  if (appendOnly) {
+    if (state.visibleStart > 0) removeCaptionCard(captions[state.visibleStart - 1].seq);
+  } else {
+    const visibleSeqs = new Set(visible.map((c) => c.seq));
+    for (const seq of state.renderedCards.keys()) {
+      if (!visibleSeqs.has(seq)) removeCaptionCard(seq);
     }
   }
 
