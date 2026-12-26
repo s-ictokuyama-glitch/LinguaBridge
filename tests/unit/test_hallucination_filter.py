@@ -144,6 +144,15 @@ class TestEngineAgnosticHallucinationFilter:
         answers = "十二、十、二十、二、十二、十、二、十二。".replace("二", digit)
         assert hallucination_reason(ASRResult(text=answers), audio_s=4.0) is None
 
+    @pytest.mark.parametrize(
+        ("ending", "reason"),
+        [("タン。", "repetition_loop"), ("タン、タンタン。", "repetition_loop"), ("タンタンタンタン。", None)],
+        ids=["one-more-item", "two-more-items", "new-beat"],
+    )
+    def test_partial_drill_loop_is_dropped_unless_the_rhythm_changes(self, ending, reason):
+        text = "タン、タンタン、タンタンタン、" * 4 + ending
+        assert hallucination_reason(ASRResult(text=text), audio_s=12.0) == reason
+
     @pytest.mark.parametrize("text", [
         "はい、" * 6, "左、右、" * 8, "ド、" * 12, "ド、ドド、" * 7,
         "はい、" * 4 + "はいはい、" + "はい、" * 5,
