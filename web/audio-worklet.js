@@ -40,6 +40,19 @@ function buildPolyphaseSincTable(ratio) {
   return { taps, table };
 }
 
+function stereoPolarity(left, right) {
+  let sumPower = 0;
+  let differencePower = 0;
+  for (let i = 0; i < left.length; i++) {
+    const sum = left[i] + right[i];
+    const difference = left[i] - right[i];
+    sumPower += sum * sum;
+    differencePower += difference * difference;
+  }
+  // 左右の和が差より20dB以上小さい量子だけ、右の極性を反転して相殺を防ぐ。
+  return sumPower < differencePower * 0.01 ? -1 : 1;
+}
+
 class PCM16Downsampler extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -152,6 +165,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     }
     const frames = ch0.length;
     const chCount = channels.length;
+    const right = chCount === 2 && channels[1]?.length === frames ? channels[1] : null;
+    const polarity = right ? stereoPolarity(ch0, right) : 1;
     const maxBatch = RING_SIZE - this.taps;
     const ring = this.ring;
 
@@ -162,6 +177,11 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       if (chCount === 1) {
         for (let i = offset; i < end; i++) {
           ring[this.writeIndex] = ch0[i];
+          this.writeIndex = (this.writeIndex + 1) & RING_MASK;
+        }
+      } else if (right) {
+        for (let i = offset; i < end; i++) {
+          ring[this.writeIndex] = (ch0[i] + polarity * right[i]) * 0.5;
           this.writeIndex = (this.writeIndex + 1) & RING_MASK;
         }
       } else {
