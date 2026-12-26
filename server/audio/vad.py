@@ -278,7 +278,7 @@ class VoiceSegmenter:
         self._utt_start_sample = 0
         self._last_speech_end_sample = 0
         self._silence_run = 0
-        self._speech_run = 0  # 発話開始待ちの連続音声フレーム数
+        self._speech_run = 0  # 発話の開始・再開を判定する連続音声フレーム数
         self._continue_after_force = False
         # 発話終了後、TurnBoundary をまだ出していない間だけ数える無音フレーム
         self._post_silence_run: int | None = None
@@ -355,17 +355,21 @@ class VoiceSegmenter:
     def _process_frame(self, frame: np.ndarray) -> list[SegmenterEvent]:
         self._offset += frame.size
         speech = self._detect_speech(frame, bool(self._frames) or self._continue_after_force)
+        self._speech_run = self._speech_run + 1 if speech else 0
         if speech:
             self.last_speech_at = time.monotonic()
 
         if not self._frames:
             return self._process_idle_frame(frame, speech)
 
-        events: list[SegmenterEvent] = [SpeechActivity()] if speech else []
+        events: list[SegmenterEvent] = []
         self._frames.append(frame)
         if speech:
-            self._silence_run = 0
-            self._last_speech_end_sample = self._offset
+            # 無音を挟んだ後だけ、単発の物音で確定待ちをやり直さないよう再開を待つ。
+            if not self._silence_run or self._speech_run >= self._speech_frames_to_open:
+                self._silence_run = 0
+                self._last_speech_end_sample = self._offset
+                events.append(SpeechActivity())
         else:
             self._silence_run += 1
             if self._silence_run >= self._silence_frames_to_close:
@@ -387,10 +391,8 @@ class VoiceSegmenter:
         continuation = self._continue_after_force
         self._continue_after_force = False
         if not speech:
-            self._speech_run = 0
             return self._silence_boundary(additional_frames=1)
 
-        self._speech_run += 1
         if not continuation and self._speech_run < self._speech_frames_to_open:
             return []  # まだ発話とみなさない（VAD の誤検知1枚で立ち上げず、無音計数もリセットしない）
 
@@ -401,7 +403,6 @@ class VoiceSegmenter:
         self._frames = opening
         self._last_speech_end_sample = self._offset
         self._silence_run = 0
-        self._speech_run = 0
         segment = self._maybe_force_close()
         return [SpeechActivity()] if segment is None else [SpeechActivity(), segment]
 
@@ -446,7 +447,7 @@ class VoiceSegmenter:
         keep = len(self._frames) - lookback + quietest + 1
         carried = self._frames[keep:]
         if not carried:
-            ended_on_speech = self._silence_run == 0
+            ended_on_speech = self._speech_run > 0
             segment = self._close(forced=True)
             self._continue_after_force = ended_on_speech
             return segment
