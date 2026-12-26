@@ -1021,7 +1021,8 @@ def verify_server_ready(app: Path, python: Path) -> None:
         data = Path(temp)
         override = data / "config.yaml"
         override.write_text(
-            f"server: {{ http_port: {http_port}, https_port: {https_port} }}\n"
+            f"server: {{ http_port: {http_port}, https_port: {https_port}, "
+            "cert_dir: certs, cert_file: cert.pem, key_file: key.pem }\n"
             "asr: { engine: fake }\nmt: { engine: fake }\n",
             encoding="utf-8",
         )
