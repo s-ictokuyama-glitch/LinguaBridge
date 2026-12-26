@@ -98,6 +98,15 @@ class TestEngineAgnosticHallucinationFilter:
         assert reason is not None
         assert "text_compression_ratio" in reason
 
+    def test_different_numbers_in_the_same_sentence_pattern_are_not_a_loop(self):
+        text = "".join(f"ここが東経{degrees}度です。" for degrees in range(15, 91, 15))
+        assert hallucination_reason(ASRResult(text=text), audio_s=14.0) is None
+        assert "chars_per_second" in (hallucination_reason(ASRResult(text=text), audio_s=0.4) or "")
+
+    @pytest.mark.parametrize("phrase", ["ここが東経15度です。", "ここが東経15度です。ここが東経30度です。"])
+    def test_repeating_the_same_numbers_is_still_a_loop(self, phrase: str):
+        assert hallucination_reason(ASRResult(text=phrase * 6), audio_s=14.0) is not None
+
     def test_extreme_chars_per_second_is_dropped(self):
         text = "光合成には日光と水と二酸化炭素が必要です。"
         long_burst = text + "葉緑体で行われます。"
