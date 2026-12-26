@@ -21,11 +21,21 @@ const voice = (i) => (i & 8 ? 1 : -1) / 8;
 const otherVoice = (i) => (i & 16 ? 1 : -1) / 8;
 const noise = (i) => (i & 1 ? 1 : -1) / 64;
 const inverted = (i) => -voice(i) - otherVoice(i);
+const switched = (i) => i >= 128 && i < 256;
 const MIXTURES = [
   { name: "common_noise", signals: [(i) => voice(i) + noise(i), (i) => -voice(i) + noise(i)],
     expected: voice },
   { name: "inverted_sum", signals: [voice, otherVoice, inverted],
     expected: (i) => Math.fround((voice(i) + otherVoice(i)) * 2 / 3) },
+  { name: "gain_switch", signals: [voice, (i) => switched(i) ? -voice(i) / 4 : otherVoice(i), () => 0],
+    expected: (i) => Math.fround(switched(i) ? 5 * voice(i) / 12 : (voice(i) + otherVoice(i)) / 3) },
+  { name: "shared_signal", signals: [(i) => voice(i) + otherVoice(i) / 2,
+    (i) => -voice(i) + otherVoice(i) / 2, noise],
+    expected: (i) => Math.fround((2 * voice(i) + noise(i)) / 3), settled: true },
+  { name: "overlapping_pairs", signals: [(i) => inverted(i) - voice(i), voice, (i) => -voice(i), otherVoice],
+    expected: (i) => -voice(i) - otherVoice(i) / 2, settled: true },
+  { name: "weaker_voice", signals: [(i) => voice(i) / 4, otherVoice, (i) => voice(i) / 4 - otherVoice(i)],
+    expected: (i) => Math.fround((voice(i) / 2 - 2 * otherVoice(i)) / 3), settled: true },
 ];
 
 // One reproducible Float32 signal with changing slopes, both signs and clipped peaks.
@@ -123,7 +133,8 @@ async function checkCase(root, rate, first, second, layout) {
   const teacher = await page(root, (bytes) => {
     if (bytes.length !== 2 * PACKET) {
       fail("packet_bytes", 2 * PACKET, bytes.length, received * PACKET);
-    } else {
+    } else if (!layout.settled || received > 0) {
+      // 共通音の有無を判定する最初の100msも転送数と長さは照合する。
       for (let i = 0; i < PACKET; i++) {
         const k = received * PACKET + i;
         const actual = bytes.readInt16LE(2 * i);
