@@ -624,23 +624,19 @@ class CaptionDelivery:
             return
         client.lang = lang
         client.caption_languages.clear()
-        pending_replay = self._replays.pop(client.id, None)
+        owed = self._replays.pop(client.id, deque())
         prev_refresh = self._history_refreshes.pop(client.id, None)
-        required_seqs: set[int] = set()
-        if pending_replay is not None:
-            required_seqs.update(u.seq for u in pending_replay)
-        if prev_refresh is not None and prev_refresh.required_seqs:
-            required_seqs.update(
-                u.seq for u in prev_refresh.utterances if u.seq in prev_refresh.required_seqs
-            )
+        if prev_refresh is not None:
+            owed.extend(u for u in prev_refresh.utterances if u.seq in prev_refresh.required_seqs)
         if self._mt_queue.qsize() >= self._limits.mt_replay_watermark:
-            if required_seqs:
-                owed = deque(u for u in self.history.since(0) if u.seq in required_seqs)
-                if owed:
-                    self._replays[client.id] = owed
+            if owed:
+                self._replays[client.id] = owed
             return
-        utterances = deque(self.history.since(0))
+        # 再接続時に確保した発話は、言語変更までに履歴から押し出されても届ける。
+        utterances = deque(u for u in owed if u.seq < self.history.history_from)
+        utterances.extend(self.history.since(0))
         if utterances:
+            required_seqs = {u.seq for u in owed}
             self._history_refreshes[client.id] = HistoryRefresh(lang, utterances, required_seqs)
             self._mt_idle.clear()
             self._mt_work.set()
