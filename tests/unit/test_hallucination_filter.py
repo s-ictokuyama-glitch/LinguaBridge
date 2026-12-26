@@ -122,6 +122,14 @@ class TestEngineAgnosticHallucinationFilter:
     def test_counted_drills_with_distinct_answers_or_instructions_pass(self, text: str):
         assert hallucination_reason(ASRResult(text=text), audio_s=14.0) is None
 
+    @pytest.mark.parametrize(
+        "text",
+        ["ドド、ド、ドドドド、ドドド。", "十二、十、二十、二、十二、十、二、十二。"],
+        ids=["rhythm", "answers"],
+    )
+    def test_distinct_items_survive_even_if_removing_pauses_creates_a_loop(self, text: str):
+        assert hallucination_reason(ASRResult(text=text), audio_s=4.0) is None
+
     @pytest.mark.parametrize("text", [
         "はい、" * 6, "左、右、" * 8, "ド、" * 12, "ド、ドド、" * 7,
         "はい、" * 4 + "はいはい、" + "はい、" * 5,
