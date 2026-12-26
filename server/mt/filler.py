@@ -25,11 +25,12 @@ FILLERS: tuple[str, ...] = (
     "んー",
 )
 
-_FILLER_ALT = "|".join(re.escape(item) for item in FILLERS)
-# 句読点・空白区切りのみ独立フィラーとみなす（内容語への誤適用を構造的に防ぐ）。
-_LEADING_RE = re.compile(rf"^\s*(?:{_FILLER_ALT})(?:[、，,。．…・\s]+)")
-_MEDIAL_RE = re.compile(rf"([、，,。．…・\s]+)(?:{_FILLER_ALT})([、，,。．…・\s]+)")
-_TRAILING_RE = re.compile(rf"([、，,。．…・\s]+)(?:{_FILLER_ALT})([、，,。．…・\s]*)$")
+# 指示語にもなる「あの」は、別の指示語と並んでいない発話の先頭でだけ除去する。
+_SEP = r"[、，,。．…・\s]"
+_FILLER_ALT = "|".join(re.escape(item) for item in FILLERS if item != "あの")
+_LEADING_RE = re.compile(rf"^\s*(?:{_FILLER_ALT}|あの(?!{_SEP}+[こそど]の(?:{_SEP}|$))){_SEP}+")
+_MEDIAL_RE = re.compile(rf"({_SEP}+)(?:{_FILLER_ALT})({_SEP}+)")
+_TRAILING_RE = re.compile(rf"({_SEP}+)(?:{_FILLER_ALT})({_SEP}*)$")
 _PUNCT_ONLY_RE = re.compile(r"^[\s、，,。．…・!！?？「」『』（）()]+$")
 
 
