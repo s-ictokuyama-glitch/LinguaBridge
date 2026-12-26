@@ -425,6 +425,26 @@ def test_recovered_captions_restore_delivery_without_zeroing_live_latency(monkey
     assert results.errors == []
 
 
+def test_repeated_history_caption_on_the_same_connection_is_a_duplicate(monkeypatch):
+    results = Results()
+    receive_captions(monkeypatch, results, caption(1, 0), caption(1, 0), seq_head=1)
+
+    assert results.errors
+    assert results.student_seqs == {"s1": {1}}
+    assert results.captions == {}
+
+
+def test_untranslated_replay_is_not_hidden_by_a_previous_translation(monkeypatch):
+    results = Results()
+    receive_captions(monkeypatch, results, caption(1))
+    fallback = {**caption(1, 0), "text": "こんにちは", "untranslated": True}
+    receive_captions(monkeypatch, results, fallback, seq_head=1)
+
+    assert results.errors
+    assert results.untranslated_by_lang == {"en": 1}
+    assert results.captions == {(1, "en"): 123}
+
+
 async def no_backoff(seconds):
     pass
 
