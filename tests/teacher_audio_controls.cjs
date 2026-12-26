@@ -345,6 +345,38 @@ test("default preset uses echoCancellation:false and switching persists & re-acq
   });
 });
 
+for (const action of ["unplug", "end"]) {
+  test("pending device switch when the previous input stops: " + action, async () => {
+    const gate = Promise.withResolvers();
+    const h = await createTeacherHarness({
+      getUserMediaImpl: async (constraints, Stream) => {
+        if (constraints.audio.deviceId) await gate.promise;
+        return new Stream(constraints);
+      },
+    });
+    await h.click("start-btn");
+    const select = h.elements.get("mic-select");
+    select.value = "usb-1";
+    const pending = select.emit("change");
+    await h.flushMicrotasks();
+    if (action === "unplug") {
+      const track = h.streams[0].track;
+      track.stop();
+      track.onended();
+    } else {
+      await h.click("end-btn");
+      await h.click("end-confirm-btn");
+    }
+    gate.resolve();
+    await pending;
+    await h.flushMicrotasks();
+    assert.equal(h.gumConstraints.length, 2);
+    assert.equal(select.value, action === "unplug" ? "usb-1" : "");
+    assert.equal(h.storage.get("lb_mic_device_id"), select.value);
+    assert.equal(h.streams[1].track.readyState, action === "unplug" ? "live" : "ended");
+  });
+}
+
 for (const paused of [false, true]) {
   for (const deviceFirst of [false, true]) {
     for (const fail of [false, true]) {
