@@ -22,6 +22,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from typing import Literal
 
 from server import ws_protocol as proto
 from server.asr.base import ASREngine
@@ -275,7 +276,7 @@ class Pipeline:
         self.cancel_idle_unload()
         if self._stop_task is not None or not self.ready:
             return None
-        if not self.idle_unloaded and not self._cancelling_idle_tasks:
+        if not (self.idle_unloaded or self.repreparing or self._cancelling_idle_tasks):
             return None
         if self._reprepare_task is None or self._reprepare_task.done():
             self._reprepare_task = asyncio.create_task(self._run_reprepare(), name="reprepare")
@@ -285,7 +286,7 @@ class Pipeline:
         try:
             while self._cancelling_idle_tasks:
                 await asyncio.gather(*tuple(self._cancelling_idle_tasks), return_exceptions=True)
-            if self._stop_task is not None or not self.idle_unloaded:
+            if self._stop_task is not None or not (self.idle_unloaded or self.repreparing):
                 return
             outcomes = await asyncio.gather(
                 self._asr_runner.run(self._asr.warmup, timeout=None),
@@ -568,6 +569,7 @@ class Pipeline:
         if isinstance(outcome, InferenceFailed):
             logger.error("ASR failed; utterance dropped", exc_info=outcome.error)
             await self._flush_pending_on_gap()
+            await self._notify_overload("asr_failed", "音声認識に失敗し、発話1件を字幕にできませんでした")
             return
         result = outcome.value
         asr_ms = outcome.elapsed_ms
@@ -732,7 +734,7 @@ class Pipeline:
                 )
             )
 
-    async def _notify_overload(self, code: proto.ErrorCode, message: str) -> None:
+    async def _notify_overload(self, code: proto.ErrorCode | Literal["asr_failed"], message: str) -> None:
         """先生へ過負荷を知らせる。同じ code はクールダウン中は送らない
         （溢れている間は毎件発生しうるので、通知が新たな過負荷にならないように）。"""
         now = time.monotonic()
@@ -740,4 +742,6 @@ class Pipeline:
         if last is not None and now - last < _NOTICE_COOLDOWN_S:
             return
         self._notice_at[code] = now
+        if code == "asr_failed":
+            code = "audio_dropped"
         await self.send_to_teacher(proto.ErrorMsg(code=code, message=message))
