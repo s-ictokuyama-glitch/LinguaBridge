@@ -43,7 +43,6 @@ _SPACE_RUN_PATTERN = re.compile(r"[ \t]{2,}")
 _STRIP_PATTERN = re.compile(r"[\s。、．，!！?？・…〜~\-\.「」『』（）()［］\[\]【】\"'”’_/:;：；]+")
 _SINGLE_CHAR_RUN_PATTERN = re.compile(rf"([^\d])\1{{{SINGLE_CHAR_RUN_LIMIT - 1},}}")
 _REPETITION_MOTIF_PATTERN = re.compile(r"(.{1,6})\1{5,}")
-_REPEATED_PHRASE_PATTERN = re.compile(r"(.+?)\1{2,}")
 _DIGIT_PATTERN = re.compile(r"\d+")
 
 
@@ -78,12 +77,25 @@ def _text_compression_ratio(text: str) -> float | None:
 
 def _is_repeated_phrase(norm: str) -> bool:
     """高圧縮でも、同じ語句の3回以上の連続が全体の75%以上を占める場合だけ除外する。"""
-    # この長さの反復なら、先頭から2番目の四分の一区間は必ず後ろにも現れる。
-    # 項目だけが異なる列挙では、長い語句の総当たりを避ける。
-    quarter = len(norm) // 4
-    if norm.find(norm[quarter : 2 * quarter], quarter + 1) < 0:
-        return False
-    return any(len(m[0]) >= len(norm) - quarter for m in _REPEATED_PHRASE_PATTERN.finditer(norm))
+    # 反復の開始は先頭25%以内。25%〜50%の部分は、必ず1周期後にも現れる。
+    size = len(norm)
+    quarter = size // 4
+    anchor = norm[quarter : 2 * quarter]
+    pos = quarter
+    while (pos := norm.find(anchor, pos + 1)) >= 0:
+        period = pos - quarter
+        if period * 3 > size:
+            break
+        # 同じ周期で一致する範囲を両端へ広げ、完結した繰り返しだけ数える。
+        left, right = quarter, pos + quarter
+        while left > 0 and norm[left - 1] == norm[left - 1 + period]:
+            left -= 1
+        while right < size and norm[right] == norm[right - period]:
+            right += 1
+        repeats = (right - left) // period
+        if repeats >= 3 and repeats * period >= size - quarter:
+            return True
+    return False
 
 
 def hallucination_reason(result: ASRResult, *, audio_s: float | None = None) -> str | None:
