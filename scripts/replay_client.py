@@ -1346,7 +1346,7 @@ def run_engine_test(
                     args.students,
                     args.drain_seconds,
                     proc,
-                    getattr(args, "langs", None),
+                    resolved_config.language_codes,
                     getattr(args, "disconnect_every_s", None),
                 )
             )
@@ -1438,7 +1438,7 @@ def run_engine_test(
         "effective_config": cfg.resolve().relative_to((ROOT / args.out_dir).resolve()).as_posix(),
         "disconnect_every_s": getattr(args, "disconnect_every_s", None),
         "mt_cache_size": getattr(args, "mt_cache_size", None),
-        "langs": getattr(args, "langs", None) or ["en", "zh"],
+        "langs": resolved_config.language_codes,
         "captions": len(results.captions),
         "untranslated_by_lang": dict(results.untranslated_by_lang),
         "latency": lat.__dict__ if lat else None,
