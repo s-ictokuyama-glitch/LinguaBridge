@@ -821,7 +821,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
     }
     // 保存された選択を復元する。見つからなければ既定へ落とすが、**黙って落とさない** —
     // ピンマイクのつもりで内蔵マイクが使われるのが、この機能で一番まずい失敗
-    const wanted = micReady ? micDeviceId : storageGet(STORAGE_MIC_DEVICE) || "";
+    const wanted = micDeviceId;
     const found = wanted === "" || inputs.some((d) => d.deviceId === wanted);
     micSelect.value = found ? wanted : "";
     if (!found) {
@@ -925,7 +925,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
         }
         if (targetCtx !== audioCtx || !isLive() || !micReady) return false;
         if (!hasLiveMic()) {
-          const pending = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");
+          const pending = requestMic("recover", micDeviceId);
           const outcome = await pending.done;
           if (outcome.status === "superseded") return false;
           if (outcome.status !== "ready") {
@@ -985,7 +985,12 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
   /** select の操作。失敗したら選択を元へ戻し、理由を出す。 */
   async function onMicSelected() {
     const wanted = micSelect.value;
-    if (!micReady) return;
+    if (!micReady) {
+      // 時限の合間は選択だけを更新し、次の開始操作までマイクを開かない。
+      micDeviceId = wanted;
+      storageSet(STORAGE_MIC_DEVICE, wanted);
+      return;
+    }
     if (wanted === micDeviceId && micRequest?.result !== null) return;
     await requestMic("select", wanted).done;
   }
@@ -1033,6 +1038,14 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
 
   function requestMic(intent, deviceId) {
     const requestedWhileConnected = Boolean(session());
+    cancelMicRequest();
+    // 初期化中だけ、取得条件と表示が食い違わないよう選択を固定する。
+    const opening = !micReady;
+    const wasDisabled = micSelect.disabled;
+    if (opening) {
+      micSelect.disabled = true;
+      if (micPreset) micPreset.disabled = true;
+    }
     let resolve;
     const request = {
       result: null,
@@ -1040,10 +1053,13 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
       settle(result) {
         if (this.result !== null) return;
         this.result = result;
+        if (opening) {
+          micSelect.disabled = wasDisabled;
+          if (micPreset) micPreset.disabled = false;
+        }
         resolve(result);
       },
     };
-    cancelMicRequest();
     micRequest = request;
     (async () => {
       let stream;
@@ -1182,7 +1198,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
     if (micReady) {
       let request = wasPending || micRequest !== initialRequest ? micRequest : null;
       if (!request && !hasLiveMic()) {
-        request = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");
+        request = requestMic("recover", micDeviceId);
       }
       while (request) {
         const result = await request.done;
@@ -1201,7 +1217,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
       micStatus.textContent = "マイク取得済み。";
       return;
     }
-    const initial = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");
+    const initial = requestMic("recover", micDeviceId);
     const result = await initial.done;
     if (result.status === "failed") throw result.error;
   }
@@ -1212,6 +1228,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
 
   function watchDevices() {
     // マイク選択（#30）。許可済みなら再読み込み直後から一覧が出る
+    micDeviceId = storageGet(STORAGE_MIC_DEVICE) || "";
     micPresetKey = resolvePresetKey(storageGet(STORAGE_MIC_PRESET));
     if (micPreset) {
       micPreset.value = micPresetKey;
