@@ -68,6 +68,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.firTable = null;
     }
     this.ring = new Float32Array(RING_SIZE);
+    this.polarities = new Array(32);
     this.writeIndex = 0;
     this.totalInput = 0;
     this.outSampleIndex = 0;
@@ -153,6 +154,21 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.outSampleIndex = k;
   }
 
+  updateChannelPolarities(channels) {
+    for (let c = 0; c < channels.length; c++) {
+      const channel = channels[c];
+      this.polarities[c] = 1;
+      if (!channel) continue;
+      for (let j = 0; j < c; j++) {
+        const previous = channels[j];
+        if (previous?.length === channel.length && stereoPolarity(previous, channel) < 0) {
+          this.polarities[c] = -this.polarities[j];
+          break;
+        }
+      }
+    }
+  }
+
   process(inputs) {
     if (this.stopped) return false;
     const channels = inputs[0];
@@ -167,6 +183,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const chCount = channels.length;
     const right = chCount === 2 && channels[1]?.length === frames ? channels[1] : null;
     const polarity = right ? stereoPolarity(ch0, right) : 1;
+    if (chCount > 1 && !right) this.updateChannelPolarities(channels);
     const maxBatch = RING_SIZE - this.taps;
     const ring = this.ring;
 
@@ -190,7 +207,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
           let sum = 0;
           for (let c = 0; c < chCount; c++) {
             const ch = channels[c];
-            if (ch && i < ch.length) sum += ch[i];
+            if (ch && i < ch.length) sum += this.polarities[c] * ch[i];
           }
           ring[this.writeIndex] = sum * invCount;
           this.writeIndex = (this.writeIndex + 1) & RING_MASK;
