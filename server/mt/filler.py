@@ -25,12 +25,18 @@ FILLERS: tuple[str, ...] = (
     "んー",
 )
 
-_SEP = r"[、，,。．…・\s]"
+# 中点は語を並べる記号なので、言い淀みの境界にしない。
+_SEP = r"[、，,。．…\s]"
 _FILLER_ALT = "|".join(re.escape(item) for item in FILLERS if item != "あの")
-_LEADING_RE = re.compile(rf"^\s*(?:{_FILLER_ALT}){_SEP}+")
-_MEDIAL_RE = re.compile(rf"({_SEP}+)(?:{_FILLER_ALT})({_SEP}+)")
-_TRAILING_RE = re.compile(rf"({_SEP}+)(?:{_FILLER_ALT})({_SEP}*)$")
+_CANDIDATE_RE = re.compile(rf"(?:{_FILLER_ALT})(?={_SEP}|$)")
+_LEADING_RE = re.compile(rf"^(?:(?:{_FILLER_ALT}){_SEP}+)+")
+_REMAINING_RE = re.compile(rf"({_SEP}+)(?:{_FILLER_ALT})({_SEP}+|$)")
 _PUNCT_ONLY_RE = re.compile(r"^[\s、，,。．…・!！?？「」『』（）()]+$")
+
+# 短い仮名語や引用の読み上げを保護する。助詞や「です」「ます」で終わる節は含めない。
+_KANA_WORD = r"[ぁ-ゖァ-ヶー]{1,4}(?<![はがをにでの])(?<!です)(?<!ます)"
+_ITEM = rf"(?:{_KANA_WORD}|「[^」]+」|『[^』]+』)"
+_WORD_LIST_RE = re.compile(rf"{_ITEM}(?:\s*[、，,]\s*{_ITEM})+[。．！？!?]?")
 
 # 「あの」自体を読む列挙・引用と区別できる場合だけ除く。
 # 「質問は…」「地図を…」のように名詞と助詞で始まる一節か、「あの人…」への言い直しに限る。
@@ -40,12 +46,13 @@ _LEADING_ANO_RE = re.compile(
 )
 
 
-def _keep_separator(before_sep: str, after_sep: str) -> str:
+def _keep_separator(match: re.Match[str]) -> str:
+    before_sep, after_sep = match.groups()
     if "。" in before_sep:
         return before_sep
     if "。" in after_sep:
         return "。"
-    return before_sep
+    return "" if match.end() == len(match.string) else before_sep
 
 
 def strip_fillers_for_mt(text_ja: str) -> str:
@@ -54,39 +61,20 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     除去後に空文字または句読点のみになる場合（例: 「えーと」「えーと、あのー。」）は、
     発話の意味・存在を失わないよう原文をそのまま返す。
     """
-    if not text_ja or not text_ja.strip():
-        return text_ja
+    cleaned = text_ja.strip()
+    if _CANDIDATE_RE.search(cleaned):
+        if _WORD_LIST_RE.fullmatch(cleaned):
+            return text_ja
+        cleaned = _LEADING_RE.sub("", cleaned)
+        while True:
+            updated = _REMAINING_RE.sub(_keep_separator, cleaned)
+            if updated == cleaned:
+                break
+            cleaned = updated
+        cleaned = cleaned.strip()
 
-    cleaned = text_ja
-    while True:
-        updated = _LEADING_RE.sub("", cleaned)
-        if updated == cleaned:
-            break
-        cleaned = updated
-
-    while True:
-        match = _TRAILING_RE.search(cleaned)
-        if match is None:
-            break
-        before_sep, after_sep = match.group(1), match.group(2)
-        if "。" in before_sep:
-            replacement = before_sep
-        elif "。" in after_sep:
-            replacement = "。"
-        else:
-            replacement = ""
-        updated = cleaned[: match.start()] + replacement
-        if updated == cleaned:
-            break
-        cleaned = updated
-
-    while True:
-        updated = _MEDIAL_RE.sub(lambda m: _keep_separator(m.group(1), m.group(2)), cleaned)
-        if updated == cleaned:
-            break
-        cleaned = updated
-
-    cleaned = _LEADING_ANO_RE.sub("", cleaned.strip())
+    if cleaned.startswith("あの"):
+        cleaned = _LEADING_ANO_RE.sub("", cleaned)
     if not cleaned or _PUNCT_ONLY_RE.match(cleaned) or cleaned in FILLERS:
         return text_ja
     return cleaned
