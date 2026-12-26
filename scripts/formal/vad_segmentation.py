@@ -21,6 +21,13 @@ SAMPLE_RATE = 8
 FRAME_SAMPLES = 2
 LIMIT_SAMPLES = SAMPLE_RATE
 MAX_FRAMES = 8
+# 1秒の上限は32枚目。強制分割の前後に無声1枚を置き、通常の無音期限とも照合する。
+SPLIT_PREFIXES = {
+    "natural": ("hhh" + "s" * 15 + "hhs", 3),
+    "gap_at_limit": ("h" * 31 + "s", 31),
+    "gap_after_limit": ("h" * 31 + "qs", 32),
+}
+SPLIT_NOISE = ("h", "hh", "ww", "hshsh", "wswsw")
 
 
 def make_pcm(frames: str) -> np.ndarray:
@@ -96,10 +103,11 @@ def hysteresis(vad, probabilities):
     return None
 
 
-def probability_segments(vad, probabilities, pcm, *, limit=16):
+def probability_segments(vad, probabilities, pcm, *, limit=16, pre_roll=240):
     adapter = vad["SileroVAD"](0.5, continue_threshold=0.35, session=object())
     segmenter = vad["VoiceSegmenter"](
         adapter, frame_ms=32, min_silence_ms=500, start_speech_ms=96, max_utterance_s=limit,
+        pre_roll_ms=pre_roll,
     )
     with patch.object(adapter, "speech_probability", side_effect=probabilities):
         return [event for event in segmenter.feed(pcm) if isinstance(event, vad["Segment"])]
@@ -136,6 +144,22 @@ def interrupted_silence(vad, gap, length, probability):
     return None
 
 
+def split_resume(vad, boundary, tail, pre_roll):
+    prefix, first_end = SPLIT_PREFIXES[boundary]
+    amplitude = {"h": 800, "q": 600, "w": 400, "s": 0}
+    levels = [amplitude[c] for c in prefix + tail + "s" * 16]
+    pcm = np.repeat(np.array(levels, np.int16), 512)
+    segments = probability_segments(vad, [x / 1000 for x in levels], pcm, limit=1, pre_roll=pre_roll)
+    expected = [(boundary != "natural", (len(prefix) - prefix.count("s")) * 512, first_end * 32)]
+    if tail not in SPLIT_NOISE:
+        expected.append((False, (len(tail) - tail.count("s")) * 512, (len(prefix) + len(tail)) * 32))
+    actual = [(s.forced, int(np.count_nonzero(s.pcm)), round(s.t_end * 1000)) for s in segments]
+    if actual != expected:
+        return dict(property="split_resume", boundary=boundary, tail=tail, pre_roll=pre_roll,
+                    expected=expected, actual=actual)
+    return None
+
+
 def check(vad) -> dict:
     weak = list(itertools.product((0.36, 0.4, 0.5), range(1, 17)))
     for args in weak:
@@ -145,6 +169,13 @@ def check(vad) -> dict:
     gaps = list(itertools.product(range(1, 16), range(1, 5), (0.4, 0.7)))
     for args in gaps:
         violation = interrupted_silence(vad, *args)
+        if violation:
+            return dict(status="FAIL", violation=violation)
+    tails = [*SPLIT_NOISE, "hhshhshh"]
+    tails += ["h" * strong + "w" * (length - strong) for strong in range(3) for length in range(3, 15)]
+    resumptions = list(itertools.product(SPLIT_PREFIXES, tails, (0, 240)))
+    for args in resumptions:
+        violation = split_resume(vad, *args)
         if violation:
             return dict(status="FAIL", violation=violation)
     levels = (0.35, 0.4, 0.5, 0.6)
@@ -178,18 +209,30 @@ def check(vad) -> dict:
                         ))
     return dict(status="PASS", scenarios=scenarios, inputs_at_or_above_limit=inputs_at_or_above_limit,
                 hysteresis_cases=len(levels) ** 5, continuation_cases=len(weak),
-                interrupted_silence_cases=len(gaps))
+                interrupted_silence_cases=len(gaps), split_resume_cases=len(resumptions))
 
 
 def mutation_check(vad) -> list[dict]:
     mutations = (
         ("ignore_continuation", "hysteresis", (0.6, 0.4), (),
-         "self._detect_speech(frame, bool(self._frames) or self._continue_after_force)",
+         "self._detect_speech(frame, continuing)",
          "self._detect_speech(frame, False)"),
         ("reset_after_force", "weak_continuation", (0.4, 2), (),
-         "bool(self._frames) or self._continue_after_force", "bool(self._frames)"),
+         "continuing = self._trailing_silence < self._silence_frames_to_close", "continuing = bool(self._frames)"),
         ("restart_silence", "interrupted_silence", (8, 1, 0.4), (),
-         "if self._speech_run >= self._speech_frames_to_open:", "if speech:"),
+         "if confirmed:", "if speech:"),
+        ("forget_natural_dip", "split_resume", ("natural", "www", 240), (),
+         "keep_continuation=forced or self._speech_before_dip > 0", "keep_continuation=forced"),
+        ("forget_dip_at_limit", "split_resume", ("gap_at_limit", "hhwww", 240), (),
+         "keep_continuation=forced or self._speech_before_dip > 0", "keep_continuation=not self._trailing_silence"),
+        ("forget_dip_after_limit", "split_resume", ("gap_after_limit", "www", 240), (),
+         "continuing = self._trailing_silence < self._silence_frames_to_close",
+         "continuing = bool(self._frames) or not self._trailing_silence"),
+        ("drop_first_syllable", "split_resume", ("natural", "hhshhshh", 0), (),
+         "maxlen=self._pre_roll_frames + self._speech_frames_to_open + 1",
+         "maxlen=self._pre_roll_frames + self._speech_frames_to_open"),
+        ("open_on_noise", "split_resume", ("gap_at_limit", "hshsh", 240), (),
+         "if self._trailing_silence and not confirmed:", "if not continuing and not confirmed:"),
         ("move_weak_tail", "interrupted_silence", (15, 1, 0.4), (),
          "self._trailing_silence // 2", "self._silence_run // 2"),
         ("lose_end_time", "interrupted_silence", (1, 2, 0.4), (),
@@ -205,7 +248,7 @@ def mutation_check(vad) -> list[dict]:
         ("drop_chunk_remainder", "pcm_partition", "vv", (1,),
          "np.concatenate([self._pending, pcm]) if self._pending.size else pcm", "pcm"),
         ("drop_pre_roll", "pcm_partition", "vvvqsv", (),
-         "opening = list(self._pre_roll)", "opening = [frame]"),
+         "opening = list(self._pre_roll)", "opening = [self._pre_roll[-1]]"),
         ("raise_split_limit", "segment_size", "vvvvv", (),
          "self._offset - self._utt_start_sample < self._max_samples",
          "self._offset - self._utt_start_sample < self._max_samples * 2"),
@@ -222,6 +265,8 @@ def mutation_check(vad) -> list[dict]:
                 return weak_continuation(module, *frames)
             if property_name == "interrupted_silence":
                 return interrupted_silence(module, *frames)
+            if property_name == "split_resume":
+                return split_resume(module, *frames)
             return check_case(module, frames, cuts, tail=False)
 
         if witness(vad) is not None:
