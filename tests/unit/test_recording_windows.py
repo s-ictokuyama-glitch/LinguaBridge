@@ -43,7 +43,7 @@ def simulate_efs(patch, directory, failure=None):
             return info
         if failure == "new-markdown" and path.name.endswith("transcript.ja.md"):
             return info
-        if failure == "new-jsonl" and path.name == "transcript.jsonl":
+        if failure == "new-jsonl" and path.name.endswith("transcript.jsonl"):
             return info
         flags = info.st_file_attributes | stat.FILE_ATTRIBUTE_ENCRYPTED
         return os.stat_result(info, {"st_file_attributes": flags})
@@ -132,6 +132,8 @@ def test_efs_directory_rejects_unencrypted_initial_append(tmp_path, monkeypatch)
         for _ in range(2):
             with pytest.raises(PermissionError):
                 rec.append_utterance(first)
+        with pytest.raises(PermissionError):
+            rec.write()
         (path,) = tmp_path.glob("*/transcript.jsonl")
         assert path.read_bytes() == b""
     simulate_efs(monkeypatch, tmp_path)
