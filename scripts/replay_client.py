@@ -1253,9 +1253,9 @@ def write_config(
         base["partial"]["enabled"] = partial
         suffix += f"-partial{'on' if partial else 'off'}"
     if langs:
-        # 生徒が選べる言語は config の languages が決める。ここを絞らないと
-        # 生徒の join が拒否される（言語コードの検証は join の側にある）
-        base["languages"] = [{"code": c, "label": c} for c in langs]
+        # 既存言語は授業と同じ翻訳指示で測り、追加した言語だけコードから補う。
+        configured = {item["code"]: item for item in base["languages"]}
+        base["languages"] = [configured.get(c, {"code": c, "label": c}) for c in langs]
         suffix += f"-{len(langs)}lang"
     if mt_cache_size is not None:
         # 0 でキャッシュ無効＝**MT負荷の上界**を測る（#32）。ループ合成の音源は
