@@ -76,6 +76,57 @@ def _wait_ready(base_url: str, proc: subprocess.Popen[bytes], timeout_s: float) 
     raise TimeoutError(f"{timeout_s:.0f}秒以内に /ready が 200 になりませんでした（最後: {last_status}）")
 
 
+async def _receive(ws) -> dict:
+    message = json.loads(await ws.recv())
+    if message["type"] in ("error", "join_rejected") or message.get("untranslated"):
+        raise RuntimeError(f"配信に失敗しました: {message}")
+    if message.get("audio_frames_rejected") or message.get("asr_dropped_segments"):
+        raise RuntimeError(f"音声が破棄されました: {message}")
+    return message
+
+
+async def _collect_utterances(teacher, students: dict) -> list[dict]:
+    # 一時停止で音声が確定しても、ASR 待ちの発話はその後に届く。
+    await teacher.send(json.dumps({"type": "control", "action": "pause"}))
+    rows: list[dict] = []
+    paused = False
+    while True:
+        msg = await _receive(teacher)
+        if msg["type"] == "asr_final":
+            if msg["seq"] != len(rows) + 1 or not msg["ja"].strip():
+                raise RuntimeError(f"発話の欠落・重複または原文が空です: {msg}")
+            rows.append({"asr_final": msg})
+        elif msg["type"] == "session":
+            paused = msg["state"] == "paused"
+        elif paused and msg["type"] == "stats":
+            if msg["queue_depth"] == msg["audio_queue_seconds"] == msg["mt_queue_depth"] == 0:
+                break
+    if not rows:
+        raise RuntimeError("確定した発話がありません")
+
+    for lang, ws in students.items():
+        for row in rows:
+            while (msg := await _receive(ws))["type"] != "caption":
+                if msg["type"] == "session" and msg["state"] == "ended":
+                    raise RuntimeError(f"{lang} 字幕が不足しています")
+            final = row["asr_final"]
+            if msg["lang"] != lang or msg["seq"] != final["seq"] or msg["ja"] != final["ja"]:
+                raise RuntimeError(f"{lang} 字幕が発話 {final['seq']} と一致しません: {msg}")
+            if not msg["text"].strip() or msg["text"].startswith(f"[{lang}]"):
+                raise RuntimeError(f"{lang} 訳文が空または模擬翻訳です: {msg}")
+            row[f"{lang}_caption"] = msg
+
+    await teacher.send(json.dumps({"type": "control", "action": "end"}))
+    for ws in (teacher, *students.values()):
+        while True:
+            msg = await _receive(ws)
+            if msg["type"] == "session" and msg["state"] == "ended":
+                break
+            if msg["type"] in ("asr_final", "caption"):
+                raise RuntimeError(f"対応しない発話または字幕があります: {msg}")
+    return rows
+
+
 async def _run_live_ws_smoke(
     base_http: str, wav_path: Path, proc: subprocess.Popen[bytes], timeout_s: float = 90.0,
 ) -> dict:
@@ -113,43 +164,13 @@ async def _run_live_ws_smoke(
         await teacher_ws.send(json.dumps({"type": "control", "action": "start"}))
         t_start = time.monotonic()
 
-        async def collect(ws, want_type: str, target_count: int = 1) -> list[dict]:
-            found: list[dict] = []
-            deadline = time.monotonic() + timeout_s
-            while len(found) < target_count:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError(f"{want_type} を {timeout_s:.0f}秒以内に受信できませんでした")
-                msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
-                if msg.get("type") == want_type:
-                    found.append(msg)
-            return found
-
-        teacher_task = asyncio.create_task(collect(teacher_ws, "asr_final", 1))
-        en_task = asyncio.create_task(collect(en_ws, "caption", 1))
-        zh_task = asyncio.create_task(collect(zh_ws, "caption", 1))
-
-        for offset in range(0, len(pcm), packet):
-            await teacher_ws.send(pcm[offset : offset + packet])
-            await asyncio.sleep(0.02)
-
-        finals, en_caps, zh_caps = await asyncio.gather(teacher_task, en_task, zh_task)
+        async with asyncio.timeout(timeout_s):
+            for offset in range(0, len(pcm), packet):
+                await teacher_ws.send(pcm[offset : offset + packet])
+                await asyncio.sleep(0.02)
+            rows = await _collect_utterances(teacher_ws, {"en": en_ws, "zh": zh_ws})
         elapsed_ms = int((time.monotonic() - t_start) * 1000)
-        await teacher_ws.send(json.dumps({"type": "control", "action": "end"}))
-
-        if not finals[0].get("ja", "").strip():
-            raise RuntimeError(f"ASR 結果が空です: {finals[0]}")
-        if not en_caps[0].get("text", "").strip() or en_caps[0].get("untranslated"):
-            raise RuntimeError(f"en 翻訳が失敗しました: {en_caps[0]}")
-        if not zh_caps[0].get("text", "").strip() or zh_caps[0].get("untranslated"):
-            raise RuntimeError(f"zh 翻訳が失敗しました: {zh_caps[0]}")
-
-        return {
-            "elapsed_ms": elapsed_ms,
-            "asr_final": finals[0],
-            "en_caption": en_caps[0],
-            "zh_caption": zh_caps[0],
-        }
+        return {"elapsed_ms": elapsed_ms, **rows[0], "utterances": rows}
 
 
 def _stage_portable_package(stage_root: Path, models_dir: Path) -> tuple[Path, Path]:
