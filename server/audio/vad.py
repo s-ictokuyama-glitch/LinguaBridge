@@ -277,7 +277,8 @@ class VoiceSegmenter:
         self._frames: list[np.ndarray] = []
         self._utt_start_sample = 0
         self._last_speech_end_sample = 0
-        self._silence_run = 0
+        self._silence_run = 0  # 短い物音を挟んでも累積する確定待ちの無音
+        self._trailing_silence = 0  # プリロールへ移せる連続した末尾無音
         self._speech_run = 0  # 発話の開始・再開を判定する連続音声フレーム数
         self._continue_after_force = False
         # 発話終了後、TurnBoundary をまだ出していない間だけ数える無音フレーム
@@ -349,6 +350,7 @@ class VoiceSegmenter:
         self._utt_start_sample = 0
         self._last_speech_end_sample = 0
         self._silence_run = 0
+        self._trailing_silence = 0
         self._speech_run = 0
         self._continue_after_force = False
 
@@ -365,6 +367,7 @@ class VoiceSegmenter:
         events: list[SegmenterEvent] = []
         self._frames.append(frame)
         if speech:
+            self._trailing_silence = 0
             # 無音を挟んだ後だけ、単発の物音で確定待ちをやり直さないよう再開を待つ。
             if not self._silence_run or self._speech_run >= self._speech_frames_to_open:
                 self._silence_run = 0
@@ -372,6 +375,7 @@ class VoiceSegmenter:
                 events.append(SpeechActivity())
         else:
             self._silence_run += 1
+            self._trailing_silence += 1
             if self._silence_run >= self._silence_frames_to_close:
                 closed_segment = self._close(forced=False)
                 # _close が今回の無音まで引き継ぐ。両方の期限が同じ枠に来る場合もある。
@@ -483,8 +487,8 @@ class VoiceSegmenter:
 
     def _close(self, forced: bool) -> Segment:
         handoff_frames: list[np.ndarray] = []
-        if not forced and self._silence_run > 0 and len(self._frames) > self._silence_run:
-            handoff = min(self._silence_run // 2, self._pre_roll_frames)
+        if not forced and len(self._frames) > self._trailing_silence:
+            handoff = min(self._trailing_silence // 2, self._pre_roll_frames)
             if handoff > 0:
                 handoff_frames = self._frames[-handoff:]
                 self._frames = self._frames[:-handoff]
