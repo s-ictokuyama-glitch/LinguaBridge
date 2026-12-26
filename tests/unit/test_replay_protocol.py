@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 import websockets
 
+from scripts import replay_client as replay
 from scripts.replay_client import Results, drain_teacher, run_student, run_teacher
 
 
@@ -204,6 +206,78 @@ def test_student_reports_invalid_message_without_retrying(monkeypatch, invalid) 
     assert len(results.errors) == 1
     assert results.errors[0].startswith("student en protocol error: invalid server message:")
     assert results.live_ws == {}
+
+
+@pytest.fixture
+def lesson():
+    results = Results(
+        audio_started_at=1.0, measurement_seconds=30, ran_seconds=35,
+        measurement_students=1, measurement_langs={"en": 1},
+        audio_bytes_planned=960_000, audio_bytes_sent=960_000,
+        published_seqs={1, 2}, student_seqs={"s1": {1, 2}}, student_langs={"s1": "en"},
+    )
+    results.resource_samples = [
+        {"at_s": t, "rss_mb": 512, "threads": 5, "handles": 20, "cpu_percent": 50.0}
+        for t in range(2, 36, 2)
+    ]
+    asyncio.run(drain_teacher(Socket([{**STATS, "queue_depth": 0}]), results))
+    sample = results.stats_samples[0]
+    results.stats_samples = [{**sample, "at_s": t} for t in range(2, 36, 2)]
+    results.record_caption(caption(1))
+    return results
+
+
+def replay_report(tmp_path, monkeypatch, results):
+    args = SimpleNamespace(
+        port=21512, minutes=0.5, students=1, langs=["en"], audio=None, drain_seconds=5,
+        out_dir=tmp_path,
+    )
+    cfg = replay.write_config("fake", args.port, tmp_path, base_config=replay.AppConfig())
+    monkeypatch.setattr(replay, "recheck_performance_run_state", lambda _: None)
+    monkeypatch.setattr(replay.subprocess, "Popen", lambda *a, **kw: object())
+    monkeypatch.setattr(replay, "wait_ready", lambda *_: None)
+    monkeypatch.setattr(replay, "fetch_codes", lambda _: replay.JoinCodes("1234", "123456"))
+    monkeypatch.setattr(replay, "build_stream", lambda *_: np.zeros(480_000, dtype=np.int16))
+    monkeypatch.setattr(replay, "_terminate_tree", lambda _: None)
+
+    async def drive(*args):
+        return results
+
+    monkeypatch.setattr(replay, "_drive", drive)
+    return replay.run_engine_test("fake", args, tmp_path, cfg, source_manifest=tmp_path / "mock")
+
+
+@pytest.mark.parametrize("untranslated", [False, True])
+def test_replay_report_needs_every_translation(tmp_path, monkeypatch, lesson, untranslated):
+    second = caption(2)
+    if untranslated:
+        second.update(text=second["ja"], untranslated=True)
+    lesson.record_caption(second)
+
+    report = replay_report(tmp_path, monkeypatch, lesson)
+
+    assert report["verdict"]["passed"] is not untranslated
+    assert report["captions"] == report["latency"]["count"] == (1 if untranslated else 2)
+    assert report["restore"]["gaps"] == 0
+    if untranslated:
+        assert report["untranslated_by_lang"] == {"en": 1}
+        assert report["errors"]
+
+
+def test_untranslated_delivery_does_not_measure_translation_latency(monkeypatch) -> None:
+    fallback = {**caption(1), "text": "こんにちは", "untranslated": True}
+    connect_sockets(monkeypatch, Socket([
+        JOINED, fallback, {"type": "join_rejected", "reason": "full"},
+    ]))
+    results = Results(audio_started_at=1.0)
+
+    asyncio.run(run_student(8100, "1234", "en", results, "s1"))
+
+    assert results.student_seqs == {"s1": {1}}
+    assert results.captions == {}
+    assert results.first_caption_s is None
+    assert results.lat_samples == []
+    assert results.untranslated_by_lang == {"en": 1}
 
 
 def test_student_records_captions_and_rejoins_with_highest_seq(monkeypatch) -> None:
