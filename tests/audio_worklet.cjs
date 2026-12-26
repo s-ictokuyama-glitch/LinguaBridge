@@ -303,6 +303,20 @@ for (const rate of [16000, 44100, 48000, 88200, 96000]) {
   });
 }
 
+test("brief negative correlation in independent stereo noise leaves the average unchanged", () => {
+  let seed = 271828;
+  const noise = () => Float32Array.from({ length: 32000 }, () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return ((seed >>> 20) - 2048) / 4096;
+  });
+  const left = noise();
+  const right = noise();
+  const expected = convert(16000, left.map((v, i) => (v + right[i]) / 2), [128]);
+  const mixed = convertChannels(16000, [left, right], [128]);
+  assert.equal(mixed.length, 32000);
+  assert.equal(mixed.findIndex((v, i) => v !== expected[i]), -1);
+});
+
 test("process() performs zero Float32Array/ArrayBuffer allocations in steady state with recycling", () => {
   let float32Allocations = 0;
   let float64Allocations = 0;
