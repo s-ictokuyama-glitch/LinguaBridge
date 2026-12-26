@@ -345,6 +345,32 @@ test("default preset uses echoCancellation:false and switching persists & re-acq
   });
 });
 
+for (const [saved, wanted] of [["usb-1", ""], ["", "usb-1"]]) {
+  for (const storageBlocked of [false, true]) {
+    test(`next lesson uses the microphone selected after end: ${wanted || "default"}, storage blocked ${storageBlocked}`, async () => {
+      const h = await createTeacherHarness({ stored: { lb_mic_device_id: saved } });
+      await h.click("start-btn");
+      assert.equal(h.gumConstraints[0].audio.deviceId?.exact || "", saved);
+      await h.click("end-btn");
+      await h.click("end-confirm-btn");
+      const select = h.elements.get("mic-select");
+      assert.equal(select.disabled, false);
+      if (storageBlocked) h.storage.set = () => { throw new Error("storage denied"); };
+      select.value = wanted;
+      await select.emit("change");
+      await h.flushMicrotasks();
+      assert.equal(h.gumConstraints.length, 1, "the new device stays closed until the teacher starts");
+      assert.equal(h.streams[0].track.readyState, "ended");
+      await h.click("start-btn");
+      assert.equal(h.gumConstraints[1].audio.deviceId?.exact || "", wanted);
+      assert.equal(select.value, wanted);
+      h.emitPcm(2400);
+      assert.equal(h.sockets[0].sentBinary.length, 1);
+      if (!storageBlocked) assert.equal(h.storage.get("lb_mic_device_id"), wanted);
+    });
+  }
+}
+
 test("AudioContext requests 16kHz and falls back cleanly when sampleRate option throws", async () => {
   const h1 = await createTeacherHarness();
   await h1.click("start-btn");
