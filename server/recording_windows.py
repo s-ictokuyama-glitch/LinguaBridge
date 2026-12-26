@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import ctypes
 import stat
+import sys
 from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
+
+if sys.platform != "win32":
+    raise ImportError("授業記録の NTFS アクセス制御は Windows 専用です")
 
 _security = ctypes.WinDLL("advapi32", use_last_error=True)
 _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -23,6 +27,22 @@ class _SecurityAttributes(ctypes.Structure):
 
 
 _kernel.CreateFileW.restype = wintypes.HANDLE
+
+
+def supports_file_permissions(source: Path) -> bool:
+    # 既存ファイルのボリュームを調べる。アクセス権の取得失敗は「非対応」と扱わない。
+    handle = wintypes.HANDLE(_kernel.CreateFileW(str(source), 0, 7, None, 3, 0, None))
+    if handle.value == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        flags = wintypes.DWORD()
+        if not _kernel.GetVolumeInformationByHandleW(
+            handle, None, 0, None, None, ctypes.byref(flags), None, 0
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return bool(flags.value & 0x00000008)  # FILE_PERSISTENT_ACLS
+    finally:
+        _kernel.CloseHandle(handle)
 
 
 def _descriptor(path: Path) -> bytes:

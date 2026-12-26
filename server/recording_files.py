@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import logging
 import os
@@ -16,8 +15,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-# NTFS 以外のボリューム（exFAT / FAT32 / xattr 非対応ファイルシステム等）が
-# ハードリンク・ACL・置換API に対して返す「機能非対応」エラーのみを対象とする。
+# ハードリンク・置換API に対して返す「機能非対応」エラーのみを対象とする。
 # PermissionError（EACCES / ERROR_ACCESS_DENIED / EFS 暗号化 / ACL 不一致）や
 # 容量不足（ENOSPC / ERROR_DISK_FULL）は決してフォールバックしない。
 _UNSUPPORTED_WINERRORS = frozenset({1, 50, 87, 117, 120})
@@ -36,24 +34,19 @@ def _is_unsupported_fs_error(error: OSError) -> bool:
     return error.errno in _UNSUPPORTED_ERRNOS
 
 
-def _link_or_copy(source: Path, destination: Path) -> None:
-    try:
-        destination.hardlink_to(source)
-    except OSError as error:
-        if not _is_unsupported_fs_error(error):
-            raise
-        shutil.copy2(source, destination)
-
-
 def _same_file(first: Path, second: Path) -> bool:
     try:
         return first.samefile(second)
     except OSError:
         return False
 
+
 if sys.platform == "win32":
-    from server.recording_windows import create_protected, replace_existing
+    from server.recording_windows import create_protected, replace_existing, supports_file_permissions
 elif sys.platform == "linux":
+    def supports_file_permissions(source: Path) -> bool:
+        return True
+
     def create_protected(source: Path, stage: Path, created: Callable[[Path], None]) -> None:
         original = source.stat()
         # mode 0 で生成し、親の default ACL の有効マスクも最初は 0 にする。
@@ -82,11 +75,34 @@ elif sys.platform == "linux":
     def replace_existing(stage: Path, target: Path) -> None:
         stage.replace(target)
 else:
+    def supports_file_permissions(source: Path) -> bool:
+        return False
+
     def create_protected(source: Path, stage: Path, created: Callable[[Path], None]) -> None:
         raise OSError(errno.ENOTSUP, f"授業記録のアクセス権を引き継げないファイルシステムです: {source}")
 
     def replace_existing(stage: Path, target: Path) -> None:
         stage.replace(target)
+
+
+def _create_like(source: Path, stage: Path, created: Callable[[Path], None]) -> bool:
+    if supports_file_permissions(source):
+        create_protected(source, stage, created)
+        return True
+    stage.touch(mode=stat.S_IMODE(source.stat().st_mode), exist_ok=False)
+    created(stage)
+    return False
+
+
+def _link_or_copy(source: Path, destination: Path) -> None:
+    try:
+        destination.hardlink_to(source)
+    except OSError as error:
+        if not _is_unsupported_fs_error(error):
+            raise
+        # 退避・復元用のコピーは親ディレクトリごと片付ける。
+        _create_like(source, destination, lambda _: None)
+        shutil.copy2(source, destination)
 
 
 class RecordingFiles:
@@ -107,9 +123,15 @@ class RecordingFiles:
                     continue
                 paths.remove(path)
 
-    def _restore(self, directory: Path) -> None:
+    def recover(self, directory: Path) -> None:
+        """逐次追記や確定保存で記録を開く前に、中断した復元を終える。"""
         if self._recovery is None:
             return
+        self._restore(directory)
+        self._cleanup()
+
+    def _restore(self, directory: Path) -> None:
+        assert self._recovery is not None
         previous, attempted = self._recovery
         try:
             for name, existed in reversed(attempted.items()):
@@ -121,8 +143,9 @@ class RecordingFiles:
                 if not target.exists() or not _same_file(target, backup):
                     # 復元にも失敗し得るので、完成版一式のリンクは消費しない。
                     restore = previous / f".restore-{name}"
-                    if not restore.exists():
-                        _link_or_copy(backup, restore)
+                    # 前回のコピーが容量不足などで途中までしか書けていない場合がある。
+                    restore.unlink(missing_ok=True)
+                    _link_or_copy(backup, restore)
                     restore.replace(target)
         except OSError as error:
             error.add_note(f"授業記録の前回の完成版: {previous}")
@@ -132,8 +155,6 @@ class RecordingFiles:
 
     @contextmanager
     def stage(self, directory: Path, names: list[str]) -> Iterator[dict[str, Path]]:
-        # 旧パスが欠けたまま再試行し、個別権限を新規ファイルの既定値にしない。
-        self._restore(directory)
         previous = Path(tempfile.mkdtemp(prefix=".previous-", dir=directory))
         self._unused_dirs.add(previous)
         stages = {name: directory / f"{previous.name}.{name}" for name in names}
@@ -156,23 +177,7 @@ class RecordingFiles:
                     os.close(fd)
                     _link_or_copy(target, previous / name)
                     existing.add(name)
-                    try:
-                        create_protected(target, stage, self._unused_files.add)
-                    except OSError as error:
-                        if not _is_unsupported_fs_error(error):
-                            raise
-                        logger.debug(
-                            "アクセス権の引き継ぎ非対応の保存先のため通常置換にフォールバックします: %s (%s)",
-                            target,
-                            error,
-                        )
-                        if not stage.exists():
-                            stage.touch(exist_ok=False)
-                            self._unused_files.add(stage)
-                        elif sys.platform != "win32":
-                            with contextlib.suppress(OSError):
-                                stage.chmod(stat.S_IMODE(target.stat().st_mode))
-                    else:
+                    if _create_like(target, stage, self._unused_files.add):
                         protected_existing.add(name)
 
             yield stages
