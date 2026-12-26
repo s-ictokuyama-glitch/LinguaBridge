@@ -25,16 +25,19 @@ FILLERS: tuple[str, ...] = (
     "んー",
 )
 
-# 指示語にもなる「あの」は、別の指示語と並んでいない発話の先頭でだけ除去する。
 _SEP = r"[、，,。．…・\s]"
 _FILLER_ALT = "|".join(re.escape(item) for item in FILLERS if item != "あの")
-_DEMONSTRATIVE = r"(?:[こそど](?:の|こ)|あそこ|(?:[こそど]う|ああ)(?:いう)?|[こそあど](?:れら?|ちら|っち|んな|いつ))"
-_LEADING_RE = re.compile(
-    rf"^\s*(?:{_FILLER_ALT}|あの(?!{_SEP}+{_DEMONSTRATIVE}(?:{_SEP}|[!！?？]|$))){_SEP}+"
-)
+_LEADING_RE = re.compile(rf"^\s*(?:{_FILLER_ALT}){_SEP}+")
 _MEDIAL_RE = re.compile(rf"({_SEP}+)(?:{_FILLER_ALT})({_SEP}+)")
 _TRAILING_RE = re.compile(rf"({_SEP}+)(?:{_FILLER_ALT})({_SEP}*)$")
 _PUNCT_ONLY_RE = re.compile(r"^[\s、，,。．…・!！?？「」『』（）()]+$")
+
+# 「あの」自体を読む列挙・引用と区別できる場合だけ除く。
+# 「質問は…」「地図を…」のように名詞と助詞で始まる一節か、「あの人…」への言い直しに限る。
+_NOUN_CHAR = r"[一-龠々ァ-ヶー]"
+_LEADING_ANO_RE = re.compile(
+    rf"^あの[、，,\s]+(?=(?:{_NOUN_CHAR}+[はがを]|あの{_NOUN_CHAR})[^、，,。．…・\s「『！？!?]+[。．！？!?]?$)"
+)
 
 
 def _keep_separator(before_sep: str, after_sep: str) -> str:
@@ -83,7 +86,7 @@ def strip_fillers_for_mt(text_ja: str) -> str:
             break
         cleaned = updated
 
-    cleaned = cleaned.strip()
+    cleaned = _LEADING_ANO_RE.sub("", cleaned.strip())
     if not cleaned or _PUNCT_ONLY_RE.match(cleaned) or cleaned in FILLERS:
         return text_ja
     return cleaned
