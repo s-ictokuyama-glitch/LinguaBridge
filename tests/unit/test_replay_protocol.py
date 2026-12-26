@@ -223,7 +223,9 @@ def lesson():
         {"at_s": t, "rss_mb": 512, "threads": 5, "handles": 20, "cpu_percent": 50.0}
         for t in range(2, 36, 2)
     ]
-    asyncio.run(drain_teacher(Socket([{**STATS, "queue_depth": 0}]), results))
+    asyncio.run(drain_teacher(Socket([
+        {"type": "session", "state": "ended"}, {**STATS, "queue_depth": 0},
+    ]), results))
     sample = results.stats_samples[0]
     results.stats_samples = [{**sample, "at_s": t} for t in range(2, 36, 2)]
     results.record_caption(caption(1))
@@ -354,6 +356,46 @@ def test_replay_requires_cumulative_stats_after_audio(tmp_path, monkeypatch, les
     assert report["verdict"]["passed"] is (case == "thinned")
     if case != "thinned":
         assert report["errors"]
+
+
+@pytest.mark.parametrize("unfinished", [
+    {"queue_depth": 1},
+    {"audio_queue_seconds": 8.4, "asr_active_seconds": 8.4},
+    {"asr_wait_seconds": 0.4},
+    {"mt_queue_depth": 1},
+    {"live_pending": True},
+])
+def test_replay_requires_the_last_sample_to_be_drained(tmp_path, monkeypatch, lesson, unfinished):
+    lesson.record_caption(caption(2))
+    idle = {**STATS, "queue_depth": 0}
+    asyncio.run(drain_teacher(Socket([{**idle, **unfinished}]), lesson))
+    lesson.stats_samples[-1]["at_s"] = 34.5
+    failed = replay_report(tmp_path, monkeypatch, lesson)
+    assert not failed["verdict"]["passed"]
+    assert failed["errors"]
+    asyncio.run(drain_teacher(Socket([idle]), lesson))
+    lesson.stats_samples[-1]["at_s"] = 35
+    assert replay_report(tmp_path, monkeypatch, lesson)["verdict"]["passed"]
+
+
+@pytest.mark.parametrize("last", [
+    {"type": "session", "state": "live"},
+    {"type": "session", "state": "ended"},
+    {"type": "inference_status", "state": "repreparing"},
+])
+def test_replay_requires_fresh_stats_after_end_and_preparation(tmp_path, monkeypatch, lesson, last):
+    lesson.record_caption(caption(2))
+    asyncio.run(drain_teacher(Socket([last]), lesson))
+    failed = replay_report(tmp_path, monkeypatch, lesson)
+    assert not failed["verdict"]["passed"]
+    assert failed["errors"]
+    asyncio.run(drain_teacher(Socket([
+        {"type": "session", "state": "ended"},
+        {"type": "inference_status", "state": "ready"},
+        {**STATS, "queue_depth": 0},
+    ]), lesson))
+    lesson.stats_samples[-1]["at_s"] = 35
+    assert replay_report(tmp_path, monkeypatch, lesson)["verdict"]["passed"]
 
 
 @pytest.mark.parametrize("code", ["audio_dropped", "asr_timeout", "mt_timeout", "mic_silent"])

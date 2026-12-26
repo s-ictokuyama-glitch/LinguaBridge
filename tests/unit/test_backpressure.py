@@ -210,6 +210,37 @@ class TestOverloadSignal:
         asyncio.run(scenario())
 
 
+def test_live_translation_in_progress_is_not_an_empty_pipeline():
+    async def scenario():
+        class GatedMT(FakeTranslationEngine):
+            def translate(self, text, lang):
+                entered.set()
+                return super().translate(text, lang)
+
+        entered, release = threading.Event(), threading.Event()
+        config = make_ws_test_config()
+        roster = Roster(config.limits)
+        pipeline = Pipeline(roster, config, FakeASREngine(), GatedMT(["en"], gate=release))
+        await roster.add(CollectingSocket(), "student", "en")
+        await pipeline.start()
+        try:
+            await pipeline.set_accepting_audio(True)
+            await pipeline.feed_audio(np.concatenate([speech_pcm(1000, 0.5), silence_pcm(1.0)]).tobytes())
+            await pipeline.flush_audio()
+            assert await asyncio.to_thread(entered.wait, 4)
+            stats = pipeline.stats_snapshot()
+            assert stats.mt_queue_depth == 0
+            assert stats.model_dump().get("live_pending") is True
+            release.set()
+            await pipeline.drain_live(timeout=4)
+            assert pipeline.stats_snapshot().model_dump()["live_pending"] is False
+        finally:
+            release.set()
+            await pipeline.stop()
+
+    asyncio.run(scenario())
+
+
 def test_teacher_downlink_congestion_drops_stats_and_partial_without_disconnecting():
     """先生の送信キューが詰まっても stats / partial を間引き、先生接続を切らない（#266）。"""
     from server import ws_protocol as proto
