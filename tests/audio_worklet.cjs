@@ -71,6 +71,17 @@ function rms(samples, start = 0, end = samples.length) {
   return Math.sqrt(sum / count);
 }
 
+for (const length of [3200, 16000, 32000]) {
+  test(`16000 Hz emits the last complete packet at exactly ${length} input samples`, () => {
+    const input = new Float32Array(length);
+    input.fill(0.5, length - 1600);
+    const output = convert(16000, input, [128]);
+    assert.equal(output.length, length);
+    assert.ok(output.subarray(0, length - 1600).every((sample) => sample === 0));
+    assert.ok(output.subarray(-1600).every((sample) => sample === 16383));
+  });
+}
+
 for (const rate of [44100, 48000]) {
   test(`${rate} Hz emits 960000 samples for 60 seconds`, () => {
     const input = new Float32Array(rate * 60);
