@@ -612,6 +612,70 @@ async def test_cancelled_switch_does_not_block_end_on_another_students_replay(
     assert translations[source]["text"] == delivered["text"]
 
 
+@pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
+@pytest.mark.parametrize("finish_translation_first", [False, True])
+@run_async
+async def test_rejoined_switch_while_publishing_files_is_part_of_the_recording(
+    tmp_path, monkeypatch, source, target, finish_translation_first,
+):
+    from threading import Event
+
+    translating, allow_translation, publishing, allow_write = (Event() for _ in range(4))
+    async with classroom(recording_config(tmp_path), recording_wait_s=0.5) as lesson:
+        client, student = await join(lesson, lang=source)
+        await lesson.control("start")
+        await speak(lesson)
+        original = await wait_for(student, "caption", seq=1, lang=source)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+        write_markdown = lesson._recorder._write_markdown
+
+        def hold_translation(text, lang):
+            if lang == target:
+                translating.set()
+                assert allow_translation.wait(8)
+            return translate(text, lang)
+
+        def hold_first_snapshot(*args, **kwargs):
+            publishing.set()
+            assert allow_write.wait(8)
+            return write_markdown(*args, **kwargs)
+
+        monkeypatch.setattr(mt, "translate", hold_translation)
+        monkeypatch.setattr(lesson._recorder, "_write_markdown", hold_first_snapshot)
+        try:
+            await lesson.set_lang(client, target)
+            assert await asyncio.to_thread(translating.wait, 3)
+            await lesson.leave(client)
+            ending = asyncio.create_task(lesson.control("end"))
+            assert await asyncio.to_thread(publishing.wait, 3)
+            _, rejoined = await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
+            if not finish_translation_first:
+                allow_write.set()
+                # 再接続が保存中に成立した。訳が届く前の保存を確定扱いにしない。
+                assert await asyncio.wait_for(ending, 3) is None
+            allow_translation.set()
+            switched = await wait_for(rejoined, "caption", seq=1, lang=target)
+            assert not switched["untranslated"]
+            allow_write.set()
+            await asyncio.wait_for(ending, 3)
+            await asyncio.wait_for(asyncio.shield(lesson._recording_task), 3)
+            await lesson.control("start")
+            assert lesson.state == "live"
+        finally:
+            allow_write.set()
+            allow_translation.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    line, = saved.read_text(encoding="utf-8").splitlines()
+    translations = json.loads(line)["translations"]
+    assert set(translations) == {source, target}
+    for caption in (original, switched):
+        lang = caption["lang"]
+        assert translations[lang]["text"] == caption["text"]
+        assert caption["text"] in saved.with_name(f"transcript.{lang}.md").read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("cancel", [False, True])
 @pytest.mark.parametrize("rejoin", [None, "after_leave", "before_leave", "during_save"])
 @run_async
