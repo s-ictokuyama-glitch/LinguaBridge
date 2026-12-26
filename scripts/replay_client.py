@@ -795,7 +795,7 @@ async def run_student(port: int, code: str, lang: str, results: Results, sid: st
                     "code": code,
                     "lang": lang,
                 }
-                if last_seq:
+                if need_reconnect:
                     join["last_seq"] = last_seq
                 await ws.send(json.dumps(join))
                 backoff = 1.0  # 接続成功でバックオフ回復
