@@ -565,6 +565,53 @@ async def test_shutdown_keeps_captions_delivered_while_saving_a_partial_record(t
     ]
 
 
+@pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
+@pytest.mark.parametrize("leave_after_reverting", [False, True])
+@run_async
+async def test_cancelled_switch_does_not_block_end_on_another_students_replay(
+    tmp_path, monkeypatch, source, target, leave_after_reverting,
+):
+    from threading import Event
+
+    translating, release = Event(), Event()
+    async with classroom(recording_config(tmp_path), recording_wait_s=1) as lesson:
+        client, student = await join(lesson, lang=source)
+        _, teacher = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await speak(lesson)
+        delivered = await wait_for(student, "caption", seq=1, lang=source)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+
+        def hold_history(text, lang):
+            if lang == target:
+                translating.set()
+                assert release.wait(8)
+            return translate(text, lang)
+
+        monkeypatch.setattr(mt, "translate", hold_history)
+        try:
+            # 生徒Aが翻訳開始前に元の言語に戻した後、生徒Bが通常の履歴を要求する。
+            await lesson.set_lang(client, target)
+            await lesson.set_lang(client, source)
+            if leave_after_reverting:
+                await lesson.leave(client)
+            await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
+            assert await asyncio.to_thread(translating.wait, 3)
+            saved = await asyncio.wait_for(lesson.control("end"), 3)
+            assert saved is not None
+            await asyncio.wait_for(lesson.control("start"), 3)
+            assert lesson.state == "live"
+            assert not [m for m in teacher.sent if m.get("code") == "recording_pending"]
+        finally:
+            release.set()
+
+    row, = (saved / "transcript.jsonl").read_text(encoding="utf-8").splitlines()
+    translations = json.loads(row)["translations"]
+    assert set(translations) == {source}
+    assert translations[source]["text"] == delivered["text"]
+
+
 @pytest.mark.parametrize("cancel", [False, True])
 @pytest.mark.parametrize("rejoin", [None, "after_leave", "before_leave", "during_save"])
 @run_async
