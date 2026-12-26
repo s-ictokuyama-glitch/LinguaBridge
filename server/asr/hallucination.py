@@ -73,9 +73,13 @@ def _has_distinct_short_items(text: str, norm: str) -> bool:
     """短い反復の前後に別の解答や号令があれば、読点がなくても残す。"""
     if any(norm[width:] == norm[:-width] for width in range(1, min(6, len(norm) // 3) + 1)):
         # 同一語の途中で終わる反復や区切りの揺れと、長さが3段階以上の数唱を区別する。
-        sizes = [len(part) for part in _STRIP_PATTERN.split(text) if part]
+        items = [part for part in _STRIP_PATTERN.split(text) if part]
+        sizes = [len(item) for item in items]
         if len(set(sizes)) < 3:
             return False
+        # 同じ組を逆順にたどるときだけ、折り返しの2組を1段として数える。
+        if len(items) % 2 == 0 and items == items[::-1]:
+            sizes.pop(len(items) // 2)
         steps = [b - a for a, b in pairwise(sizes)]
         reversals = sum(a * b < 0 for a, b in pairwise(steps))
         return 0 not in steps and reversals <= 1
