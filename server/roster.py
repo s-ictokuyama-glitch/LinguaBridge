@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
 from server.config import LimitsConfig
-from server.delivery import ClientSender, EncodedPayload, OutgoingPayload, encode_payload
+from server.delivery import ClientSender, EncodedPayload, OutgoingPayload, TeacherNotice, encode_payload
 
 _REPLACED = 4000
 _RETRY = 1013
@@ -115,7 +115,11 @@ class Roster:
 
     def send(self, client: Client, payload: OutgoingPayload, *, drop_if_full: bool = False) -> bool:
         sender = self._senders.get(client.id)
-        return sender is not None and sender.send(payload, drop_if_full=drop_if_full)
+        if sender is None:
+            return False
+        if drop_if_full and client.role == "teacher":
+            return sender.send(TeacherNotice(payload), drop_if_full=True)
+        return sender.send(payload, drop_if_full=drop_if_full)
 
     def send_teacher(self, payload: OutgoingPayload, *, drop_if_full: bool = False) -> bool:
         teacher = self.teacher()
