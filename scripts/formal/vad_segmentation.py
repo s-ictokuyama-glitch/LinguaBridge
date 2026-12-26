@@ -144,18 +144,22 @@ def interrupted_silence(vad, gap, length, probability):
     return None
 
 
-def split_resume(vad, boundary, tail, pre_roll):
+def split_resume(vad, boundary, tail, pre_roll, limit=1):
     prefix, first_end = SPLIT_PREFIXES[boundary]
+    if limit == 2 and boundary != "natural":
+        # 2秒では63枚目が上限。後続の発話の途中に別の強制分割が来ない長さを使う。
+        prefix = "h" * 31 + prefix
+        first_end += 31
     amplitude = {"h": 800, "q": 600, "w": 400, "s": 0}
     levels = [amplitude[c] for c in prefix + tail + "s" * 16]
     pcm = np.repeat(np.array(levels, np.int16), 512)
-    segments = probability_segments(vad, [x / 1000 for x in levels], pcm, limit=1, pre_roll=pre_roll)
+    segments = probability_segments(vad, [x / 1000 for x in levels], pcm, limit=limit, pre_roll=pre_roll)
     expected = [(boundary != "natural", (len(prefix) - prefix.count("s")) * 512, first_end * 32)]
     if tail not in SPLIT_NOISE:
         expected.append((False, (len(tail) - tail.count("s")) * 512, (len(prefix) + len(tail)) * 32))
     actual = [(s.forced, int(np.count_nonzero(s.pcm)), round(s.t_end * 1000)) for s in segments]
     if actual != expected:
-        return dict(property="split_resume", boundary=boundary, tail=tail, pre_roll=pre_roll,
+        return dict(property="split_resume", boundary=boundary, tail=tail, pre_roll=pre_roll, limit=limit,
                     expected=expected, actual=actual)
     return None
 
@@ -174,6 +178,9 @@ def check(vad) -> dict:
     tails = [*SPLIT_NOISE, "hhshhshh"]
     tails += ["h" * strong + "w" * (length - strong) for strong in range(3) for length in range(3, 15)]
     resumptions = list(itertools.product(SPLIT_PREFIXES, tails, (0, 240)))
+    # 分割境界の無声1枚と次の隙間を合わせても、無音確定の16枚には届かない。
+    short_syllables = [("hh" + "s" * gap) * 2 + "hh" for gap in range(2, 15)]
+    resumptions.extend(itertools.product(SPLIT_PREFIXES, short_syllables, (0, 240), (2,)))
     for args in resumptions:
         violation = split_resume(vad, *args)
         if violation:
@@ -228,9 +235,12 @@ def mutation_check(vad) -> list[dict]:
         ("forget_dip_after_limit", "split_resume", ("gap_after_limit", "www", 240), (),
          "continuing = self._trailing_silence < self._silence_frames_to_close",
          "continuing = bool(self._frames) or not self._trailing_silence"),
-        ("drop_first_syllable", "split_resume", ("natural", "hhshhshh", 0), (),
-         "maxlen=self._pre_roll_frames + self._speech_frames_to_open + 1",
-         "maxlen=self._pre_roll_frames + self._speech_frames_to_open"),
+        ("drop_first_syllable", "split_resume", ("natural", "hhsshhsshh", 0), (),
+         "maxlen=self._opening_frames + self._silence_frames_to_close - 1",
+         "maxlen=self._opening_frames"),
+        ("forget_short_speech", "split_resume", ("gap_at_limit", "hhsshhsshh", 240), (),
+         "if self._trailing_silence >= self._silence_frames_to_close:",
+         "if self._dip_frames or self._trailing_silence >= self._silence_frames_to_close:"),
         ("open_on_noise", "split_resume", ("gap_at_limit", "hshsh", 240), (),
          "if self._trailing_silence and not confirmed:", "if not continuing and not confirmed:"),
         ("move_weak_tail", "interrupted_silence", (15, 1, 0.4), (),
