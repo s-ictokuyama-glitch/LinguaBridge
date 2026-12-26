@@ -125,4 +125,4 @@ class Launcher:
         for scheme, port in zip(("http", "https"), ports):
             response = await http.get(f"{scheme}://127.0.0.1:{port}/healthz")
             assert response.status_code == 200
-            assert response.json() == {"status": "ok", "ready": True}
+            assert response.json() == {"status": "ok", "ready": True, "repreparing": False}
