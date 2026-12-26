@@ -183,6 +183,29 @@ for (const gain of [-1, -0.98]) {
   });
 }
 
+for (const rate of [16000, 44100, 48000]) {
+  test(`${rate} Hz mixes opposite-polarity channels without losing other voices or changing gain`, () => {
+    const speech = Float32Array.from({ length: rate / 5 }, (_, i) =>
+      0.52 * Math.sin(2 * Math.PI * 523 * i / rate));
+    const silent = new Float32Array(speech.length);
+    const other = speech.map((_, i) => 0.34 * Math.sin(2 * Math.PI * 880 * i / rate));
+    const inverted = speech.map((sample) => -sample);
+    const near = speech.map((sample) => -0.98 * sample);
+    for (const [channels, reference] of [
+      [[speech, silent, inverted], speech.map((s) => 2 * s / 3)],
+      [[speech, inverted, silent, silent], speech.map((s) => s / 2)],
+      [[other, speech, silent, near], speech.map((s, i) => (other[i] + s - near[i]) / 4)],
+      [[other, speech, silent, speech], speech.map((s, i) => (other[i] + 2 * s) / 4)],
+    ]) {
+      const expected = convert(rate, reference, [128]);
+      const mixed = convertChannels(rate, channels, [128], { recycle: true });
+      assert.equal(mixed.length, 3200);
+      assert.ok(mixed.every((sample, i) => Math.abs(sample - expected[i]) <= 1),
+        `${channels.length} channels: RMS ${rms(mixed)}, expected ${rms(expected)}`);
+    }
+  });
+}
+
 test("ordinary stereo keeps both voices and silence", () => {
   const rate = 48000;
   const left = Float32Array.from({ length: rate }, (_, i) =>
@@ -225,14 +248,15 @@ test("process() performs zero Float32Array/ArrayBuffer allocations in steady sta
   const block = new Float32Array(128);
   for (let i = 0; i < 128; i++) block[i] = 0.3 * Math.sin(2 * Math.PI * 440 * i / 48000);
   const inputs = [[block]];
-  const stereo = [[block, block.map((sample) => -sample)]];
+  const inverted = block.map((sample) => -sample);
+  const layouts = [inputs, [[block, inverted]], [[block, new Float32Array(128), inverted]]];
 
   // Warm up 10 chunks, then track 400 steady-state quanta (>10 chunks)
   for (let q = 0; q < 400; q++) processor.process(inputs);
   const chunksBefore = getPostedCount();
   tracking = true;
   for (let q = 0; q < 400; q++) {
-    assert.equal(processor.process(q % 2 ? inputs : stereo), true);
+    assert.equal(processor.process(layouts[q % layouts.length]), true);
   }
   tracking = false;
 
