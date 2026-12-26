@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+from http.client import HTTPConnection
 import json
 import os
 import re
@@ -36,6 +37,7 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Iterable, Mapping
@@ -1000,10 +1002,43 @@ def verify_selected_engines(app: Path, python: Path) -> None:
     print(result.stdout.strip())
 
 
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+def server_ports() -> tuple[int, int]:
+    with socket.socket() as http, socket.socket() as https:
+        http.bind(("127.0.0.1", 0))
+        https.bind(("127.0.0.1", 0))
+        return http.getsockname()[1], https.getsockname()[1]
+
+
+def owned_server_port(server: subprocess.Popen, url: str) -> int:
+    """仮想環境のランチャーでは、子プロセスが実際に待ち受ける。"""
+    target = urllib.parse.urlsplit(url)
+    port = target.port
+    if target.hostname != "127.0.0.1" or not port:
+        raise ValueError("自己検証専用のループバック URL が必要です")
+    try:
+        root = psutil.Process(server.pid)
+        for process in (root, *root.children(recursive=True)):
+            connections = getattr(process, "net_connections", None) or process.connections
+            if any(
+                conn.status == psutil.CONN_LISTEN
+                and conn.laddr in (("127.0.0.1", port), ("0.0.0.0", port))
+                for conn in connections(kind="tcp4")
+            ) and server.poll() is None:
+                return port
+    except psutil.NoSuchProcess:
+        pass
+    raise ConnectionError(f"自己検証サーバーがポート {port} で待ち受けていません")
+
+
+def probe_server(server: subprocess.Popen, url: str, timeout: float) -> tuple[int, bytes]:
+    port = owned_server_port(server, url)
+    connection = HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        connection.request("GET", urllib.parse.urlsplit(url).path)
+        with connection.getresponse() as response:
+            return response.status, response.read()
+    finally:
+        connection.close()
 
 
 def _advertise_ip() -> str:
@@ -1016,7 +1051,7 @@ def _advertise_ip() -> str:
 
 
 def verify_server_ready(app: Path, python: Path) -> None:
-    http_port, https_port = _free_port(), _free_port()
+    http_port, https_port = server_ports()
     with tempfile.TemporaryDirectory(prefix="linguabridge-selfcheck-") as temp:
         data = Path(temp)
         override = data / "config.yaml"
@@ -1078,12 +1113,11 @@ def _wait_ready(url: str, server: subprocess.Popen) -> int | str:
         if server.poll() is not None:
             return f"プロセスが終了（終了コード {server.returncode}）"
         try:
-            with urllib.request.urlopen(url, timeout=2) as response:
-                return response.status
-        except urllib.error.HTTPError as exc:
-            status = exc.code  # 503 = モデル起動中
-        except (OSError, urllib.error.URLError):
-            pass
+            status, _ = probe_server(server, url, timeout=2)
+            if status == 200:
+                return status
+        except OSError as exc:
+            status = str(exc)
         time.sleep(0.5)
     return f"{READY_TIMEOUT_S}秒以内に 200 にならず（最後: {status}）"
 

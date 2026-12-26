@@ -11,15 +11,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 import wave
 from pathlib import Path
 
@@ -29,16 +27,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.build_package import copy_code, plan_bundle, write_distribution_config  # noqa: E402
+from scripts.build_package import (  # noqa: E402
+    copy_code, owned_server_port, plan_bundle, probe_server, server_ports, write_distribution_config,
+)
 from scripts.evaluation_outputs import check_output_paths  # noqa: E402
 from server.config import load_config  # noqa: E402
 from server.network import list_addresses  # noqa: E402
-
-
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 def _advertise_ip() -> str:
@@ -73,34 +67,36 @@ def _wait_ready(base_url: str, proc: subprocess.Popen[bytes], timeout_s: float) 
         if proc.poll() is not None:
             raise RuntimeError(f"サーバーが準備完了前に終了しました（exit={proc.returncode}）")
         try:
-            with urllib.request.urlopen(f"{base_url}/ready", timeout=3) as resp:
-                if resp.status == 200:
-                    return json.loads(resp.read().decode("utf-8"))
-                last_status = resp.status
-        except urllib.error.HTTPError as exc:
-            last_status = exc.code
-        except (OSError, urllib.error.URLError) as exc:
+            last_status, body = probe_server(proc, f"{base_url}/ready", timeout=3)
+            if last_status == 200:
+                return json.loads(body)
+        except OSError as exc:
             last_status = str(exc)
         time.sleep(0.5)
     raise TimeoutError(f"{timeout_s:.0f}秒以内に /ready が 200 になりませんでした（最後: {last_status}）")
 
 
-async def _run_live_ws_smoke(base_http: str, wav_path: Path, timeout_s: float = 90.0) -> dict:
+async def _run_live_ws_smoke(
+    base_http: str, wav_path: Path, proc: subprocess.Popen[bytes], timeout_s: float = 90.0,
+) -> dict:
     import websockets
 
-    with urllib.request.urlopen(f"{base_http}/api/teacher-info", timeout=5) as resp:
-        teacher_info = json.loads(resp.read().decode("utf-8"))
+    status, body = probe_server(proc, f"{base_http}/api/teacher-info", timeout=5)
+    if status != 200:
+        raise RuntimeError(f"先生の参加情報を取得できません（HTTP {status}）")
+    teacher_info = json.loads(body)
     teacher_code = teacher_info["teacher_code"]
     ws_url = base_http.replace("http://", "ws://") + "/ws"
 
     pcm = _read_wav_pcm16(wav_path) + bytes(16000 * 2 * 2)  # 末尾に 2 秒の無音を追加して Turn 確定
     packet = 3200  # 100ms @ 16kHz PCM16
 
-    async with (
-        websockets.connect(ws_url, open_timeout=10) as teacher_ws,
-        websockets.connect(ws_url, open_timeout=10) as en_ws,
-        websockets.connect(ws_url, open_timeout=10) as zh_ws,
-    ):
+    def connect():
+        owned_server_port(proc, ws_url)
+        options = {"proxy": None} if "proxy" in inspect.signature(websockets.connect).parameters else {}
+        return websockets.connect(ws_url, open_timeout=10, **options)
+
+    async with connect() as teacher_ws, connect() as en_ws, connect() as zh_ws:
         await teacher_ws.send(json.dumps({"type": "join", "role": "teacher", "code": teacher_code}))
         teacher_joined = json.loads(await asyncio.wait_for(teacher_ws.recv(), timeout=10))
         if teacher_joined.get("type") != "joined":
@@ -207,7 +203,7 @@ def run_smoke(
         if not (app / "config.yaml").is_file() or not (app / "server" / "main.py").is_file():
             raise FileNotFoundError(f"app 領域の構成が不完全です: {app}")
 
-        http_port, https_port = _free_port(), _free_port()
+        http_port, https_port = server_ports()
         override = data / "config.yaml"
         existing_override = override.read_text(encoding="utf-8") if override.is_file() else ""
         override.write_text(
@@ -246,7 +242,7 @@ def run_smoke(
             try:
                 base_http = f"http://127.0.0.1:{http_port}"
                 ready_body = _wait_ready(base_http, proc, ready_timeout_s)
-                live = asyncio.run(_run_live_ws_smoke(base_http, wav_path))
+                live = asyncio.run(_run_live_ws_smoke(base_http, wav_path, proc))
             except Exception as exc:
                 log_file.flush()
                 tail = log_path.read_text(encoding="utf-8", errors="replace")[-3000:]
