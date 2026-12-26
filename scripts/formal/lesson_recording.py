@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import time
 from unittest.mock import patch
 
@@ -22,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--depth", type=int, default=4, choices=range(0, 7))
-parser.add_argument("--suite", choices=("all", "commands", "pending", "save", "publication", "append"), default="all")
+parser.add_argument("--suite", choices=("all", "commands", "pending", "save", "publication", "append", "ending"),
+                    default="all")
 parser.add_argument("--json", type=Path)
 parser.add_argument("--source-root", type=Path, default=ROOT)
 parser.add_argument("--mutation-check", action="store_true")
@@ -68,17 +70,18 @@ class ControlledExecutor(Executor):
 
 
 class Classroom:
-    def __init__(self, directory, *, asr_executor=None):
+    def __init__(self, directory, *, asr_executor=None, mt_executor=None, recording_wait_s=30):
         config = AppConfig(vad=VadConfig(engine="energy", threshold=300))
         config.recording = RecordingConfig(default_on=True, out_dir=str(directory))
         config.turn.strategy = "simple"
         config.limits.asr_timeout_s = 90
         self.pipeline = Pipeline(
-            Roster(), config, FakeASREngine(), FakeTranslationEngine(["en"]),
+            Roster(), config, FakeASREngine(), FakeTranslationEngine(config.language_codes),
             asr_runner=InferenceRunner(asr_executor, name="asr"),
+            mt_runner=InferenceRunner(mt_executor, name="mt"),
         )
         self.pipeline._tasks = [asyncio.create_task(self.pipeline._asr_worker())]
-        self.lesson = Lesson(self.pipeline, config, join_code="1234")
+        self.lesson = Lesson(self.pipeline, config, join_code="1234", recording_wait_s=recording_wait_s)
         self.directory = directory
         self.state = "idle"
         self.recording = True
@@ -366,8 +369,106 @@ async def append_case(parent, order):
             await room.close()
 
 
+class Student:
+    def __init__(self):
+        self.captions = []
+
+    async def send_json(self, data):
+        if data["type"] == "caption":
+            self.captions.append([data["seq"], data["ja"], data["lang"], data["text"]])
+
+    async def close(self, code=1000):
+        pass
+
+
+async def ending_case(parent, action, lang):
+    with tempfile.TemporaryDirectory(dir=parent) as directory:
+        asr, mt = ControlledExecutor(), ControlledExecutor()
+        room = Classroom(Path(directory), asr_executor=asr, mt_executor=mt, recording_wait_s=0.05)
+        lesson, pipeline = room.lesson, room.pipeline
+        pipeline.captions.start()
+        socket = Student()
+        client = await pipeline.roster.add(socket, "student", lang)
+        target = "zh" if lang == "en" else "en"
+        room.trace.extend([action, lang])
+        try:
+            await room.control("start")
+            await room.speak()
+            await settle(lambda: mt.pending, pipeline)
+            mt.complete()
+            await settle(lambda: len(socket.captions) == 1, pipeline)
+            if action == "shutdown":
+                for value in (1000, 2000):
+                    pcm = np.concatenate((np.full(6400, value, dtype=np.int16), np.zeros(19200, dtype=np.int16)))
+                    await pipeline.feed_audio(pcm.tobytes())
+                await settle(lambda: asr.pending, pipeline)
+                writing, release = Event(), Event()
+                original = lesson._recorder._write_markdown
+
+                def hold(*args, **kwargs):
+                    writing.set()
+                    if not release.wait(5):
+                        raise RuntimeError("provisional save was never released")
+                    return original(*args, **kwargs)
+
+                with patch.object(lesson._recorder, "_write_markdown", hold):
+                    stopping = asyncio.create_task(lesson.shutdown())
+                    try:
+                        await settle(writing.is_set, pipeline)
+                        asr.complete()
+                        await settle(lambda: mt.pending and asr.pending, pipeline)
+                        mt.complete()
+                        await settle(lambda: len(socket.captions) == 2, pipeline)
+                    finally:
+                        release.set()
+                        await asyncio.wait_for(stopping, 5)
+            else:
+                await lesson.set_lang(client, target)
+                await settle(lambda: mt.pending, pipeline)
+                await room.control("end")
+                if action == "cancel":
+                    await lesson.leave(client)
+                else:
+                    mt.complete()
+                    await settle(lambda: len(socket.captions) == 2, pipeline)
+                await room.control("start")
+                if lesson.state != "live":
+                    return Violation("switch_restart", room.trace, [["live"]], [[lesson.state]])
+            expected_keys = [[1, lang]]
+            if action != "cancel":
+                expected_keys.append([2, lang] if action == "shutdown" else [1, target])
+            delivered = [[seq, code] for seq, _, code, _ in socket.captions]
+            if delivered != expected_keys:
+                return Violation("ending_delivery", room.trace, expected_keys, delivered)
+            path, = room.directory.rglob("transcript.jsonl")
+            expected = sorted(socket.captions)
+            actual = sorted([row["seq"], row["ja"], code, tr["text"]]
+                            for row in load_jsonl_entries(path) for code, tr in row["translations"].items())
+            if actual != expected:
+                return Violation("ending_translations", room.trace, expected, actual)
+            for seq, ja, code, text in expected:
+                for suffix, value in (("ja", ja), (code, text)):
+                    document = path.with_name(f"transcript.{suffix}.md")
+                    if not document.exists() or value not in document.read_text("utf-8"):
+                        return Violation("ending_markdown", room.trace, [[seq, suffix, value]], [])
+        finally:
+            await room.close()
+
+
 def mutation_check(parent):
     mutations = {
+        "skip_recorded_switch": (
+            "await self.pipeline.captions.finish_recorded_switches(self._recorder.is_recorded)",
+            "pass",
+            "ending",
+            "ending_translations",
+        ),
+        "skip_shutdown_rewrite": (
+            "            if self._recording_changed:",
+            "            if False:",
+            "ending",
+            "ending_markdown",
+        ),
         "lose_late_translation": (
             "if not recorder.is_recorded(utterance.seq):",
             "if not self.recording or not recorder.is_recorded(utterance.seq):",
@@ -387,8 +488,8 @@ def mutation_check(parent):
             "unsaved recording accepted",
         ),
         "seal_provisional_recording": (
-            "            await self._write_recording(final=False)",
-            "            await self._write_recording(final=True)",
+            "            await self._write_recording(final=False)\n            raise",
+            "            await self._write_recording(final=True)\n            raise",
             "pending",
             "recording_ownership",
         ),
@@ -416,20 +517,29 @@ def mutation_check(parent):
             if source.count(before) != 1:
                 raise RuntimeError(f"mutation anchor changed: {name}; review the real code")
             product.write_text(source.replace(before, after), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), "--source-root", str(scratch), "--suite", suite, "--depth", "4"],
-                capture_output=True, text=True, encoding="utf-8", timeout=120,
-            )
+            command = [sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()),
+                       "--source-root", str(scratch), "--suite", suite, "--depth", "4"]
+            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=120)
             detected = result.returncode == 1 and diagnostic in result.stdout + result.stderr
-            results.append({"mutation": name, "detected": detected})
             if not detected:
                 raise RuntimeError(f"mutation escaped or harness failed: {name}\n{result.stdout}\n{result.stderr}")
+            product.write_text(source, encoding="utf-8")
+            restored = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=120)
+            if restored.returncode or json.loads(restored.stdout)["status"] != "PASS":
+                raise RuntimeError(f"restored control failed: {name}\n{restored.stdout}\n{restored.stderr}")
+            results.append({"mutation": name, "detected": detected, "restored": "PASS"})
     return results
 
 
 async def explore(parent):
     failures = []
     counts = Counter()
+    if args.suite in ("all", "ending"):
+        for action, lang in itertools.product(("switch", "cancel", "shutdown"), ("en", "zh")):
+            result = await asyncio.wait_for(ending_case(parent, action, lang), 10)
+            counts["ending"] += 1
+            if result:
+                failures.append(asdict(result))
     if args.suite in ("all", "append"):
         for order in itertools.permutations(("en", "zh")):
             result = await append_case(parent, order)
@@ -481,6 +591,7 @@ def main():
         "python": sys.version.split()[0],
         "pending_asr_timeout_s": 90,
         "drain_timeout_s": 30,
+        "ending_recording_wait_s": 0.05,
     }
     report["status"] = "FAIL" if report["violations"] else "PASS"
     report["sync_commit"] = SYNC_COMMIT

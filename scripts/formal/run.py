@@ -231,6 +231,9 @@ CHECKS: tuple[FormalCheck, ...] = (
         targets=(
             "server/lesson.py",
             "server/pipeline.py",
+            "server/roster.py",
+            "server/delivery.py",
+            "server/mt/fake_engine.py",
             "server/recorder.py",
             "server/recording_files.py",
             "server/recording_windows.py",

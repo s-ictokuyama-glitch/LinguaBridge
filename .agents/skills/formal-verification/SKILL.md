@@ -24,8 +24,14 @@ description: LinguaBridge の変更に対応する有界検証を選び、反例
 .venv/Scripts/python.exe -m pytest -q tests/unit/test_inference_process.py tests/integration/test_serving.py
 ```
 
-- [推論起動](../../../scripts/formal/inference_startup_baseline.json) は準備待ちの60列と実プロセス8条件を確認する。[子プロセスの再準備](../../../server/inference_process.py) では、終了した子の回収後やアイドル解放後に再起動を始める要求に残り時間があれば、準備中はその残り時間を保つ。初回の準備や待ち行列には同じ猶予を仮定しない。未解放の warmup では、`slow_recovery` を記録した子が発話3・4を処理し、英中両方に字幕が届くことを確認する。要求1秒・準備5秒は検証用の条件。5種類の破壊のうち `charge_recovery_to_request` で発話3が欠け、復元後は通ることを確認する。
+- [推論起動](../../../scripts/formal/inference_startup.py) は暗黙の起動待ち60列、明示した初回準備2列、実プロセスの復旧8条件を確認する。[子プロセスの再準備](../../../server/inference_process.py) 中と明示した初回 warmup 中は先頭要求の実行時間を保ち、暗黙の初回起動や通常の待ち行列には同じ猶予を設けない。準備を0.45秒保留した後も0.3秒の要求が通り、実行中の停止には期限が効くことを調べる。復旧では要求1秒・準備5秒で発話3・4の英中字幕を照合する。6種類の破壊のうち `charge_explicit_startup_to_request` は先頭訳、`charge_recovery_to_request` は発話3の欠落を検出し、復元後は通ることを確認する。[旧同期点の実測](../../../scripts/formal/inference_startup_baseline.json) と現在の検査範囲を区別する。
 - [先生再参加](../../../scripts/formal/teacher_page_rejoin_baseline.json) は10条件、4破壊と復元を確認する。切断と停止が重なる順序は上の `test_shutdown_preserves_peer_close_and_closes_open_websocket` が固定する。切断中の接続は1000を保ち、別の接続は1012で閉じる。再読み込みは実モデルでも `teacher_page_rejoin.py --real --case reload live running` と `reload paused running` を試す。
+
+## 先生の送信待ちと授業終了時の記録
+
+`scripts/formal/run.py --name client-delivery lesson-recording --run` で実行する。送信容量2〜4の全ての任意通知の並びで、最古の任意通知だけを間引き、確定通知を順に送ることを調べる。必須通知だけで溢れた場合は1013で切断する。
+
+記録の `--suite ending` は英中各言語で切替完了、切替取消、暫定保存中の停止の6条件を調べる。認識・翻訳の完了順を制御し、0.05秒の記録待ちの後、受信した字幕を JSONL と Markdown に照合する。実機のファイルシステムや長時間の負荷は別途検査する。これらの破壊検査は一時コピーで行い、同じ検査を復元後に再実行する。
 
 ## 音声と字幕の境界
 

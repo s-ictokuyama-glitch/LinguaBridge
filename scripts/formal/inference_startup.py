@@ -79,6 +79,8 @@ class Engine:
 
     def translate(self, text, lang):
         record(self.directory, "translate", [text, lang])
+        if text == "hold-after-ready":
+            block(self.directory, "operation")
         if text == "授業の発話1です。" and lang == "en":
             self.maybe_hang(1)
         return f"{lang}:{text}"
@@ -197,6 +199,45 @@ async def bounded_case(directory, phase, operations, terminal):
     return observation
 
 
+async def explicit_startup_case(directory, phase):
+    from server.inference import InferenceSucceeded, InferenceTimedOut
+    from server.inference_process import ProcessInferenceRunner
+
+    engine = Engine(directory, phase, "always")
+    runner = ProcessInferenceRunner(engine, partial(make_engine, directory, phase, "always"),
+                                    startup_timeout_s=STARTUP_TIMEOUT, name="explicit-startup")
+    trace = [f"explicit warmup held at {phase}", "submit first translation", "hold beyond request budget"]
+    observation = dict(phase=phase, operations=["explicit_warmup", "translate"], terminal="release")
+    warmup = asyncio.create_task(runner.run(engine.warmup, timeout=None))
+    first = None
+    try:
+        await observe((directory / "startup").exists)
+        first = asyncio.create_task(runner.run(partial(engine.translate, "first", "en"), timeout=0.3))
+        await asyncio.sleep(0.45)
+        (directory / "release-startup").touch()
+        ready, result = await asyncio.wait_for(asyncio.gather(warmup, first), STARTUP_TIMEOUT)
+        actual = getattr(result, "value", type(result).__name__)
+        require(isinstance(ready, InferenceSucceeded) and isinstance(result, InferenceSucceeded)
+                and actual == "en:first", "first_request_budget", "en:first", actual, trace)
+        trace.append("stall inference after readiness")
+        result = await asyncio.wait_for(
+            runner.run(partial(engine.translate, "hold-after-ready", "en"), timeout=0.3), STARTUP_TIMEOUT)
+        require((directory / "operation").exists() and isinstance(result, InferenceTimedOut),
+                "running_request_deadline", "InferenceTimedOut after dispatch", type(result).__name__, trace)
+        observation["status"] = "PASS"
+    except Violation as error:
+        observation.update(status="FAIL", violation=error.detail)
+    finally:
+        (directory / "release-startup").touch()
+        (directory / "release-operation").touch()
+        tasks = [task for task in (warmup, first) if task is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await emergency_cleanup(runner)
+    return observation
+
+
 async def bounded(directory, single=False):
     cases = []
     schedules = [()] if single else [word for length in range(4)
@@ -205,8 +246,13 @@ async def bounded(directory, single=False):
         destination = directory / str(index)
         destination.mkdir()
         cases.append(await bounded_case(destination, phase, operations, terminal))
+    for phase in PHASES:
+        destination = directory / f"explicit-{phase}"
+        destination.mkdir()
+        cases.append(await explicit_startup_case(destination, phase))
     return dict(status="FAIL" if any(c["status"] == "FAIL" for c in cases) else "PASS",
                 cases=len(cases), violations=[c for c in cases if c["status"] == "FAIL"],
+                explicit_warmup_cases=len(PHASES),
                 operations=OPERATIONS, max_length=0 if single else 3, phases=PHASES,
                 terminals=["release", "close"])
 
@@ -387,6 +433,8 @@ def child_run(source_root, suite, *, kind="asr", phase="warmup", release=False, 
 
 
 MUTATIONS = (
+    ("charge_explicit_startup_to_request", "first_request_budget",
+     "generation.explicit_warmup = True", "generation.explicit_warmup = False"),
     ("cancel_shared_startup", "startup_waiter_isolation",
      "await asyncio.shield(generation.startup)", "await generation.startup"),
     ("wrong_resumed_translation", "startup_resumption",
