@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
+const { isDeepStrictEqual } = require("node:util");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 
@@ -148,8 +149,8 @@ async function page(source, initial) {
   let bootstrapping = true;
   const saved = new Map([["lb_mic_device_id", "mic-a"]]);
   const sent = [];
-  const defer = (kind, device) => new Promise((resolve, reject) => {
-    calls.push({ kind, device, resolve, reject, pending: true });
+  const defer = (kind, device, audio) => new Promise((resolve, reject) => {
+    calls.push({ kind, device, audio, resolve, reject, pending: true });
   });
   const context = { state: initial.context,
     resume() {
@@ -159,7 +160,15 @@ async function page(source, initial) {
     audioWorklet: { addModule: async () => {} },
     createGain() { return { gain: {}, connect() {} }; },
     createMediaStreamSource(input) {
-      return { connect() { connected.add(input); }, disconnect() { connected.delete(input); } };
+      const outputs = new Set();
+      return {
+        connect(node) { outputs.add(node); connected.add(input); },
+        disconnect(node) {
+          if (node) outputs.delete(node);
+          else outputs.clear();
+          if (!outputs.size) connected.delete(input);
+        },
+      };
     },
   };
   class Socket extends Events {
@@ -176,6 +185,7 @@ async function page(source, initial) {
     }
   }
   const sandbox = {
+    initialSession: initial.session || "paused",
     document: { body: { dataset: {} }, getElementById(id) {
       if (!elements.has(id)) elements.set(id, element());
       return elements.get(id);
@@ -185,17 +195,20 @@ async function page(source, initial) {
       enumerateDevices: async () => ["mic-a", "mic-b"].map((deviceId) => ({
         kind: "audioinput", deviceId, label: deviceId })),
       getUserMedia: ({ audio }) => bootstrapping ? Promise.resolve(streams[0])
-        : defer("gum", audio.deviceId?.exact || ""),
+        : defer("gum", audio.deviceId?.exact || "", audio),
       addEventListener() {},
     } },
     localStorage: { getItem: (key) => saved.get(key) || null,
-      setItem: (key, value) => saved.set(key, value) },
+      setItem(key, value) {
+        if (!bootstrapping && initial.blocked) throw new Error("storage denied");
+        saved.set(key, value);
+      } },
     WebSocket: Socket, Option: function() {}, QRCode: function() {},
     AbortSignal: { timeout: () => ({}) }, setTimeout() {},
     fetch: async () => ({ ok: true, json: async () => ({
       teacher_code: "654321", code: "123456", join_url: "http://teacher.test/" }) }),
     window: { AudioContext: function() { return context; } },
-    AudioWorkletNode: class { port = {}; connect() {} },
+    AudioWorkletNode: class { port = { postMessage() {}, close() {} }; connect() {} disconnect() {} },
   };
   vm.createContext(sandbox);
   if (!/init\(\);\s*$/.test(source)) throw new Error("teacher init entry changed");
@@ -204,13 +217,22 @@ async function page(source, initial) {
   await tick();
   await vm.runInContext("microphone.ensureReady()", sandbox);
   bootstrapping = false;
-  vm.runInContext('state.joined = true; applySessionState("paused");', sandbox);
+  vm.runInContext("state.joined = true; applySessionState(initialSession);", sandbox);
   return { calls, streams, connected, saved, sent, elements,
     async apply(event) {
-      if (event.kind === "start" || event.kind === "select") {
-        const target = elements.get(event.kind === "start" ? "start-btn" : "mic-select");
-        if (target.disabled) throw new Violation("controls_available", "enabled control", event);
+      if (event.kind === "end") {
+        vm.runInContext('applySessionState("ended")', sandbox);
+      } else if (event.kind === "unplug") {
+        const track = streams[0].getAudioTracks()[0];
+        track.stop();
+        track.onended();
+      } else if (event.kind !== "complete") {
+        const target = elements.get({ start: "start-btn", select: "mic-select", preset: "mic-preset" }[event.kind]);
+        if (target.disabled) {
+          throw new Violation(initial.session ? "choice_controls" : "controls_available", "enabled control", event);
+        }
         if (event.kind === "select") target.value = event.device;
+        if (event.kind === "preset") target.value = event.preset;
         target.emit(event.kind === "start" ? "click" : "change");
       } else {
         const call = calls[event.call];
@@ -267,14 +289,103 @@ function compare(actual, expected) {
 function eventText(event) {
   if (event.kind === "start") return "click_start";
   if (event.kind === "select") return `select:${event.device || "default"}`;
+  if (event.kind === "preset") return `preset:${event.preset}`;
+  if (event.kind !== "complete") return event.kind;
   return `complete:${event.call}:${event.ok ? "resolve" : "reject"}`;
 }
 
+// python scripts/formal/run.py --name teacher-microphone --run
+// 機器一覧は固定し、各操作の後にマイクロタスクを消化する。抜去は旧トラックの ended のみ。
+// 時限間は保存の可否にかかわらず次の取得と resume が成功すると仮定する。
+// 配信中・一時停止中は取得2件の保留中に終了通知か抜去が最大1回。
+// 実機の音声、devicechange、通信切断は対象外。
+function* choiceTraces() {
+  const initial = { live: true, context: "running" };
+  const complete = (call, ok) => ({ kind: "complete", call, ok });
+  for (const device of ["mic-b", ""]) for (const deviceFirst of [true, false]) {
+    const choices = [{ kind: "select", device }, { kind: "preset", preset: "lavalier" }];
+    if (!deviceFirst) choices.reverse();
+    for (const blocked of [true, false]) {
+      yield { initial: { ...initial, session: "ended", blocked },
+        trace: [...choices, { kind: "start" }, complete(0, true), complete(1, true)] };
+    }
+    for (const session of ["live", "paused"]) for (const interruption of [null, "end", "unplug"]) {
+      const prefix = interruption ? [...choices, { kind: interruption }] : choices;
+      for (const first of [true, false]) for (const last of [true, false]) {
+        const a = complete(0, first), b = complete(1, last);
+        yield { initial: { ...initial, session }, trace: [...prefix, a, b] };
+        yield { initial: { ...initial, session }, trace: [...prefix, b, a] };
+      }
+    }
+  }
+}
+
+async function replayChoices(actual, initial, trace, steps) {
+  const between = initial.session === "ended";
+  const previous = ["mic-a", "classroom"];
+  let selected = previous, committed = previous;
+  let connected = between ? [] : ["old"], live = connected;
+  let ended = false;
+  const requests = [];
+  const select = actual.elements.get("mic-select");
+  const preset = actual.elements.get("mic-preset");
+  function expect(property, wanted, observed) {
+    requireProperty(isDeepStrictEqual(wanted, observed), property, wanted, observed);
+  }
+  for (const event of trace) {
+    steps.push(eventText(event));
+    await actual.apply(event);
+    if (event.kind === "select" || event.kind === "preset") {
+      selected = [event.device ?? selected[0], event.preset ?? selected[1]];
+      if (between) committed = selected;
+      else requests.push(selected);
+    } else if (event.kind === "start") {
+      requests.push(selected);
+    } else if (event.kind === "end") {
+      ended = true;
+      selected = committed;
+      connected = live = [];
+    } else if (event.kind === "unplug") {
+      live = [];
+    } else if (between) {
+      live = ["call-0"];
+      if (event.call === 0) requests.push("resume");
+      else connected = live;
+    } else if (!ended && event.call === 1) {
+      if (event.ok) {
+        committed = selected;
+        connected = live = ["call-1"];
+      } else selected = committed;
+    }
+    const wanted = requests.map((pair) => pair === "resume" ? pair :
+      { device: pair[0], noiseSuppression: pair[1] === "classroom", autoGainControl: pair[1] === "classroom" });
+    const observed = actual.calls.map(({ kind, device, audio }) => kind === "resume" ? kind :
+      { device, noiseSuppression: audio.noiseSuppression, autoGainControl: audio.autoGainControl });
+    expect(between ? "next_lesson_input" : "choice_request", wanted, observed);
+    expect("choice_display", selected, [select.value, preset.value]);
+    expect("choice_saved", initial.blocked ? previous : committed,
+      [actual.saved.get("lb_mic_device_id"), actual.saved.get("lb_mic_preset") || "classroom"]);
+    expect("choice_connection", connected, [...actual.connected].map((s) => s.identity));
+    expect("choice_tracks", live, actual.streams.filter((s) =>
+      s.getAudioTracks()[0].readyState === "live").map((s) => s.identity));
+    if (between) {
+      const opening = requests.length > 0 && !connected.length;
+      expect("choice_controls", [opening, opening], [select.disabled, preset.disabled]);
+      expect("next_lesson_start", connected.length ? [{ context: "running",
+        inputs: [{ identity: "call-0", device: selected[0] }] }] : [], actual.sent);
+    }
+  }
+}
+
 async function replay(source, initial, trace) {
-  const expected = new Contract(initial);
   const actual = await page(source, initial);
   const steps = [];
   try {
+    if (initial.session) {
+      await replayChoices(actual, initial, trace, steps);
+      return {};
+    }
+    const expected = new Contract(initial);
     compare(actual, expected);
     for (const event of trace) {
       steps.push(eventText(event));
@@ -291,8 +402,8 @@ async function replay(source, initial, trace) {
 
 async function check(source, stopProperty = null) {
   const result = { status: "PASS", candidates: 0, illegal: 0, legal: 0,
-    passed: 0, failed: 0, settled_prefixes: 0, violations: [] };
-  const queue = [];
+    passed: 0, failed: 0, settled_prefixes: 0, choice_traces: 0, violations: [] };
+  const queue = [...choiceTraces()];
   for (const live of [true, false]) for (const context of ["running", "suspended"]) {
     queue.push({ initial: { live, context }, trace: [] });
   }
@@ -301,6 +412,7 @@ async function check(source, stopProperty = null) {
     queue[cursor] = null;
     result.candidates++;
     result.legal++;
+    if (initial.session) result.choice_traces++;
     const outcome = await replay(source, initial, trace);
     if (outcome.violation) {
       result.failed++;
@@ -312,6 +424,7 @@ async function check(source, stopProperty = null) {
       continue;
     }
     result.passed++;
+    if (initial.session) { result.settled_prefixes++; continue; }
     const contract = outcome.expected;
     if (!contract.calls.some((call) => call.pending)) result.settled_prefixes++;
     for (const event of contract.candidates()) {
@@ -343,6 +456,21 @@ const MUTATIONS = [
     to: 'showMicNotice("");' },
   { name: "resume_control_disabled", property: "controls_available",
     from: "el.startBtn.disabled = ", to: "el.startBtn.disabled = true || " },
+  { name: "next_lesson_uses_saved_device", property: "next_lesson_input",
+    from: 'const initial = requestMic("recover", micDeviceId);',
+    to: 'const initial = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");' },
+  { name: "opening_preset_unlocked", property: "choice_controls",
+    from: "if (micPreset) micPreset.disabled = true;", to: "" },
+  { name: "preset_forgets_pending_device", property: "choice_request",
+    from: "micRequest?.result === null ? micRequest.deviceId : micDeviceId", to: "micDeviceId" },
+  { name: "device_forgets_pending_preset", property: "choice_request",
+    from: "micRequest?.result === null ? micRequest.presetKey : micPresetKey", to: "micPresetKey" },
+  { name: "unplug_reopens_previous_device", property: "choice_request",
+    from: 'micRequest?.result === null ? micRequest : requestMic("recover", micDeviceId)',
+    to: 'requestMic("recover", micDeviceId)' },
+  { name: "end_displays_pending_device", property: "choice_display",
+    from: "if (micRequest?.result === null) {\n      micSelect.value = micDeviceId;",
+    to: "if (micRequest?.result === null) {" },
 ];
 
 async function mutations(source, baseline) {
@@ -395,6 +523,8 @@ async function main() {
     source_sha256: crypto.createHash("sha256").update(source).digest("hex"),
     bounds: { initial_states: 4, selections: 2, starts: 1,
       selection_devices: DEVICES,
+      choice_traces: "機器と集音モードを両順で変更。時限間は保存可否の両方で開始成功。" +
+        "配信中・一時停止中は終了通知、旧機器の抜去、介入なしの各場合で取得2件の全成否・完了順",
       completions: "every success/failure order of pending getUserMedia/resume promises" }, bounded };
   if (options.mutation) {
     report.mutations = await mutations(source, bounded);
