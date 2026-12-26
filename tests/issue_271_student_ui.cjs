@@ -358,6 +358,11 @@ test("late final captions extend the visible window without rescanning every ret
 
   const cards = h.getEl("cards");
   let reads = 0;
+  let heightReads = 0;
+  const height = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(cards), "scrollHeight").get;
+  Object.defineProperty(cards, "scrollHeight", {
+    get() { heightReads++; return height.call(cards); },
+  });
   for (const card of cards.children) {
     const data = card.dataset;
     Object.defineProperty(card, "dataset", { get() { reads++; return data; } });
@@ -368,6 +373,9 @@ test("late final captions extend the visible window without rescanning every ret
     assert.equal(cards.children.length, 91); // 古い履歴を読み込むボタンと字幕90件
   }
   assert.ok(reads < 90, `retained cards read ${reads} times for 8 new captions`);
+  h.flushRaf();
+  assert.equal(heightReads, 1, "scroll once per frame after the final captions");
+  assert.equal(cards.scrollTop, height.call(cards));
   assert.equal(cards.children[1].dataset.seq, "9");
   assert.equal(cards.children[0].id, "load-older-btn");
   assert.ok(cards.children.at(-1).classList.contains("latest"));
