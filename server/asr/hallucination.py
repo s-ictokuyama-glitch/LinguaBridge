@@ -81,13 +81,14 @@ def _has_distinct_short_items(text: str, norm: str) -> bool:
     items = [part.lower() for part in _STRIP_PATTERN.split(text) if part]
     if len(set(items)) < 3:
         return False
-    # 音の途中で区切られた反復は残さない。漢数字は区切りごとに独立した解答になる。
-    if any(len(item) % width for item in items) and not all(_KANJI_NUMBER.fullmatch(item) for item in items):
-        return False
-    if len(items) % 2 == 0 and items == items[::-1]:
-        items.pop(len(items) // 2)
-    if any(a == b for a, b in pairwise(items)):
-        return False
+    # 漢数字は同じ解答が続いても一問ずつ数える。音列だけは折り返しの重複を一拍にまとめる。
+    if not all(_KANJI_NUMBER.fullmatch(item) for item in items):
+        if any(len(item) % width for item in items):
+            return False
+        if len(items) % 2 == 0 and items == items[::-1]:
+            items.pop(len(items) // 2)
+        if any(a == b for a, b in pairwise(items)):
+            return False
     # 同じ項目列が2周以上あれば、区切りを含む前半が1周期後にも現れる。
     # その分ずらして末尾まで一致すれば、最後の周が途中でもループとする。
     grouped = "、" + "、".join(items) + "、"
