@@ -40,8 +40,9 @@ def caption(seq: int, delay_ms: int = 123) -> dict:
 
 
 class Socket:
-    def __init__(self, messages: list[str | bytes | dict]):
+    def __init__(self, messages: list[str | bytes | dict], *, stop: asyncio.Event | None = None):
         self.messages = iter(messages)
+        self.stop = stop
         self.sent: list[tuple[dict | bytes, int]] = []
         self.received = 0
 
@@ -61,6 +62,8 @@ class Socket:
         try:
             message = next(self.messages)
         except StopIteration:
+            if self.stop is not None:
+                self.stop.set()
             raise StopAsyncIteration
         self.received += 1
         return json.dumps(message) if isinstance(message, dict) else message
@@ -264,20 +267,51 @@ def test_replay_report_needs_every_translation(tmp_path, monkeypatch, lesson, un
         assert report["errors"]
 
 
+def receive_captions(monkeypatch, results, *messages, sid="s1", seq_head=0):
+    results.stop.clear()
+    joined = {**JOINED, "seq_head": seq_head}
+    connect_sockets(monkeypatch, Socket([joined, *messages], stop=results.stop))
+    asyncio.run(run_student(8100, "1234", "en", results, sid))
+
+
 def test_untranslated_delivery_does_not_measure_translation_latency(monkeypatch) -> None:
     fallback = {**caption(1), "text": "こんにちは", "untranslated": True}
-    connect_sockets(monkeypatch, Socket([
-        JOINED, fallback, {"type": "join_rejected", "reason": "full"},
-    ]))
     results = Results(audio_started_at=1.0)
-
-    asyncio.run(run_student(8100, "1234", "en", results, "s1"))
+    receive_captions(monkeypatch, results, fallback)
 
     assert results.student_seqs == {"s1": {1}}
     assert results.captions == {}
     assert results.first_caption_s is None
     assert results.lat_samples == []
     assert results.untranslated_by_lang == {"en": 1}
+
+
+@pytest.mark.parametrize("invalid", [
+    {**caption(2), "lang": "zh"},
+    {**caption(2), "text": " "},
+    caption(2, delay_ms=-1),
+    caption(1),
+])
+def test_student_rejects_invalid_or_duplicate_live_captions(monkeypatch, invalid):
+    results = Results(audio_started_at=1.0)
+    receive_captions(monkeypatch, results, caption(1), invalid)
+    assert results.errors
+    assert results.student_seqs == {"s1": {1}}
+    assert results.captions == {(1, "en"): 123}
+
+
+def test_recovered_captions_restore_delivery_without_zeroing_live_latency(monkeypatch):
+    results = Results(audio_started_at=1.0)
+    receive_captions(monkeypatch, results, caption(1, delay_ms=0), seq_head=1)
+    assert results.student_seqs == {"s1": {1}}
+    assert results.captions == {}
+    assert results.first_caption_s is None
+
+    receive_captions(monkeypatch, results, caption(1), sid="s2")
+    receive_captions(monkeypatch, results, caption(1), sid="s3")
+    assert results.captions == {(1, "en"): 123}
+    assert len(results.lat_samples) == 1
+    assert results.errors == []
 
 
 def test_student_records_captions_and_rejoins_with_highest_seq(monkeypatch) -> None:
