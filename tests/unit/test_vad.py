@@ -726,6 +726,29 @@ def test_short_syllables_across_a_split_keep_their_audio_and_end_time(prefix: st
     assert segments[-1].t_end == pytest.approx((len(frames) - 1) * 0.1)
 
 
+@pytest.mark.parametrize("gap", [1, 2, 4, 8, 14])
+@pytest.mark.parametrize("pre_roll_ms", [0, 240])
+@pytest.mark.parametrize("last", [[], [850] * 6], ids=["end-on-short", "followed-by-speech"])
+def test_short_syllables_after_the_limit_survive_subthreshold_gaps(gap, pre_roll_ms, last):
+    syllables = [810, 810] + ([0] * gap + [810, 810]) * 4
+    levels = [800] * 499 + [0] + syllables + last
+    probs = [level / 1000 for level in levels] + [0.0] * 32
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession(probs)), frame_ms=32, start_speech_ms=96,
+        pre_roll_ms=pre_roll_ms, max_utterance_s=16, force_silence_ms=1000,
+    )
+    pcm = np.repeat(levels + [0] * 32, 512).astype(np.int16)
+    events = feed_all(seg, pcm)
+    segments = [event for event in events if isinstance(event, Segment)]
+    actual = np.concatenate([s.pcm for s in segments])
+    np.testing.assert_array_equal(actual[actual != 0], pcm[pcm != 0])
+    assert [type(event) for event in events] == [Segment, Segment, TurnBoundary]
+    assert segments[0].forced
+    assert segments[1].t_end == pytest.approx(len(levels) * 0.032)
+    assert segments[1].vad_wait_ms == 16 * 32
+    assert seg.flush() is None
+
+
 def test_unrelated_short_sounds_do_not_open_a_new_segment():
     seg = VoiceSegmenter(EnergyVAD(300), start_speech_ms=300, max_utterance_s=16)
     noise = np.repeat([1000, 1000, 0] * 4, 1600).astype(np.int16)
