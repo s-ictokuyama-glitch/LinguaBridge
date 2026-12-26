@@ -12,7 +12,6 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import IO
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +34,18 @@ def _is_unsupported_fs_error(error: OSError) -> bool:
     return error.errno in _UNSUPPORTED_ERRNOS
 
 
-def _same_file(first: Path, second: Path) -> bool:
-    try:
-        return first.samefile(second)
-    except OSError:
-        return False
+def _check_identity(
+    path: Path, expected: os.stat_result | None, actual: os.stat_result | None = None,
+) -> None:
+    if actual is None:
+        try:
+            actual = path.lstat()
+        except FileNotFoundError:
+            if expected is None:
+                return
+            raise
+    if expected is None or not os.path.samestat(expected, actual):
+        raise OSError(f"授業記録の保存先が入れ替わっています: {path}")
 
 
 if sys.platform == "win32":
@@ -95,32 +101,55 @@ def _create_like(source: Path, stage: Path, created: Callable[[Path], None]) -> 
     return False
 
 
-def _link_or_copy(source: Path, destination: Path) -> None:
+def _link_or_copy(source: Path, destination: Path, created: Callable[[Path], None]) -> None:
     try:
         destination.hardlink_to(source)
     except OSError as error:
         if not _is_unsupported_fs_error(error):
             raise
-        # 退避・復元用のコピーは親ディレクトリごと片付ける。
-        _create_like(source, destination, lambda _: None)
+        _create_like(source, destination, created)
         shutil.copy2(source, destination)
+    else:
+        created(destination)
 
 
 class RecordingFiles:
     def __init__(self) -> None:
         self._last_line_end = 0
-        self._unused_files: set[Path] = set()
-        self._unused_dirs: set[Path] = set()
-        self._recovery: tuple[Path, dict[str, bool]] | None = None
+        self._owned: dict[Path, os.stat_result] = {}
+        self._unused_files: dict[Path, os.stat_result] = {}
+        self._unused_dirs: dict[Path, os.stat_result] = {}
+        self._recovery: tuple[Path, dict[str, os.stat_result]] | None = None
+
+    def bind(self, directory: Path) -> None:
+        self._owned[directory] = directory.lstat()
+
+    def has_file(self, path: Path) -> bool:
+        expected = self._owned.get(path)
+        _check_identity(path, expected)
+        return expected is not None
+
+    def _created(self, path: Path) -> None:
+        self._unused_files[path] = path.lstat()
 
     def append_line(self, path: Path, line: bytes) -> None:
-        stream: IO[bytes]
+        expected = self._owned.get(path)
+        flags = os.O_APPEND
+        if expected is None:
+            flags |= os.O_CREAT | os.O_EXCL
         try:
-            stream = path.open("a+b")
+            fd = os.open(path, flags | os.O_RDWR, 0o666)
+            mode = "a+b"
         except PermissionError:
-            stream = path.open("ab")
-        with stream:
-            size = stream.tell()
+            fd = os.open(path, flags | os.O_WRONLY, 0o666)
+            mode = "ab"
+        with os.fdopen(fd, mode) as stream:
+            actual = os.fstat(fd)
+            if expected is None:
+                self._owned[path] = actual
+            else:
+                _check_identity(path, expected, actual)
+            size = actual.st_size
             if size and stream.readable():
                 stream.seek(-1, os.SEEK_END)
                 missing_break = stream.read(1) != b"\n"
@@ -134,96 +163,119 @@ class RecordingFiles:
             self._last_line_end = stream.tell()
 
     def _cleanup(self) -> None:
-        for paths, remove in ((self._unused_files, Path.unlink), (self._unused_dirs, shutil.rmtree)):
-            for path in paths.copy():
+        for paths, remove in ((self._unused_files, Path.unlink), (self._unused_dirs, Path.rmdir)):
+            for path, identity in paths.copy().items():
+                if self._recovery:
+                    previous, attempted = self._recovery
+                    if path == previous or (path.parent == previous and path.name in attempted):
+                        continue
                 try:
+                    _check_identity(path, identity)
                     remove(path)
                 except FileNotFoundError:
                     pass
                 except OSError:
                     logger.warning("授業記録の一時ファイルを削除できません: %s", path, exc_info=True)
                     continue
-                paths.remove(path)
+                del paths[path]
 
     def recover(self, directory: Path) -> None:
         """逐次追記や確定保存で記録を開く前に、中断した復元を終える。"""
+        _check_identity(directory, self._owned[directory])
         if self._recovery is None:
             return
-        self._restore(directory)
-        self._cleanup()
+        try:
+            self._restore(directory)
+        finally:
+            self._cleanup()
 
     def _restore(self, directory: Path) -> None:
         assert self._recovery is not None
         previous, attempted = self._recovery
         try:
-            for name, existed in reversed(attempted.items()):
+            _check_identity(directory, self._owned[directory])
+            _check_identity(previous, self._unused_dirs[previous])
+            for name, staged in reversed(list(attempted.items())):
                 target = directory / name
-                if not existed:
+                try:
+                    current = target.lstat()
+                except FileNotFoundError:
+                    current = None
+                # 置換に失敗すると、公開名には旧版、新版、どちらもない場合がある。
+                if current is not None and not os.path.samestat(current, staged):
+                    _check_identity(target, self._owned.get(target), current)
+                if target not in self._owned:
                     target.unlink(missing_ok=True)
-                    continue
-                backup = previous / name
-                if not target.exists() or not _same_file(target, backup):
+                elif current is None or not os.path.samestat(current, self._owned[target]):
+                    backup = previous / name
+                    _check_identity(backup, self._unused_files[backup])
                     # 復元にも失敗し得るので、完成版一式のリンクは消費しない。
-                    restore = previous / f".restore-{name}"
-                    # 前回のコピーが容量不足などで途中までしか書けていない場合がある。
-                    restore.unlink(missing_ok=True)
-                    _link_or_copy(backup, restore)
+                    # FAT でも識別番号が変わらないよう、公開先と同じディレクトリで改名する。
+                    restore = directory / f"{previous.name}.restore-{name}"
+                    _link_or_copy(backup, restore, self._created)
+                    _check_identity(restore, self._unused_files[restore])
+                    _check_identity(target, current)
                     restore.replace(target)
+                    self._owned[target] = self._unused_files.pop(restore)
+                del attempted[name]
         except OSError as error:
             error.add_note(f"授業記録の前回の完成版: {previous}")
             raise
         self._recovery = None
-        self._unused_dirs.add(previous)
 
     @contextmanager
     def stage(self, directory: Path, names: list[str]) -> Iterator[dict[str, Path]]:
+        _check_identity(directory, self._owned[directory])
         previous = Path(tempfile.mkdtemp(prefix=".previous-", dir=directory))
-        self._unused_dirs.add(previous)
+        self._unused_dirs[previous] = previous.lstat()
         stages = {name: directory / f"{previous.name}.{name}" for name in names}
-        existing: set[str] = set()
         protected_existing: set[str] = set()
-        attempted: dict[str, bool] = {}
+        attempted: dict[str, os.stat_result] = {}
         try:
             if sys.platform == "linux":
                 # 親の default ACL がディレクトリの owner execute を外す場合もある。
                 previous.chmod(0o700)
             for name, stage in stages.items():
                 target = directory / name
-                try:
+                if self.has_file(target):
                     # 書き込み禁止の既存ファイルを rename 権限だけで更新しない。
                     fd = os.open(target, os.O_WRONLY)
-                except FileNotFoundError:
-                    stage.touch(exist_ok=False)
-                    self._unused_files.add(stage)
-                else:
-                    os.close(fd)
-                    _link_or_copy(target, previous / name)
-                    existing.add(name)
-                    if _create_like(target, stage, self._unused_files.add):
+                    try:
+                        _check_identity(target, self._owned[target], os.fstat(fd))
+                    finally:
+                        os.close(fd)
+                    _link_or_copy(target, previous / name, self._created)
+                    if _create_like(target, stage, self._created):
                         protected_existing.add(name)
+                else:
+                    stage.touch(exist_ok=False)
+                    self._created(stage)
 
             yield stages
+            _check_identity(directory, self._owned[directory])
             for name, stage in stages.items():
                 target = directory / name
+                staged = stage.lstat()
+                _check_identity(stage, self._unused_files[stage], staged)
+                _check_identity(target, self._owned.get(target))
+                # ReplaceFileW は失敗を返しても元の名前を移動している場合がある。
+                attempted[name] = staged
                 if name in protected_existing:
-                    # ReplaceFileW は失敗を返しても元の名前を移動している場合がある。
-                    attempted[name] = True
                     try:
                         replace_existing(stage, target)
                     except OSError as error:
                         if not _is_unsupported_fs_error(error):
                             raise
                         stage.replace(target)
-                elif name in existing:
-                    attempted[name] = True
-                    stage.replace(target)
                 else:
                     stage.replace(target)
-                    attempted[name] = False
-                self._unused_files.discard(stage)
+                del self._unused_files[stage]
+            for name, identity in attempted.items():
+                self._owned[directory / name] = identity
+                if name == "transcript.jsonl":
+                    self._last_line_end = identity.st_size
         except BaseException as error:
             if attempted:
-                self._unused_dirs.remove(previous)
                 self._recovery = previous, attempted
                 try:
                     self._restore(directory)

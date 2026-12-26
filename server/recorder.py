@@ -127,6 +127,7 @@ class SessionRecorder:
                     session_dir = self._out_dir / f"{name}_{suffix}"
                     suffix += 1
                 else:
+                    self._files.bind(session_dir)
                     self._session_dir = session_dir
                     break
         else:
@@ -172,7 +173,7 @@ class SessionRecorder:
     ) -> list[dict[str, Any]]:
         by_seq: dict[int, dict[str, Any]] = {}
         jsonl_path = session_dir / "transcript.jsonl"
-        if jsonl_path.is_file():
+        if self._files.has_file(jsonl_path):
             try:
                 for entry in load_jsonl_entries(jsonl_path):
                     by_seq[entry["seq"]] = entry
