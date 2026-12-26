@@ -98,8 +98,16 @@ class TestEngineAgnosticHallucinationFilter:
         [
             "1番から順に、" + "丸、" * 10 + "バツ、丸、バツ、最後だけ理由を書いてください。",
             "丸、" * 6 + "バツ。",
+            "丸" * 6 + "、バツ。",
+            "丸" * 6 + "バツ。",
+            "右左" * 6 + "、止まれ。",
+            "右左" * 6 + "止まれ。",
+            "走り出すよ、" + "右左" * 9 + "。",
+            "ドドドドド、ドドドドド、次はレに移ります。",
             "丸、" * 15 + "バツ。",
             "ド、ドド、ドドド、ドドドド。",
+            "ド、ドド、ドドド、ドドドド、ドドド、ドド、ド。",
+            "タン、タンタン、タンタンタン、タンタン、タン。",
             "ララララ、ラララ、ララ、ラ。",
             "今度は、ド、ドド、ドドド、ドドドド。次は逆に弾いてください。",
             "右、左、" * 6 + "止まれ。",
@@ -117,6 +125,7 @@ class TestEngineAgnosticHallucinationFilter:
         "はい。" * 4 + "はいはい。" + "はい。" * 5,
         "あ、あ、あ、ああ、あ、あ、あ、あ、あ。",
         "そうですね。" * 7 + "そうです。",
+        "右左" * 6 + "右。",
     ])
     def test_the_same_short_drill_on_a_loop_is_still_rejected(self, text: str):
         assert hallucination_reason(ASRResult(text=text), audio_s=14.0) == "repetition_loop"
