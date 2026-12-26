@@ -71,6 +71,17 @@ function rms(samples, start = 0, end = samples.length) {
   return Math.sqrt(sum / count);
 }
 
+for (const length of [3200, 16000, 32000]) {
+  test(`16000 Hz emits the last complete packet at exactly ${length} input samples`, () => {
+    const input = new Float32Array(length);
+    input.fill(0.5, length - 1600);
+    const output = convert(16000, input, [128]);
+    assert.equal(output.length, length);
+    assert.ok(output.subarray(0, length - 1600).every((sample) => sample === 0));
+    assert.ok(output.subarray(-1600).every((sample) => sample === 16383));
+  });
+}
+
 for (const rate of [44100, 48000]) {
   test(`${rate} Hz emits 960000 samples for 60 seconds`, () => {
     const input = new Float32Array(rate * 60);
@@ -159,8 +170,156 @@ test("multi-channel mixdown averages all channels so ch1-only stereo audio is ne
     `dual-mono RMS ${dualMonoRms} should match mono RMS ${monoRms}`);
 });
 
+for (const gain of [-1, -0.98]) {
+  test(`opposite-polarity stereo preserves speech with right gain ${gain}`, () => {
+    const rate = 48000;
+    const left = Float32Array.from({ length: rate }, (_, i) =>
+      0.47 * Math.sin(2 * Math.PI * 610 * i / rate));
+    const right = left.map((sample) => gain * sample);
+    const mono = convert(rate, left, [128]);
+    const mixed = convertChannels(rate, [left, right], [128]);
+    const ratio = rms(mixed) / rms(mono);
+    assert.ok(ratio > 0.95 && ratio <= 1.01, `stereo/mono RMS ratio ${ratio}`);
+  });
+}
+
+for (const rate of [16000, 44100, 48000]) {
+  test(`${rate} Hz mixes opposite-polarity channels without losing other voices or changing gain`, () => {
+    const speech = Float32Array.from({ length: rate / 5 }, (_, i) =>
+      0.52 * Math.sin(2 * Math.PI * 523 * i / rate));
+    const silent = new Float32Array(speech.length);
+    const other = speech.map((_, i) => 0.34 * Math.sin(2 * Math.PI * 880 * i / rate));
+    const inverted = speech.map((sample) => -sample);
+    const near = speech.map((sample) => -0.98 * sample);
+    for (const [channels, reference] of [
+      [[speech, silent, inverted], speech.map((s) => 2 * s / 3)],
+      [[speech, inverted, silent, silent], speech.map((s) => s / 2)],
+      [[other, speech, silent, near], speech.map((s, i) => (other[i] + s - near[i]) / 4)],
+      [[other, speech, silent, speech], speech.map((s, i) => (other[i] + 2 * s) / 4)],
+    ]) {
+      const expected = convert(rate, reference, [128]);
+      const mixed = convertChannels(rate, channels, [128], { recycle: true });
+      assert.equal(mixed.length, 3200);
+      assert.ok(mixed.every((sample, i) => Math.abs(sample - expected[i]) <= 1),
+        `${channels.length} channels: RMS ${rms(mixed)}, expected ${rms(expected)}`);
+    }
+  });
+}
+
+for (const rate of [16000, 48000]) {
+  test(`${rate} Hz preserves a voice when the inverted channel carries the sum of two mics`, () => {
+    const voice = Float32Array.from({ length: rate / 5 }, (_, i) =>
+      0.29 * Math.sin(2 * Math.PI * 523 * i / rate));
+    const inverted = voice.map((x) => -2 * x);
+    const other = voice.map((_, i) => 0.19 * Math.sin(2 * Math.PI * 880 * i / rate));
+    for (const [channels, reference] of [
+      [[voice, voice, inverted], voice.map((x) => 4 * x / 3)],
+      [[inverted, voice, voice], voice.map((x) => -4 * x / 3)],
+      [[other, voice, inverted, voice], voice.map((x, i) => x + other[i] / 4)],
+    ]) {
+      const expected = convert(rate, reference, [128]);
+      const mixed = convertChannels(rate, channels, [128], { recycle: true });
+      assert.equal(mixed.length, 3200);
+      assert.ok(mixed.every((sample, i) => Math.abs(sample - expected[i]) <= 1),
+        `${channels.length} channels: RMS ${rms(mixed)}, expected ${rms(expected)}`);
+    }
+  });
+}
+
+for (const rate of [16000, 44100, 48000]) {
+  const tone = (hz) => Float32Array.from({ length: rate / 5 }, (_, i) =>
+    Math.round(4096 * Math.sin(2 * Math.PI * hz * i / rate)) / 32768);
+  const a = tone(500);
+  const b = tone(1000);
+  const other = tone(1600);
+
+  function expectMix(channels, reference, start = 0) {
+    const expected = convert(rate, reference, [128]);
+    const mixed = convertChannels(rate, channels, [128], { recycle: true });
+    assert.equal(mixed.length, 3200);
+    const mismatch = mixed.findIndex((sample, i) => i >= start && Math.abs(sample - expected[i]) > 1);
+    assert.equal(mismatch, -1,
+      `${channels.length}ch PCM[${mismatch}] = ${mixed[mismatch]}, expected ${expected[mismatch]}`);
+  }
+
+  test(`${rate} Hz retains opposite-polarity speech under common noise`, () => {
+    const noise = a.map((_, i) => Math.imul(i ^ (i >>> 3), 2654435761) < 0 ? -1 / 64 : 1 / 64);
+    const left = a.map((v, i) => v + noise[i]);
+    const right = a.map((v, i) => -v + noise[i]);
+    expectMix([left, right], a);
+    expectMix([right, left], a.map((v) => -v));
+    expectMix([left, right.map((v) => v / 2)], a.map((v, i) => (3 * v + noise[i]) / 4));
+    expectMix([other, left, right], a.map((v, i) => (other[i] + 2 * v) / 3));
+  });
+
+  test(`${rate} Hz preserves sustained reverse polarity with a louder common signal`, () => {
+    const left = a.map((v, i) => v + other[i] / 2);
+    const right = a.map((v, i) => -v + other[i] / 2);
+    expectMix([left, right], a, 1600);
+  });
+
+  test(`${rate} Hz retains both distinct voices when a mic carries their inverted sum`, () => {
+    const inverted = a.map((v, i) => -v - b[i]);
+    const both = inverted.map((v) => -2 * v / 3);
+    expectMix([a, b, inverted], both);
+    expectMix([b, inverted, a], both);
+    expectMix([inverted, a, b], both.map((v) => -v));
+    expectMix([a, b, inverted.map((v) => v * 0.9)], inverted.map((v) => -1.9 * v / 3));
+    expectMix([other, a, inverted, b], inverted.map((v, i) => (other[i] - 2 * v) / 4));
+    expectMix([inverted, a, other, b], inverted.map((v, i) => (other[i] + 2 * v) / 4));
+    expectMix([a, b, other], a.map((v, i) => (v + b[i] + other[i]) / 3));
+  });
+
+  test(`${rate} Hz a louder independent channel cannot mask cancellation of two voices`, () => {
+    const loud = other.map((v) => 4 * v);
+    const inverted = a.map((v, i) => -v - b[i]);
+    expectMix([a, loud, inverted, b], inverted.map((v, i) => (loud[i] - 2 * v) / 4));
+  });
+
+  test(`${rate} Hz keeps both independent inverted pairs and all duplicates`, () => {
+    const inverseA = a.map((v) => -v);
+    const inverseB = b.map((v) => -v);
+    const both = a.map((v, i) => (v + b[i]) / 2);
+    expectMix([a, inverseA, b, inverseB], both);
+    expectMix([a, b, inverseA, inverseB], both);
+    expectMix([a, inverseA, inverseA], a);
+  });
+
+  test(`${rate} Hz the weaker voice survives even when the inverted sum has smaller peaks`, () => {
+    const weak = tone(1500).map((v) => v / 4);
+    const inverted = a.map((v, i) => -v - weak[i]);
+    expectMix([a, weak, inverted], inverted.map((v) => -2 * v / 3), 1600);
+  });
+}
+
+for (const rate of [16000, 44100, 48000, 88200, 96000]) {
+  test(`${rate} Hz ordinary stereo keeps both voices and silence`, () => {
+    const left = Float32Array.from({ length: rate }, (_, i) =>
+      i < rate / 2 ? 0.5 * Math.sin(2 * Math.PI * 437 * i / rate) : 0);
+    const right = left.map((_, i) =>
+      i < rate / 2 ? 0.4 * Math.sin(2 * Math.PI * 610 * i / rate) : 0);
+    const mono = left.map((sample, i) => (sample + right[i]) / 2);
+    assert.deepEqual(convertChannels(rate, [left, right], [128]), convert(rate, mono, [128]));
+  });
+}
+
+test("brief negative correlation in independent stereo noise leaves the average unchanged", () => {
+  let seed = 271828;
+  const noise = () => Float32Array.from({ length: 32000 }, () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return ((seed >>> 20) - 2048) / 4096;
+  });
+  const left = noise();
+  const right = noise();
+  const expected = convert(16000, left.map((v, i) => (v + right[i]) / 2), [128]);
+  const mixed = convertChannels(16000, [left, right], [128]);
+  assert.equal(mixed.length, 32000);
+  assert.equal(mixed.findIndex((v, i) => v !== expected[i]), -1);
+});
+
 test("process() performs zero Float32Array/ArrayBuffer allocations in steady state with recycling", () => {
   let float32Allocations = 0;
+  let float64Allocations = 0;
   let arrayBufferAllocations = 0;
   let tracking = false;
   const transfers = [];
@@ -177,6 +336,12 @@ test("process() performs zero Float32Array/ArrayBuffer allocations in steady sta
       if (tracking) arrayBufferAllocations++;
     }
   }
+  class TrackedFloat64Array extends Float64Array {
+    constructor(...args) {
+      super(...args);
+      if (tracking) float64Allocations++;
+    }
+  }
 
   const { processor, getPostedCount } = instantiate(48000, {
     recycle: true,
@@ -184,6 +349,7 @@ test("process() performs zero Float32Array/ArrayBuffer allocations in steady sta
     trackTransfers: transfers,
     extraGlobals: {
       Float32Array: TrackedFloat32Array,
+      Float64Array: TrackedFloat64Array,
       ArrayBuffer: TrackedArrayBuffer,
     },
   });
@@ -191,18 +357,23 @@ test("process() performs zero Float32Array/ArrayBuffer allocations in steady sta
   const block = new Float32Array(128);
   for (let i = 0; i < 128; i++) block[i] = 0.3 * Math.sin(2 * Math.PI * 440 * i / 48000);
   const inputs = [[block]];
+  const inverted = block.map((sample) => -sample);
+  const other = block.map((_, i) => 0.3 * Math.sin(2 * Math.PI * 1000 * i / 48000));
+  const layouts = [inputs, [[block, inverted]], [[block, new Float32Array(128), inverted]],
+    [[block, other, inverted.map((v, i) => v - other[i])]]];
 
   // Warm up 10 chunks, then track 400 steady-state quanta (>10 chunks)
   for (let q = 0; q < 400; q++) processor.process(inputs);
   const chunksBefore = getPostedCount();
   tracking = true;
   for (let q = 0; q < 400; q++) {
-    assert.equal(processor.process(inputs), true);
+    assert.equal(processor.process(layouts[q % layouts.length]), true);
   }
   tracking = false;
 
   assert.ok(getPostedCount() - chunksBefore >= 10, "expected >=10 chunks during tracked window");
   assert.equal(float32Allocations, 0, "process() must not allocate Float32Array");
+  assert.equal(float64Allocations, 0, "process() must not allocate Float64Array");
   assert.equal(arrayBufferAllocations, 0, "process() must recycle ArrayBuffers without allocation");
   for (const entry of transfers) {
     assert.ok(Array.isArray(entry.transfer) && entry.transfer.length === 1);

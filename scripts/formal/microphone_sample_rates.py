@@ -55,10 +55,10 @@ async def real_lesson(directory, models):
     from classroom_language_demand import start_lesson
     from lesson_audio_boundary_real import read_fixture
     from lesson_liveness import Socket
+    from scripts.formal.isolated_publication import isolated_publication
     from server.config import load_config
     from server.connection import Connection
     from server.main import create_app
-    from server.publication import Publication
 
     config = load_config(ROOT / "config.yaml")
     if models:
@@ -82,7 +82,7 @@ async def real_lesson(directory, models):
     if wire["status"] == "FAIL":
         return wire
 
-    app = create_app(config, Publication(config.server))
+    app = create_app(config, isolated_publication(config.server))
     pipeline, live = app.state.pipeline, app.state.lesson
     teacher = Socket()
     connection = Connection(teacher, "127.0.0.1", live, config.limits)
@@ -122,25 +122,35 @@ async def real_lesson(directory, models):
 
 # Run each variant against a healthy witness first. Only scratch product files are edited.
 def mutation_check(directory):
-    witness = dict(only=[44100, -1, 1])
-    if capture(ROOT, **witness)["status"] != "PASS":
-        raise RuntimeError("unhealthy control for microphone mutations")
     scratch = directory / "mutated"
     web = scratch / "web"
     web.mkdir(parents=True)
     shutil.copyfile(ROOT / "web/teacher.js", web / "teacher.js")
     worklet = web / "audio-worklet.js"
     healthy = (ROOT / "web" / worklet.name).read_text(encoding="utf-8")
+    stereo = "return confidence > 0.98 || this.opposedFrames >= minimum ? -1 : 1;"
     results = {}
-    for name, before, after, expected in (
-        ("round_ratio", "const rate = this.sampleRate;",
+    for rate, name, before, after, expected in (
+        (16000, "wait_for_next_sample", "while (k < total)", "while (k + 1 < total)", "packet_count"),
+        (48000, "cancel_stereo", stereo, "return 1;", "pcm_sample"),
+        (48000, "miss_common_noise", stereo, "return confidence > 0.98 ? -1 : 1;", "pcm_sample"),
+        (16000, "cancel_multichannel", "mix[i] -= 2 * ch[offset + i];",
+         "mix[i] -= 0;", "pcm_sample"),
+        (16000, "miss_inverted_sum",
+         "this.alignCancelledGroup(channels, offset, count, totalPower, peakPower);", "", "pcm_sample"),
+        (48000, "ignore_channel_gain", "const gain = norms[c] / norms[j];",
+         "const gain = 1;", "pcm_sample"),
+        (44100, "round_ratio", "const rate = this.sampleRate;",
          "const rate = Math.round(this.sampleRate / TARGET_RATE) * TARGET_RATE;", "packet_count"),
-        ("discard_fraction", "const phase = Math.round(frac * PHASES);", "const phase = 0;", "pcm_sample"),
-        ("lose_position", "      this.emitSample(acc);\n      k++;\n    }\n    this.outSampleIndex = k;",
+        (44100, "discard_fraction", "const phase = Math.round(frac * PHASES);", "const phase = 0;", "pcm_sample"),
+        (44100, "lose_position", "      this.emitSample(acc);\n      k++;\n    }\n    this.outSampleIndex = k;",
          "      this.emitSample(acc);\n      k++;\n    }\n    this.outSampleIndex = 0;", "pcm_sample"),
-        ("truncate_packet", "this.port.postMessage(buf, [buf]);",
+        (44100, "truncate_packet", "this.port.postMessage(buf, [buf]);",
          "this.port.postMessage(buf.slice(2));", "packet_bytes"),
     ):
+        witness = dict(only=[rate, -1, 1])
+        if capture(ROOT, **witness)["status"] != "PASS":
+            raise RuntimeError(f"unhealthy control for {name}")
         if healthy.count(before) != 1:
             raise RuntimeError(f"mutation site changed: {name}")
         worklet.write_text(healthy.replace(before, after), encoding="utf-8")
@@ -148,6 +158,8 @@ def mutation_check(directory):
         violation = broken.get("firstViolation", {})
         if broken["status"] != "FAIL" or violation.get("property") != expected:
             raise RuntimeError(f"{name} did not detect {expected}: {broken}")
+        if name.startswith("miss_") and violation.get("name") != name.removeprefix("miss_"):
+            raise RuntimeError(f"{name} failed on the wrong microphone input: {violation}")
         results[name] = violation
 
     # A fresh interpreter imports the scratch server, including the mutated caption sender.

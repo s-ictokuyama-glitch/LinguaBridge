@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import stat
 import subprocess
 from datetime import datetime, timezone
@@ -14,6 +15,7 @@ import pytest
 
 from server.caption_history import Translation, Utterance
 from server.recorder import SessionRecorder, load_jsonl_entries
+from tests.file_access import file_access, restrict_file as restrict_recording_file
 
 STARTED = datetime(2026, 9, 1, 10, 30, tzinfo=timezone.utc)
 
@@ -114,6 +116,22 @@ def test_provisional_write_keeps_late_entries_and_translations_in_same_directory
     assert recording_files(directory) == before
 
 
+def test_live_append_continues_after_provisional_write_until_final_save(tmp_path):
+    rec = SessionRecorder(tmp_path, ["en"])
+    first = make_utterance(1, "一。", {})
+    path = rec.append_utterance(first)
+    assert rec.write(final=False) == path.parent
+    first.translations["en"] = Translation(lang="en", text="First.", engine="fake", mt_ms=5)
+    rec.append_translation(first, "en")
+    rec.append_utterance(make_utterance(2, "二。", {}))
+
+    recovered = load_jsonl_entries(path)
+    assert [entry["seq"] for entry in recovered] == [1, 2]
+    assert recovered[0]["translations"]["en"]["text"] == "First."
+    assert rec.write() == path.parent
+    assert [json.loads(line) for line in path.read_bytes().splitlines()] == recovered
+
+
 def test_uncapped_beyond_history_limit(tmp_path):
     # session.history は50件で丸められるが、recorderは全件保持する
     rec = SessionRecorder(tmp_path, ["en"])
@@ -170,25 +188,6 @@ def test_failed_rewrite_preserves_provisional_jsonl(tmp_path, monkeypatch):
         with pytest.raises(OSError, match="injected JSONL failure"):
             rec.write()
     assert path.read_bytes() == before
-
-
-def restrict_recording_file(path: Path, *, extra_reader: bool = False) -> None:
-    if os.name == "nt":
-        grants = ["*S-1-3-4:(F)"]  # OWNER RIGHTS
-        if extra_reader:
-            grants.append("*S-1-5-18:(R)")  # Local System
-        subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", *grants],
-                       check=True, capture_output=True)
-    else:
-        path.chmod(0o640 if extra_reader else 0o600)
-
-
-def file_access(path: Path):
-    if os.name == "nt":
-        listing = subprocess.check_output(["icacls", path.name], cwd=path.parent)
-        return [line.strip() for line in listing.removeprefix(os.fsencode(path.name)).splitlines()]
-    info = path.stat()
-    return stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid
 
 
 def test_final_recording_preserves_individual_file_permissions(tmp_path):
@@ -291,7 +290,10 @@ def test_late_publication_failure_rolls_back_published_files(tmp_path, monkeypat
     assert (directory / "transcript.zh.md").read_text(encoding="utf-8").endswith("第二。\n")
 
 
-def test_retry_after_failed_restore_uses_last_complete_recording_access(tmp_path, monkeypatch):
+@pytest.mark.parametrize("append_before_retry", [False, True])
+def test_retry_after_failed_restore_uses_last_complete_recording_access(
+    tmp_path, monkeypatch, append_before_retry,
+):
     from server import recording_files as recording_io
 
     rec = SessionRecorder(tmp_path, ["en"])
@@ -300,7 +302,8 @@ def test_retry_after_failed_restore_uses_last_complete_recording_access(tmp_path
     target = directory / "transcript.jsonl"
     restrict_recording_file(target)
     previous, permissions = target.read_bytes(), file_access(target)
-    rec.add(make_utterance(2, "二。", {"en": "Second."}))
+    second = make_utterance(2, "二。", {"en": "Second."})
+    rec.add(second)
 
     def fail_publication(stage, destination):
         # ReplaceFileW の ERROR_UNABLE_TO_MOVE_REPLACEMENT では旧公開名が消える場合がある。
@@ -321,6 +324,11 @@ def test_retry_after_failed_restore_uses_last_complete_recording_access(tmp_path
             rec.write()
     assert any(p.read_bytes() == previous and file_access(p) == permissions
                for p in tmp_path.rglob("transcript.jsonl"))
+    if append_before_retry:
+        assert rec.append_utterance(second) == target
+        assert [entry["seq"] for entry in load_jsonl_entries(target)] == [1, 2]
+        assert file_access(target) == permissions
+        assert set(recording_files(directory)) == {"transcript.jsonl", "transcript.ja.md", "transcript.en.md"}
     assert rec.write() == directory
     assert file_access(target) == permissions
     assert [json.loads(line)["seq"] for line in target.read_text(encoding="utf-8").splitlines()] == [1, 2]
@@ -394,6 +402,165 @@ def test_same_minute_sessions_preserve_all_language_files(tmp_path):
     assert set(tmp_path.iterdir()) == set(directories)
 
 
+@pytest.mark.parametrize("operation", ["append", "provisional", "final"])
+@pytest.mark.parametrize("swapped", ["directory", "transcript.jsonl"])
+def test_same_path_swap_preserves_other_lesson_and_retries(tmp_path, operation, swapped):
+    rec = SessionRecorder(tmp_path / "school", ["en", "zh"])
+    path = rec.append_utterance(make_utterance(1, "一。", {"en": "First."}))
+    directory = path.parent
+    other = SessionRecorder(tmp_path / "other", ["en", "zh"])
+    other.add(make_utterance(1, "別の授業。", {"zh": "另一堂课。"}))
+    foreign = other.write()
+    original = directory if swapped == "directory" else path
+    replacement = foreign if swapped == "directory" else foreign / swapped
+    offline = original.rename(tmp_path / "offline")
+    replacement.rename(original)
+    before = recording_files(directory)
+
+    second = make_utterance(2, "二。", {})
+    with pytest.raises(OSError):
+        if operation == "append":
+            rec.append_utterance(second)
+        else:
+            rec.add(second)
+            rec.write(final=operation == "final")
+    assert recording_files(directory) == before
+
+    original.rename(replacement)
+    offline.rename(original)
+    assert rec.write() == directory
+    restored = load_jsonl_entries(path)
+    assert [entry["ja"] for entry in restored] == ["一。", "二。"]
+    assert set(restored[0]["translations"]) == {"en"}
+    assert not (directory / "transcript.zh.md").exists()
+
+
+@pytest.mark.parametrize("name", ["transcript.en.md", "transcript.zh.md"])
+def test_foreign_markdown_after_provisional_save_is_preserved(tmp_path, name):
+    rec = SessionRecorder(tmp_path, ["en", "zh"])
+    rec.add(make_utterance(1, "一。", {"en": "First."}))
+    directory = rec.write(final=False)
+    target = directory / name
+    offline = target.rename(tmp_path / "offline") if target.exists() else None
+    target.write_bytes(b"other lesson")
+    previous = recording_files(directory)
+    rec.add(make_utterance(2, "二。", {"en": "Second.", "zh": "第二。"}))
+    with pytest.raises(OSError):
+        rec.write()
+    assert recording_files(directory) == previous
+
+    target.rename(tmp_path / "other")
+    if offline:
+        offline.rename(target)
+    assert rec.write() == directory
+    assert (directory / "transcript.zh.md").read_text(encoding="utf-8").endswith("第二。\n")
+
+
+def test_same_path_swap_during_staging_preserves_replacement(tmp_path, monkeypatch):
+    rec = SessionRecorder(tmp_path, ["en"])
+    path = rec.append_utterance(make_utterance(1, "一。", {}))
+    offline = tmp_path / "offline"
+    markdown = Path.write_text
+
+    def swap_after_write(*args, **kwargs):
+        size = markdown(*args, **kwargs)
+        path.rename(offline)
+        path.write_bytes(b"other lesson")
+        return size
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", swap_after_write)
+        with pytest.raises(OSError):
+            rec.write()
+    assert recording_files(path.parent) == {path.name: b"other lesson"}
+    path.rename(tmp_path / "other")
+    offline.rename(path)
+    assert rec.write() == path.parent
+
+
+@pytest.mark.parametrize("hardlinks", [True, False])
+@pytest.mark.parametrize("swapped", ["directory", "target", "backup"])
+def test_pending_restore_rejects_swapped_recording(tmp_path, monkeypatch, hardlinks, swapped):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "一。", {}))
+    directory = rec.write(final=False)
+    target = directory / "transcript.jsonl"
+    rec.add(make_utterance(2, "二。", {}))
+    publish = recording_io.replace_existing
+    if not hardlinks:
+        monkeypatch.setattr(Path, "hardlink_to", unsupported_fs_operation)
+
+    def interrupt_publish(stage, destination):
+        publish(stage, destination)
+        raise OSError("interrupted publication")
+
+    def interrupt_restore(*args):
+        raise OSError("interrupted restore")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(recording_io, "replace_existing", interrupt_publish)
+        patch.setattr(Path, "replace", interrupt_restore)
+        with pytest.raises(OSError, match="interrupted publication"):
+            rec.write()
+    (backup,) = directory.glob("*/transcript.jsonl")
+    original = {"target": target, "backup": backup, "directory": directory}[swapped]
+    offline = original.rename(tmp_path / "offline")
+    if swapped == "directory":
+        shutil.copytree(offline, directory)
+    else:
+        original.write_bytes(b"other lesson")
+    before = {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()}
+    third = make_utterance(3, "三。", {})
+    with pytest.raises(OSError):
+        rec.append_utterance(third)
+    assert {p: p.read_bytes() for p in directory.rglob("*") if p.is_file()} == before
+
+    original.rename(tmp_path / "other")
+    offline.rename(original)
+    assert rec.append_utterance(third) == target
+    assert [entry["seq"] for entry in load_jsonl_entries(target)] == [1, 3]
+    assert rec.write() == directory
+    assert [entry["seq"] for entry in load_jsonl_entries(target)] == [1, 2, 3]
+
+
+def test_same_path_swap_during_restore_copy_preserves_replacement(tmp_path, monkeypatch):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "一。", {}))
+    directory = rec.write(final=False)
+    target = directory / "transcript.jsonl"
+    offline = tmp_path / "offline"
+    rec.add(make_utterance(2, "二。", {}))
+    publish, copy = recording_io.replace_existing, shutil.copy2
+
+    def interrupt_publish(stage, destination):
+        publish(stage, destination)
+        raise OSError("interrupted publication")
+
+    def swap_during_restore(source, destination):
+        result = copy(source, destination)
+        if source.parent != directory:
+            target.rename(offline)
+            target.write_bytes(b"other lesson")
+        return result
+
+    monkeypatch.setattr(Path, "hardlink_to", unsupported_fs_operation)
+    with monkeypatch.context() as patch:
+        patch.setattr(recording_io, "replace_existing", interrupt_publish)
+        patch.setattr(shutil, "copy2", swap_during_restore)
+        with pytest.raises(OSError, match="interrupted publication"):
+            rec.write()
+    assert target.read_bytes() == b"other lesson"
+
+    target.rename(tmp_path / "other")
+    offline.rename(target)
+    assert rec.write() == directory
+    assert [entry["seq"] for entry in load_jsonl_entries(target)] == [1, 2]
+
+
 def test_live_append_flushes_incrementally_and_compacts_on_write(tmp_path):
     rec = SessionRecorder(tmp_path, ["en", "zh"])
     u1 = make_utterance(1, "最初の発話。", {})
@@ -454,7 +621,69 @@ def _make_unsupported_fs_error() -> OSError:
     return OSError(errno.EOPNOTSUPP, "Operation not supported")
 
 
-def test_exfat_fallback_writes_and_rolls_back_without_hardlinks_or_acls(tmp_path, monkeypatch):
+def unsupported_fs_operation(*args, **kwargs):
+    raise _make_unsupported_fs_error()
+
+
+@pytest.mark.parametrize("hardlinks", [True, False])
+def test_failed_permission_transfer_never_publishes_with_default_access(tmp_path, monkeypatch, hardlinks):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "一。", {}))
+    directory = rec.write(final=False)
+    target = directory / "transcript.jsonl"
+    restrict_recording_file(target)
+    access = file_access(target)
+    previous = recording_files(directory)
+    rec.add(make_utterance(2, "二。", {}))
+    if not hardlinks:
+        monkeypatch.setattr(Path, "hardlink_to", unsupported_fs_operation)
+    monkeypatch.setattr(recording_io, "create_protected", unsupported_fs_operation)
+    with pytest.raises(OSError):
+        rec.write()
+    assert recording_files(directory) == previous
+    assert file_access(target) == access
+
+
+def test_backup_and_restore_copies_keep_access_before_writing(tmp_path, monkeypatch):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "一。", {}))
+    directory = rec.write(final=False)
+    target = directory / "transcript.jsonl"
+    restrict_recording_file(target)
+    access = file_access(target)
+    previous = recording_files(directory)
+    rec.add(make_utterance(2, "二。", {}))
+    copy = shutil.copy2
+    publish = recording_io.replace_existing
+    observed = []
+
+    def observe_copy(source, destination):
+        if source.name == target.name:
+            observed.append(file_access(destination) if destination.exists() else None)
+        return copy(source, destination)
+
+    def fail_after_publish(stage, destination):
+        publish(stage, destination)
+        raise OSError("injected publication failure")
+
+    monkeypatch.setattr(Path, "hardlink_to", unsupported_fs_operation)
+    monkeypatch.setattr(shutil, "copy2", observe_copy)
+    monkeypatch.setattr(recording_io, "replace_existing", fail_after_publish)
+    with pytest.raises(OSError, match="injected publication failure"):
+        rec.write()
+    assert recording_files(directory) == previous
+    assert observed == [access, access]
+    assert file_access(target) == access
+
+
+@pytest.mark.parametrize("restore_fragment", [None, b"", b'{"seq":'], ids=["normal", "empty", "partial"])
+def test_exfat_fallback_writes_and_rolls_back_without_hardlinks_or_acls(
+    tmp_path, monkeypatch, restore_fragment,
+):
     from server import recording_files as recording_io
 
     rec = SessionRecorder(tmp_path, ["en"])
@@ -463,16 +692,22 @@ def test_exfat_fallback_writes_and_rolls_back_without_hardlinks_or_acls(tmp_path
     assert directory is not None
     previous = recording_files(directory)
 
-    def unsupported(*args, **kwargs):
-        raise _make_unsupported_fs_error()
-
-    monkeypatch.setattr(Path, "hardlink_to", unsupported)
-    monkeypatch.setattr(recording_io, "create_protected", unsupported)
-    monkeypatch.setattr(recording_io, "replace_existing", unsupported)
+    # 権限の引き継ぎに失敗した NTFS と、権限を持たない exFAT を区別する。
+    monkeypatch.setattr(recording_io, "supports_file_permissions", lambda path: False, raising=False)
+    monkeypatch.setattr(Path, "hardlink_to", unsupported_fs_operation)
+    monkeypatch.setattr(recording_io, "create_protected", unsupported_fs_operation)
+    monkeypatch.setattr(recording_io, "replace_existing", unsupported_fs_operation)
 
     # 公開途中で障害が起きても、exFAT フォールバック下で前回記録がロールバック保持される
     rec.add(make_utterance(2, "二。", {"en": "Second."}))
     original_replace = Path.replace
+    original_copy = shutil.copy2
+
+    def interrupt_restore(source, destination):
+        if source.parent != directory and source.name == "transcript.jsonl":
+            destination.write_bytes(restore_fragment)
+            raise OSError(errno.ENOSPC, "injected restore failure")
+        return original_copy(source, destination)
 
     def fail_second_replace(self, target):
         if self.name.startswith(".previous-") and Path(target).name == "transcript.en.md":
@@ -481,8 +716,17 @@ def test_exfat_fallback_writes_and_rolls_back_without_hardlinks_or_acls(tmp_path
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "replace", fail_second_replace)
-        with pytest.raises(OSError, match="injected disk error during exFAT replace"):
+        if restore_fragment is not None:
+            patch.setattr(shutil, "copy2", interrupt_restore)
+        with pytest.raises(OSError, match="injected disk error during exFAT replace") as failure:
             rec.write()
+    if restore_fragment is not None:
+        assert any("injected restore failure" in note for note in failure.value.__notes__)
+        # 再試行で復元した内容を、次の保存成功で上書きされる前に確認する。
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "open", open_with_partial_jsonl)
+            with pytest.raises(OSError, match="injected JSONL failure"):
+                rec.write()
     assert recording_files(directory) == previous
 
     # 再試行でハードリンク・ACL なしのまま正常に完了する
@@ -526,6 +770,91 @@ def test_compact_entries_sorts_by_seq_after_transient_live_append_miss(tmp_path)
     ja_lines = (directory / "transcript.ja.md").read_text(encoding="utf-8").splitlines()
     assert ja_lines[2] == "- **10:30:00** 一。"
     assert ja_lines[3] == "- **10:30:00** 二。"
+
+
+@pytest.mark.parametrize("translation", [False, True])
+@pytest.mark.parametrize("tail", [b'{"seq":', b'{"seq":2,"ja":"\xe3\x81', None])
+def test_append_recovers_next_line_after_interrupted_record(tmp_path, tail, translation):
+    rec = SessionRecorder(tmp_path, ["en"])
+    path = rec.append_utterance(make_utterance(1, "一。", {}))
+    second = make_utterance(2, "二。", {})
+    rec.add(second)
+    complete = tail is None
+    if complete:
+        tail = json.dumps(rec.snapshot_entry(second), ensure_ascii=False).encode("utf-8")
+    with path.open("ab") as f:
+        f.write(tail)
+    before = path.read_bytes()
+
+    if translation:
+        second.translations["en"] = Translation(lang="en", text="Second.", engine="fake", mt_ms=5)
+        rec.append_translation(second, "en")
+    else:
+        rec.append_utterance(make_utterance(3, "三。", {"en": "Third."}))
+
+    assert path.read_bytes().startswith(before)
+    restored = load_jsonl_entries(path)
+    expected = [1, 2] if translation else ([1, 2, 3] if complete else [1, 3])
+    assert [entry["seq"] for entry in restored] == expected
+    assert restored[-1]["translations"]["en"]["text"] == ("Second." if translation else "Third.")
+
+
+def test_live_append_only_requests_write_access_while_tail_is_unchanged(tmp_path, monkeypatch):
+    rec = SessionRecorder(tmp_path, ["en"])
+    opens = []
+    original = os.open
+
+    def observe(path, flags, *args, **kwargs):
+        if Path(path).name == "transcript.jsonl":
+            opens.append(flags)
+        return original(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", observe)
+        for i in range(1, 9):
+            path = rec.append_utterance(make_utterance(i, f"発話{i}。", {"en": str(i)}))
+
+    assert [entry["seq"] for entry in load_jsonl_entries(path)] == list(range(1, 9))
+    assert opens and all(flags & os.O_WRONLY for flags in opens)
+
+
+def test_changed_tail_at_same_size_is_separated_from_the_next_line(tmp_path):
+    rec = SessionRecorder(tmp_path, ["en"])
+    path = rec.append_utterance(make_utterance(1, "一。", {}))
+    info = path.stat()
+    with path.open("r+b") as stream:
+        stream.seek(-1, os.SEEK_END)
+        stream.write(b" ")
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 3_000_000_000))
+    rec.append_utterance(make_utterance(2, "二。", {}))
+    assert [entry["seq"] for entry in load_jsonl_entries(path)] == [1, 2]
+
+
+def test_live_append_with_write_only_access(tmp_path):
+    rec = SessionRecorder(tmp_path, ["en"])
+    path = rec.append_utterance(make_utterance(1, "一。", {}))
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if os.name == "nt":
+        subprocess.run(["icacls", path, "/deny", "*S-1-3-4:(RD)"], check=True, capture_output=True)
+    else:
+        path.chmod(0o200)
+    try:
+        if os.name != "nt" and os.access(path, os.R_OK):
+            pytest.skip("実行ユーザーは書き込み専用ファイルも読める")
+        with pytest.raises(PermissionError):
+            path.read_bytes()
+        rec.append_utterance(make_utterance(2, "二。", {}))
+        with path.open("ab") as f:
+            f.write(b'{"seq":')
+        rec.append_utterance(make_utterance(3, "三。", {}))
+    finally:
+        if os.name == "nt":
+            subprocess.run(["icacls", path, "/remove:d", "*S-1-3-4"], check=True, capture_output=True)
+        else:
+            path.chmod(mode)
+
+    assert [entry["seq"] for entry in load_jsonl_entries(path)] == [1, 2, 3]
+    assert len(path.read_bytes().splitlines()) == 4
 
 
 def test_load_jsonl_entries_recovers_when_crash_truncates_utf8_multibyte_char(tmp_path):

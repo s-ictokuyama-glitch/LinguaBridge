@@ -319,6 +319,93 @@ test("DOM_CAP trims live cards to 90, DocumentFragment batches bursts in 1 rAF, 
   assert.equal(h.run("state.following"), true);
 });
 
+for (const timing of ["before", "after"]) {
+  test(`final caption just ${timing} end reaches the DOM before a same-frame lesson change`, async () => {
+    const h = makeHarness();
+    await h.run("init()");
+    h.run('state.lang = "en"; state.code = "1234"; connect(null)');
+    const socket = h.sockets[0];
+    socket.emit("open");
+    const receive = (msg) => socket.emit("message", { data: JSON.stringify(msg) });
+    receive({ type: "joined", session_state: "live", lesson_id: "old", history_from: 1 });
+    const end = { type: "session", state: "ended", lesson_id: "old" };
+    const final = { type: "caption", seq: 1, lang: "en", ja: "最後", text: "Last" };
+    if (timing === "after") receive(end);
+    receive(final);
+    if (timing === "before") receive(end);
+    const cards = h.getEl("cards");
+    assert.equal(cards.querySelector(".card")?.querySelector(".text").textContent, "Last");
+    receive({ type: "session", state: "live", lesson_id: "new" });
+    assert.equal(cards.children.length, 0);
+    receive({ type: "caption", seq: 1, lang: "en", ja: "最初", text: "First" });
+    assert.equal(cards.children.length, 0);
+    h.flushRaf();
+    assert.deepEqual(cards.children.map((node) => node.querySelector(".text").textContent), ["First"]);
+  });
+}
+
+test("late final captions extend the visible window without rescanning every retained card", async () => {
+  const h = makeHarness();
+  await h.run("init()");
+  h.run('state.lang = "en"; state.code = "1234"; connect(null)');
+  const socket = h.sockets[0];
+  socket.emit("open");
+  const receive = (msg) => socket.emit("message", { data: JSON.stringify(msg) });
+  const caption = (seq) => ({ type: "caption", seq, lang: "en", ja: "説明" + seq, text: "Note " + seq });
+  receive({ type: "joined", session_state: "live", lesson_id: "old", history_from: 1 });
+  for (let seq = 1; seq <= 90; seq++) receive(caption(seq));
+  receive({ type: "session", state: "ended", lesson_id: "old" });
+
+  const cards = h.getEl("cards");
+  let reads = 0;
+  let heightReads = 0;
+  const height = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(cards), "scrollHeight").get;
+  Object.defineProperty(cards, "scrollHeight", {
+    get() { heightReads++; return height.call(cards); },
+  });
+  for (const card of cards.children) {
+    const data = card.dataset;
+    Object.defineProperty(card, "dataset", { get() { reads++; return data; } });
+  }
+  for (let seq = 91; seq <= 98; seq++) {
+    receive(caption(seq));
+    assert.equal(cards.children.at(-1).querySelector(".text").textContent, "Note " + seq);
+    assert.equal(cards.children.length, 91); // 古い履歴を読み込むボタンと字幕90件
+  }
+  assert.ok(reads < 90, `retained cards read ${reads} times for 8 new captions`);
+  h.flushRaf();
+  assert.equal(heightReads, 1, "scroll once per frame after the final captions");
+  assert.equal(cards.scrollTop, height.call(cards));
+  assert.equal(cards.children[1].dataset.seq, "9");
+  assert.equal(cards.children[0].id, "load-older-btn");
+  assert.ok(cards.children.at(-1).classList.contains("latest"));
+
+  // 切替による全画面の更新がまだなら、新着分だけの描画では旧言語が残る。
+  h.getEl("lang-select").value = "zh";
+  h.getEl("lang-select").dispatch("change");
+  receive({ ...caption(99), lang: "zh", text: "说明99" });
+  assert.ok(cards.children.slice(1).every((node) => node.dataset.lang === "zh"));
+  assert.equal(cards.children[1].querySelector(".text").textContent, "説明10");
+  receive({ ...caption(10), lang: "zh", text: "说明10" });
+  assert.equal(cards.children[1].querySelector(".text").textContent, "说明10");
+  const previous = cards.children.at(-1);
+  cards.getBoundingClientRect = () => ({ bottom: 600 });
+  previous.getBoundingClientRect = () => ({ bottom: 900 });
+  receive({ ...caption(100), lang: "zh", text: "说明100" });
+  cards.scrollTop = 400;
+  cards.dispatch("scroll");
+  h.flushRaf();
+  assert.equal(cards.scrollTop, 400);
+  assert.equal(h.run("state.following"), false);
+  h.getEl("latest-btn").dispatch("click");
+  receive({ ...caption(101), lang: "zh", text: "说明101" });
+  receive({ type: "session", state: "live", lesson_id: "new" });
+  cards.scrollTop = 0;
+  h.flushRaf();
+  assert.equal(cards.children.length, 0);
+  assert.equal(cards.scrollTop, 0);
+});
+
 test("tail progress transitions speaking -> translating -> idle on caption, and clears on non-live / timeout", async () => {
   const h = makeHarness({ withRaf: false });
   await h.run("init()");
@@ -439,7 +526,8 @@ test("initial connection error, manual/online/visibility reconnect, and disconne
   assert.equal(h.sockets.length, beforeOnline + 1);
   const ws3 = h.sockets.at(-1);
   ws3.emit("open");
-  assert.equal(ws3.sent[0].last_seq, 1);
+  // まだ中国語の字幕は1件も受信していない。英語の1番で復元を飛ばさない。
+  assert.equal(ws3.sent[0].last_seq, 0);
 
   // 7. Blocker 3 regression: switching language while WebSocket is CONNECTING sends last_seq=0 on open
   h.run('handleMessage({ type: "joined", seq_head: 1, history_from: 1, languages: [], session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1" })');
@@ -460,3 +548,110 @@ test("initial connection error, manual/online/visibility reconnect, and disconne
     lesson_id: "l1",
   });
 });
+
+for (const fallback of [false, true]) {
+  test(`再送できない番号でも受信済みの訳を言語別に保持する (中国語未訳=${fallback})`, async () => {
+    const h = makeHarness();
+    await h.run("init()");
+    h.run('state.lang = "en"; state.code = "1234"; connect(null)');
+    const socket = h.sockets[0];
+    socket.emit("open");
+    const receive = (msg) => socket.emit("message", { data: JSON.stringify(msg) });
+    const select = (lang) => {
+      h.getEl("lang-select").value = lang;
+      h.getEl("lang-select").dispatch("change");
+      h.flushRaf();
+    };
+    const texts = () => h.getEl("cards").children.map((node) => node.querySelector(".text").textContent);
+    receive({ type: "joined", session_state: "live", lesson_id: "l1", history_from: 1 });
+    receive({ type: "caption", seq: 1, lang: "en", ja: "一", text: "One" });
+    h.flushRaf();
+    assert.deepEqual(texts(), ["One"]);
+    select("zh");
+    assert.deepEqual(texts(), ["一"]);
+    receive({ type: "caption", seq: 1, lang: "zh", ja: "一", text: fallback ? "一" : "壹", untranslated: fallback });
+    receive({ type: "caption", seq: 2, lang: "zh", ja: "二", text: "贰" });
+    h.flushRaf();
+    assert.deepEqual(texts(), [fallback ? "一" : "壹", "贰"]);
+    select("en");
+    // サーバーが再送できるのは直近の2番だけ。
+    receive({ type: "caption", seq: 2, lang: "en", ja: "二", text: "Two" });
+    h.flushRaf();
+    assert.deepEqual(texts(), ["One", "Two"]);
+    select("zh");
+    assert.deepEqual(texts(), [fallback ? "一" : "壹", "贰"]);
+    select("en");
+    receive({ type: "caption", seq: 1, lang: "en", ja: "一", text: "一", untranslated: true });
+    h.flushRaf();
+    assert.deepEqual(texts(), ["One", "Two"]);
+    socket.emit("close");
+    h.emitWin("online");
+    const next = h.sockets.at(-1);
+    next.emit("open");
+    assert.equal(next.sent[0].last_seq, 2);
+    next.emit("message", { data: JSON.stringify({
+      type: "joined", session_state: "live", lesson_id: "l2", history_from: 1,
+    }) });
+    select("zh");
+    next.emit("message", { data: JSON.stringify({ type: "caption", seq: 1, lang: "zh", ja: "新", text: "新课" }) });
+    select("en");
+    assert.deepEqual(texts(), ["新"]);
+  });
+}
+
+for (const timing of ["online", "offline", "fallback"]) {
+  test(`再接続は選択言語で訳を取得済みの範囲だけを飛ばす (${timing})`, async () => {
+    const h = makeHarness({ withRaf: false });
+    await h.run("init()");
+    h.run('state.lang = "en"; state.code = "1234"; connect(null)');
+    const join = (seq, floor = 1) => h.run(`handleMessage({
+      type: "joined", seq_head: ${seq}, history_from: ${floor}, languages: [],
+      session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1"
+    })`);
+    const caption = (seq, lang, untranslated = false) => h.run(`handleMessage(${JSON.stringify({
+      type: "caption", seq, lang, ja: "原文" + seq,
+      text: (untranslated ? "原文" : lang) + seq, untranslated, delay_ms: 10,
+    })})`);
+    const texts = () => h.getEl("cards").children
+      .filter((node) => node.classList.contains("card")).map((node) => node.querySelector(".text").textContent);
+    const reconnect = () => {
+      h.emitWin("online");
+      const socket = h.sockets.at(-1);
+      socket.emit("open");
+      return socket.sent[0];
+    };
+    const first = h.sockets.at(-1);
+    first.emit("open");
+    join(0);
+    for (let i = 1; i <= 4; i++) caption(i, "en");
+    if (timing === "offline") first.emit("close");
+    h.getEl("lang-select").value = "zh";
+    h.getEl("lang-select").dispatch("change");
+    if (timing === "offline") {
+      assert.equal(reconnect().last_seq, 0);
+      join(4);
+    }
+    caption(1, "zh");
+    if (timing === "fallback") caption(2, "zh", true);
+    caption(3, "zh");
+    caption(4, "en");
+    h.sockets.at(-1).emit("close");
+    const request = reconnect();
+    assert.equal(request.lang, "zh");
+    assert.equal(request.last_seq, 1);
+    assert.deepEqual(texts(), ["zh1", "原文2", "zh3", "原文4"]);
+    join(4);
+    for (let i = request.last_seq + 1; i <= 4; i++) caption(i, "zh");
+    assert.deepEqual(texts(), ["zh1", "zh2", "zh3", "zh4"]);
+    h.sockets.at(-1).emit("close");
+    assert.equal(reconnect().last_seq, 4);
+    join(4, 3);
+    caption(5, "zh", true);
+    caption(6, "zh");
+    h.sockets.at(-1).emit("close");
+    assert.equal(reconnect().last_seq, 4);
+    join(6, 6);
+    h.sockets.at(-1).emit("close");
+    assert.equal(reconnect().last_seq, 6);
+  });
+}

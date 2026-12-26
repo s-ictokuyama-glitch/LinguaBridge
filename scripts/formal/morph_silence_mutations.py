@@ -10,14 +10,17 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
+SHORT_BURST = "if self._trailing_silence and not confirmed:\n                return []"
 MUTATIONS = (
     ("forget_pending_boundary", "audio/vad.py",
-     "            return []  # まだ発話とみなさない（VAD の誤検知1枚で立ち上げず、無音計数もリセットしない）",
-     "            self._post_silence_run = None\n            return []",
+     SHORT_BURST,
+     "if self._trailing_silence and not confirmed:\n                self._post_silence_run = None\n                return []",
      ("after_silence", "teacher"), (16, 1)),
     ("reset_prior_silence", "audio/vad.py",
-     "            return []  # まだ発話とみなさない（VAD の誤検知1枚で立ち上げず、無音計数もリセットしない）",
-     "            if self._post_silence_run is not None:\n                self._post_silence_run = 0\n            return []",
+     SHORT_BURST,
+     "if self._trailing_silence and not confirmed:\n"
+     "                if self._post_silence_run is not None:\n"
+     "                    self._post_silence_run = 0\n                return []",
      ("after_silence", "teacher"), (16, 1)),
     ("skip_coincident_boundary", "audio/vad.py",
      "return [closed_segment, *self._silence_boundary(additional_frames=0)]", "return [closed_segment]",

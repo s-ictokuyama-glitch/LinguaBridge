@@ -74,7 +74,6 @@ class SessionRecorder:
         self._utterances: list[Utterance] = []
         self._recorded_seqs: set[int] = set()
         self._written = False
-        self._has_provisional = False
         self._session_dir: Path | None = None
         self._files = RecordingFiles()
         self._lock = threading.Lock()
@@ -128,21 +127,22 @@ class SessionRecorder:
                     session_dir = self._out_dir / f"{name}_{suffix}"
                     suffix += 1
                 else:
+                    self._files.bind(session_dir)
                     self._session_dir = session_dir
                     break
+        else:
+            self._files.recover(self._session_dir)
         return self._session_dir
 
     def _append_entry(self, entry: dict[str, Any]) -> Path | None:
         with self._io_lock:
             with self._lock:
                 first_created_at = self._utterances[0].created_at if self._utterances else None
-            if self._written or self._has_provisional or first_created_at is None:
+            if self._written or first_created_at is None:
                 return None
             session_dir = self._ensure_session_dir(first_created_at)
             jsonl_path = session_dir / "transcript.jsonl"
-            with jsonl_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-                f.flush()
+            self._files.append_line(jsonl_path, json.dumps(entry, ensure_ascii=False).encode("utf-8"))
             return jsonl_path
 
     def append_utterance(
@@ -173,7 +173,7 @@ class SessionRecorder:
     ) -> list[dict[str, Any]]:
         by_seq: dict[int, dict[str, Any]] = {}
         jsonl_path = session_dir / "transcript.jsonl"
-        if jsonl_path.is_file():
+        if self._files.has_file(jsonl_path):
             try:
                 for entry in load_jsonl_entries(jsonl_path):
                     by_seq[entry["seq"]] = entry
@@ -201,9 +201,7 @@ class SessionRecorder:
             utterances = list(self._utterances)
         if self._written or not utterances:
             return None
-        self._ensure_session_dir(utterances[0].created_at)
-        session_dir = self._session_dir
-        assert session_dir is not None
+        session_dir = self._ensure_session_dir(utterances[0].created_at)
 
         entries = self._compact_entries(session_dir, utterances)
         present = {lang for entry in entries for lang in entry["translations"]}
@@ -234,8 +232,6 @@ class SessionRecorder:
                     ),
                 )
         self._written = final
-        if not final:
-            self._has_provisional = True
         return session_dir
 
     def _write_markdown(self, path: Path, title: str, entries: list[dict[str, Any]], getter) -> None:

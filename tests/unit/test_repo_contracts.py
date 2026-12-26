@@ -132,6 +132,13 @@ class RepositoryContracts(unittest.TestCase):
         names = {c.name for c in checks_for_paths(["web/teacher.js"])}
         self.assertIn("teacher-microphone", names)
         self.assertIn("teacher-recording-retry", names)
+        publication_checks = checks_for_paths(["scripts/formal/isolated_publication.py"])
+        self.assertLessEqual({
+            "asr-overload-recovery", "classroom-language-demand", "idle-inference-recovery",
+            "lesson-audio-boundary", "lesson-liveness", "live-audio-gap", "microphone-sample-rates",
+            "morph-silence", "school-access", "teacher-audio-resume", "teacher-page-rejoin",
+            "translation-backpressure",
+        }, {c.name for c in publication_checks})
         for path, name in (
             ("tests/unit/test_inference_process.py", "inference-startup"),
             ("tests/integration/test_serving.py", "teacher-page-rejoin"),

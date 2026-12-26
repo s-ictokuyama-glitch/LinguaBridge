@@ -22,13 +22,13 @@ from playwright.async_api import BrowserContext, Page, TimeoutError as BrowserTi
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
+from scripts.formal.isolated_publication import isolated_publication
 from server import event_loop
 from server.asr.base import ASRResult
 from server.config import load_config
 from server.main import create_app
 from server.mt.fake_engine import FakeTranslationEngine
 from server.network import InterfaceAddress
-from server.publication import Publication
 from server.serving import ListenerSpec, start_listeners
 
 
@@ -219,7 +219,7 @@ async def run_case(browser, case, web_dir, real, models, inputs):
     async with AsyncExitStack() as stack:
         stack.enter_context(patch("server.network.list_addresses", return_value=[nic]))
         stack.enter_context(patch("server.main.WEB_DIR", web_dir))
-        app = create_app(config, Publication(config.server, auto_cert=False), **engines)
+        app = create_app(config, isolated_publication(config.server), **engines)
         listeners = await stack.enter_async_context(start_listeners(
             app, [ListenerSpec("127.0.0.1", 0, lifespan=True)], install_signals=False,
             before_shutdown=app.state.lesson.shutdown))

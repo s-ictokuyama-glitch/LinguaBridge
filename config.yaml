@@ -58,7 +58,7 @@ asr:
 vad:
   engine: silero             # "silero" | "energy"（energyはテスト・フォールバック用）
   threshold: 0.5             # silero: 音声確率 0..1 / energy: int16 RMS
-  continue_threshold: 0.35   # 発話継続判定のヒステリシス下限（threshold 以下）
+  # continue_threshold: 0.35  # 省略時は Silero で threshold が 0.35 以上のときだけ 0.35
   min_silence_ms: 500        # 発話終了判定
   max_utterance_s: 16        # 強制分割（plan.md E-03）
   pre_roll_ms: 240           # 発話開始前の音声を含める長さ（語頭の欠け防止）

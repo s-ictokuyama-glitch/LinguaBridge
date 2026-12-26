@@ -22,6 +22,7 @@ from collections import Counter
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from typing import Literal
 
 from server import ws_protocol as proto
 from server.asr.base import ASREngine
@@ -275,7 +276,7 @@ class Pipeline:
         self.cancel_idle_unload()
         if self._stop_task is not None or not self.ready:
             return None
-        if not self.idle_unloaded and not self._cancelling_idle_tasks:
+        if not (self.idle_unloaded or self.repreparing or self._cancelling_idle_tasks):
             return None
         if self._reprepare_task is None or self._reprepare_task.done():
             self._reprepare_task = asyncio.create_task(self._run_reprepare(), name="reprepare")
@@ -285,7 +286,7 @@ class Pipeline:
         try:
             while self._cancelling_idle_tasks:
                 await asyncio.gather(*tuple(self._cancelling_idle_tasks), return_exceptions=True)
-            if self._stop_task is not None or not self.idle_unloaded:
+            if self._stop_task is not None or not (self.idle_unloaded or self.repreparing):
                 return
             outcomes = await asyncio.gather(
                 self._asr_runner.run(self._asr.warmup, timeout=None),
@@ -503,7 +504,8 @@ class Pipeline:
                 if isinstance(event, TurnBoundary)
                 else turn.vad_wait_ms
             )
-            await self._publish_turn(turn, closed_at=event.closed_at, vad_wait_ms=vad_wait_ms)
+            closed_at = event.closed_at if isinstance(event, TurnBoundary) else turn.closed_at
+            await self._publish_turn(turn, closed_at=closed_at, vad_wait_ms=vad_wait_ms)
 
     async def _process_interim(self, interim: InterimSegment) -> None:
         """発話の途中の音声を ASR にかけ、partial を**先生にだけ**送る（#29）。
@@ -543,10 +545,10 @@ class Pipeline:
         self.partials_sent += 1
         await self.send_to_teacher(proto.TurnPartial(turn_id=turn_id, revision=revision, ja=preview_text))
 
-    async def _flush_pending_on_gap(self, closed_at: float) -> None:
+    async def _flush_pending_on_gap(self) -> None:
         turn = self._assembler.flush()
         if turn is not None:
-            await self._publish_turn(turn, closed_at=closed_at)
+            await self._publish_turn(turn, closed_at=turn.closed_at)
 
     async def _process_segment(self, segment: Segment) -> None:
         # 呼んだ時点で数える（#32）。タイムアウトしても幻覚で捨てても推論費用は
@@ -561,12 +563,13 @@ class Pipeline:
                 "ASRが %.0f 秒で返らないため、この発話の処理を打ち切ります",
                 self._limits.asr_timeout_s,
             )
-            await self._flush_pending_on_gap(segment.closed_at)
+            await self._flush_pending_on_gap()
             await self._notify_overload("asr_timeout", "音声認識が応答しません。処理を1件飛ばしました")
             return
         if isinstance(outcome, InferenceFailed):
             logger.error("ASR failed; utterance dropped", exc_info=outcome.error)
-            await self._flush_pending_on_gap(segment.closed_at)
+            await self._flush_pending_on_gap()
+            await self._notify_overload("asr_failed", "音声認識に失敗し、発話1件を字幕にできませんでした")
             return
         result = outcome.value
         asr_ms = outcome.elapsed_ms
@@ -606,8 +609,8 @@ class Pipeline:
     ) -> None:
         """確定した Turn を seq採番 → 履歴 → 先生へ asr_final → 翻訳ジョブ展開。
 
-        `closed_at` は delay_ms の起点。Turn を確定させた最後の出来事の時刻を使う
-        （連結された Turn では最後の Segment、TurnBoundary ならその観測時刻）。
+        `closed_at` は対象の音声を確定した時刻。無音境界の観測時刻を使う場合は
+        発話末尾からその境界までの待機時間を合わせて渡す。
         """
         if not turn.text.strip():
             return  # 空文字だけの Turn は字幕にしない
@@ -692,6 +695,7 @@ class Pipeline:
             asr_active_seconds=round(self.asr_active_seconds, 2),
             median_asr_ms=self._asr_ms_samples.median_ms(),
             mt_queue_depth=self.captions.queue_depth,
+            live_pending=not self._asr_backlog.is_idle or self.captions.live_pending,
             median_mt_ms=captions.median_mt_ms,
             mt_cache_hit_rate=round(cache.hit_rate, 3),
             mt_cache_hits=cache.hits,
@@ -731,7 +735,7 @@ class Pipeline:
                 )
             )
 
-    async def _notify_overload(self, code: proto.ErrorCode, message: str) -> None:
+    async def _notify_overload(self, code: proto.ErrorCode | Literal["asr_failed"], message: str) -> None:
         """先生へ過負荷を知らせる。同じ code はクールダウン中は送らない
         （溢れている間は毎件発生しうるので、通知が新たな過負荷にならないように）。"""
         now = time.monotonic()
@@ -739,4 +743,6 @@ class Pipeline:
         if last is not None and now - last < _NOTICE_COOLDOWN_S:
             return
         self._notice_at[code] = now
+        if code == "asr_failed":
+            code = "audio_dropped"
         await self.send_to_teacher(proto.ErrorMsg(code=code, message=message))

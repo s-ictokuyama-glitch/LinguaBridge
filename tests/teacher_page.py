@@ -54,6 +54,7 @@ const sandbox = {
     return {ok: reply.status === 200, status: reply.status, json: async () => reply.body};
   },
   AbortSignal,
+  URL,
   QRCode: function(element, options) { element.textContent = options.text; },
 };
 vm.createContext(sandbox);

@@ -82,6 +82,37 @@ def test_one_batch_opens_closes_and_hallucination_settles_off():
     asyncio.run(scenario())
 
 
+def test_asr_failures_and_queue_drops_have_separate_teacher_notices():
+    class FailingASR(FakeASREngine):
+        def transcribe(self, pcm16, sample_rate):
+            raise RuntimeError("ASR failed")
+
+    async def scenario():
+        config = AppConfig(vad=VadConfig(engine="energy", threshold=300))
+        config.limits.asr_queue_seconds = 0.5
+        pipeline = Pipeline(Roster(), config, FailingASR(), FakeTranslationEngine(["en"]))
+        teacher = RecordingSocket()
+        await pipeline.roster.add(teacher, "teacher")
+        audio = np.concatenate([speech_pcm(2000, 1), silence_pcm(1.2)]).tobytes()
+        try:
+            await pipeline.set_accepting_audio(True)
+            await pipeline.feed_audio(audio)
+            await pipeline.feed_audio(audio)
+            await pipeline.start()
+            await pipeline.drain(timeout=2)
+            await pipeline.feed_audio(audio)
+            await pipeline.drain(timeout=2)
+            await pipeline.roster.aclose()
+            errors = [m for m in teacher.sent if m["type"] == "error"]
+            assert (pipeline.asr_dropped_segments, pipeline.asr_calls) == (1, 2)
+            assert [m["code"] for m in errors] == ["audio_dropped", "audio_dropped"]
+            assert "音声認識" in errors[1]["message"]
+        finally:
+            await pipeline.stop()
+
+    asyncio.run(scenario())
+
+
 def test_drain_gives_each_stage_the_full_timeout(monkeypatch):
     async def scenario():
         pipeline = make_pipeline()

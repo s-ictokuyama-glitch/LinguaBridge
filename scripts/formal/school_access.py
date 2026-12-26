@@ -117,6 +117,7 @@ def http_result(messages):
 
 
 def classroom():
+    from scripts.formal.isolated_publication import isolated_publication
     from server.asr.fake_engine import FakeASREngine
     from server.config import AppConfig, TurnConfig, VadConfig
     from server.main import create_app
@@ -127,7 +128,7 @@ def classroom():
     with patch("server.network.list_addresses", return_value=[
         InterfaceAddress("formal", "192.168.5.25", True, "physical")
     ]):
-        publication = Publication(config.server)
+        publication = isolated_publication(config.server)
     with patch.object(Publication, "current", return_value=publication):
         app = create_app(config, publication, asr_engine=FakeASREngine(),
                          mt_engine=FakeTranslationEngine(), join_code=JOIN, teacher_code=TEACHER)

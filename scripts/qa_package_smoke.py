@@ -4,6 +4,9 @@
   # 展開済み配布パッケージを検証:
   python scripts/qa_package_smoke.py --package-dir C:\\LinguaBridge --wav tests/fixtures/ja/03.wav
 
+  # 独自の音声は、認識結果とは独立に決めた確定発話数を指定する。
+  python scripts/qa_package_smoke.py --package-dir C:\\LinguaBridge --wav two.wav --expected-utterances 2
+
   # 現在のコード＋実モデルから一時的なポータブル配置（app/ + data/）を作って検証:
   python scripts/qa_package_smoke.py --stage-current --models-dir "%LOCALAPPDATA%/LinguaBridge/models"
 """
@@ -11,15 +14,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.error
-import urllib.request
 import wave
 from pathlib import Path
 
@@ -29,15 +30,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.build_package import copy_code, plan_bundle, write_distribution_config  # noqa: E402
+from scripts.build_package import (  # noqa: E402
+    BuildError, copy_code, owned_server_port, plan_bundle, probe_server, server_ports, write_distribution_config,
+)
+from scripts.evaluation_outputs import check_output_paths  # noqa: E402
 from server.config import load_config  # noqa: E402
 from server.network import list_addresses  # noqa: E402
-
-
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 def _advertise_ip() -> str:
@@ -72,34 +70,91 @@ def _wait_ready(base_url: str, proc: subprocess.Popen[bytes], timeout_s: float) 
         if proc.poll() is not None:
             raise RuntimeError(f"サーバーが準備完了前に終了しました（exit={proc.returncode}）")
         try:
-            with urllib.request.urlopen(f"{base_url}/ready", timeout=3) as resp:
-                if resp.status == 200:
-                    return json.loads(resp.read().decode("utf-8"))
-                last_status = resp.status
-        except urllib.error.HTTPError as exc:
-            last_status = exc.code
-        except (OSError, urllib.error.URLError) as exc:
+            last_status, body = probe_server(proc, f"{base_url}/ready", timeout=3)
+            if last_status == 200:
+                return json.loads(body)
+        except OSError as exc:
             last_status = str(exc)
         time.sleep(0.5)
     raise TimeoutError(f"{timeout_s:.0f}秒以内に /ready が 200 になりませんでした（最後: {last_status}）")
 
 
-async def _run_live_ws_smoke(base_http: str, wav_path: Path, timeout_s: float = 90.0) -> dict:
+async def _receive(ws) -> dict:
+    message = json.loads(await ws.recv())
+    if message["type"] in ("error", "join_rejected") or message.get("untranslated"):
+        raise RuntimeError(f"配信に失敗しました: {message}")
+    if message.get("audio_frames_rejected") or message.get("asr_dropped_segments"):
+        raise RuntimeError(f"音声が破棄されました: {message}")
+    return message
+
+
+async def _collect_utterances(teacher, students: dict, expected_utterances: int) -> list[dict]:
+    # 一時停止で音声が確定しても、ASR 待ちの発話はその後に届く。
+    await teacher.send(json.dumps({"type": "control", "action": "pause"}))
+    rows: list[dict] = []
+    paused = False
+    while True:
+        msg = await _receive(teacher)
+        if msg["type"] == "asr_final":
+            if msg["seq"] != len(rows) + 1 or not msg["ja"].strip():
+                raise RuntimeError(f"発話の欠落・重複または原文が空です: {msg}")
+            rows.append({"asr_final": msg})
+        elif msg["type"] == "session":
+            paused = msg["state"] == "paused"
+        elif paused and msg["type"] == "stats":
+            if not msg.get("live_pending") and (
+                msg["queue_depth"] == msg["audio_queue_seconds"] == msg["mt_queue_depth"] == 0
+            ):
+                break
+    if len(rows) != expected_utterances:
+        raise RuntimeError(f"確定発話数が一致しません（期待 {expected_utterances} 件、受信 {len(rows)} 件）")
+
+    for lang, ws in students.items():
+        for row in rows:
+            while (msg := await _receive(ws))["type"] != "caption":
+                if msg["type"] == "session" and msg["state"] == "ended":
+                    raise RuntimeError(f"{lang} 字幕が不足しています")
+            final = row["asr_final"]
+            if msg["lang"] != lang or msg["seq"] != final["seq"] or msg["ja"] != final["ja"]:
+                raise RuntimeError(f"{lang} 字幕が発話 {final['seq']} と一致しません: {msg}")
+            if not msg["text"].strip() or msg["text"].startswith(f"[{lang}]"):
+                raise RuntimeError(f"{lang} 訳文が空または模擬翻訳です: {msg}")
+            row[f"{lang}_caption"] = msg
+
+    await teacher.send(json.dumps({"type": "control", "action": "end"}))
+    for ws in (teacher, *students.values()):
+        while True:
+            msg = await _receive(ws)
+            if msg["type"] == "session" and msg["state"] == "ended":
+                break
+            if msg["type"] in ("asr_final", "caption"):
+                raise RuntimeError(f"対応しない発話または字幕があります: {msg}")
+    return rows
+
+
+async def _run_live_ws_smoke(
+    base_http: str, wav_path: Path, proc: subprocess.Popen[bytes], *, expected_utterances: int,
+    timeout_s: float = 90.0,
+) -> dict:
     import websockets
 
-    with urllib.request.urlopen(f"{base_http}/api/teacher-info", timeout=5) as resp:
-        teacher_info = json.loads(resp.read().decode("utf-8"))
+    status, body = probe_server(proc, f"{base_http}/api/teacher-info", timeout=5)
+    if status != 200:
+        raise RuntimeError(f"先生の参加情報を取得できません（HTTP {status}）")
+    teacher_info = json.loads(body)
     teacher_code = teacher_info["teacher_code"]
     ws_url = base_http.replace("http://", "ws://") + "/ws"
 
     pcm = _read_wav_pcm16(wav_path) + bytes(16000 * 2 * 2)  # 末尾に 2 秒の無音を追加して Turn 確定
     packet = 3200  # 100ms @ 16kHz PCM16
 
-    async with (
-        websockets.connect(ws_url, open_timeout=10) as teacher_ws,
-        websockets.connect(ws_url, open_timeout=10) as en_ws,
-        websockets.connect(ws_url, open_timeout=10) as zh_ws,
-    ):
+    def connect():
+        owned_server_port(proc, ws_url)
+        if "proxy" in inspect.signature(websockets.connect).parameters:
+            return websockets.connect(ws_url, open_timeout=10, proxy=None)
+        return websockets.connect(ws_url, open_timeout=10)
+
+    async with connect() as teacher_ws, connect() as en_ws, connect() as zh_ws:
         await teacher_ws.send(json.dumps({"type": "join", "role": "teacher", "code": teacher_code}))
         teacher_joined = json.loads(await asyncio.wait_for(teacher_ws.recv(), timeout=10))
         if teacher_joined.get("type") != "joined":
@@ -116,43 +171,13 @@ async def _run_live_ws_smoke(base_http: str, wav_path: Path, timeout_s: float = 
         await teacher_ws.send(json.dumps({"type": "control", "action": "start"}))
         t_start = time.monotonic()
 
-        async def collect(ws, want_type: str, target_count: int = 1) -> list[dict]:
-            found: list[dict] = []
-            deadline = time.monotonic() + timeout_s
-            while len(found) < target_count:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError(f"{want_type} を {timeout_s:.0f}秒以内に受信できませんでした")
-                msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=remaining))
-                if msg.get("type") == want_type:
-                    found.append(msg)
-            return found
-
-        teacher_task = asyncio.create_task(collect(teacher_ws, "asr_final", 1))
-        en_task = asyncio.create_task(collect(en_ws, "caption", 1))
-        zh_task = asyncio.create_task(collect(zh_ws, "caption", 1))
-
-        for offset in range(0, len(pcm), packet):
-            await teacher_ws.send(pcm[offset : offset + packet])
-            await asyncio.sleep(0.02)
-
-        finals, en_caps, zh_caps = await asyncio.gather(teacher_task, en_task, zh_task)
+        async with asyncio.timeout(timeout_s):
+            for offset in range(0, len(pcm), packet):
+                await teacher_ws.send(pcm[offset : offset + packet])
+                await asyncio.sleep(0.02)
+            rows = await _collect_utterances(teacher_ws, {"en": en_ws, "zh": zh_ws}, expected_utterances)
         elapsed_ms = int((time.monotonic() - t_start) * 1000)
-        await teacher_ws.send(json.dumps({"type": "control", "action": "end"}))
-
-        if not finals[0].get("ja", "").strip():
-            raise RuntimeError(f"ASR 結果が空です: {finals[0]}")
-        if not en_caps[0].get("text", "").strip() or en_caps[0].get("untranslated"):
-            raise RuntimeError(f"en 翻訳が失敗しました: {en_caps[0]}")
-        if not zh_caps[0].get("text", "").strip() or zh_caps[0].get("untranslated"):
-            raise RuntimeError(f"zh 翻訳が失敗しました: {zh_caps[0]}")
-
-        return {
-            "elapsed_ms": elapsed_ms,
-            "asr_final": finals[0],
-            "en_caption": en_caps[0],
-            "zh_caption": zh_caps[0],
-        }
+        return {"elapsed_ms": elapsed_ms, "expected_utterances": expected_utterances, **rows[0], "utterances": rows}
 
 
 def _stage_portable_package(stage_root: Path, models_dir: Path) -> tuple[Path, Path]:
@@ -180,6 +205,7 @@ def run_smoke(
     stage_current: bool,
     models_dir: Path | None,
     wav_path: Path,
+    expected_utterances: int,
     ready_timeout_s: float = 180.0,
 ) -> dict:
     with tempfile.TemporaryDirectory(prefix="lb-pkg-smoke-") as temp:
@@ -206,7 +232,7 @@ def run_smoke(
         if not (app / "config.yaml").is_file() or not (app / "server" / "main.py").is_file():
             raise FileNotFoundError(f"app 領域の構成が不完全です: {app}")
 
-        http_port, https_port = _free_port(), _free_port()
+        http_port, https_port = server_ports()
         override = data / "config.yaml"
         existing_override = override.read_text(encoding="utf-8") if override.is_file() else ""
         override.write_text(
@@ -215,8 +241,18 @@ def run_smoke(
             encoding="utf-8",
         )
 
+        config_path = app / "config.yaml"
+        config = load_config(config_path, override=override, data_root=data)
+        if config.vad.engine != "silero":
+            raise BuildError(f"実モデルの検証には silero が必要です（vad.engine: {config.vad.engine}）")
+        if not stage_current:
+            if Path(config.models.dir) != Path("models"):
+                raise BuildError("配布パッケージの models.dir は app 配下の models/ にしてください")
+            plan_bundle(config_path, override=override, models_dir=app / "models")
+
         log_path = tmp / "server.log"
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PYTHON")}
+        env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
         if stage_current:
             env["PYTHONPATH"] = str(app)
 
@@ -228,7 +264,7 @@ def run_smoke(
                     "-m",
                     "server.main",
                     "--config",
-                    str(app / "config.yaml"),
+                    str(config_path),
                     "--config-override",
                     str(override),
                     "--data-root",
@@ -245,7 +281,9 @@ def run_smoke(
             try:
                 base_http = f"http://127.0.0.1:{http_port}"
                 ready_body = _wait_ready(base_http, proc, ready_timeout_s)
-                live = asyncio.run(_run_live_ws_smoke(base_http, wav_path))
+                live = asyncio.run(_run_live_ws_smoke(
+                    base_http, wav_path, proc, expected_utterances=expected_utterances,
+                ))
             except Exception as exc:
                 log_file.flush()
                 tail = log_path.read_text(encoding="utf-8", errors="replace")[-3000:]
@@ -273,6 +311,7 @@ def run_smoke(
         return {
             "status": "PASS" if not lingering else "FAIL",
             "mode": mode,
+            "engines": {"asr": config.asr.engine, "mt": config.mt.engine, "vad": config.vad.engine},
             "wav": str(wav_path),
             "ready": ready_body,
             "live": live,
@@ -288,15 +327,38 @@ def main() -> int:
     source.add_argument("--stage-current", action="store_true", help="現在のコードから一時ポータブル配置を作成して検証")
     parser.add_argument("--models-dir", type=Path, default=None, help="実モデルディレクトリ（--stage-current 時）")
     parser.add_argument("--wav", type=Path, default=None, help="16kHz mono PCM16 日本語テスト音声 WAV")
+    parser.add_argument("--expected-utterances", type=int, help="音声の期待確定発話数（付属の03.wavは1件）")
     parser.add_argument("--json", type=Path, default=None, help="結果 JSON の出力先")
     args = parser.parse_args()
 
     wav_path = args.wav.resolve() if args.wav else _default_wav()
+    expected = args.expected_utterances
+    if expected is None:
+        try:
+            known_fixture = wav_path == _default_wav().resolve()
+        except FileNotFoundError:
+            known_fixture = False
+        if not known_fixture:
+            parser.error("独自の音声には --expected-utterances で確定発話数を指定してください")
+        expected = 1
+    if expected < 1:
+        parser.error("--expected-utterances は1以上を指定してください")
+    if args.json:
+        if args.package_dir:
+            protected = [args.package_dir / "app", args.package_dir / "data"]
+        else:
+            models = args.models_dir or load_config(ROOT / "config.yaml").models.resolved_dir
+            protected = [models, ROOT / "server", ROOT / "web"]
+        try:
+            check_output_paths([args.json], [wav_path, ROOT / "config.yaml"], protected)
+        except ValueError as error:
+            parser.error(str(error))
     report = run_smoke(
         package_dir=args.package_dir.resolve() if args.package_dir else None,
         stage_current=args.stage_current,
         models_dir=args.models_dir,
         wav_path=wav_path,
+        expected_utterances=expected,
     )
     rendered = json.dumps(report, ensure_ascii=False, indent=2)
     if args.json:

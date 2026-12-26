@@ -238,6 +238,78 @@ async def test_replaced_teacher_join_cannot_resume_after_current_teacher_leaves(
             await asyncio.gather(pending_join, return_exceptions=True)
 
 
+@pytest.mark.parametrize("closing", [False, True])
+@run_async
+async def test_teacher_arrives_while_previous_audio_is_flushing(tmp_path, closing):
+    config = make_ws_test_config()
+    config.recording.out_dir = str(tmp_path)
+    async with classroom(config) as lesson:
+        _, student = await join(lesson)
+        old_teacher, _ = await join(lesson, role="teacher")
+        await lesson.control("start")
+        lesson.set_recording(True)
+        first_id = lesson.lesson_id
+        await speak(lesson)
+        await wait_for(student, "caption", seq=1)
+
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        release_later_pause = asyncio.Event()
+        arriving = asyncio.Event()
+        flush = lesson.pipeline.flush_audio
+
+        async def gated_flush():
+            if entered.is_set():
+                await release_later_pause.wait()
+            else:
+                entered.set()
+                await release.wait()
+            await flush()
+
+        async def replace_teacher():
+            arriving.set()
+            _, new = await join(lesson, role="teacher")
+            joined = await wait_for(new, "joined")
+            # 先生画面で「一時停止」を押せるのは配信中だけ。
+            if closing and joined["session_state"] == "live":
+                await lesson.control("pause")
+            return joined["session_state"]
+
+        lesson.pipeline.flush_audio = gated_flush
+        leaving = asyncio.create_task(
+            lesson.control("end") if closing else lesson.leave(old_teacher)
+        )
+        await asyncio.wait_for(entered.wait(), 2)
+        replacement = asyncio.create_task(replace_teacher())
+        await arriving.wait()
+        release.set()
+        try:
+            await asyncio.wait_for(leaving, 3)
+        finally:
+            release_later_pause.set()
+        initial_state = await asyncio.wait_for(replacement, 3)
+
+        if closing:
+            assert initial_state == "ended"
+            # 明示的に開始するまでは旧時限を復元できる。
+            _, rejoined = await join(lesson, last_seq=0, lesson_id=first_id)
+            initial = await wait_for(rejoined, "joined")
+            assert initial["session_state"] == "ended"
+            assert initial["lesson_id"] == first_id
+            assert initial["seq_head"] == 1
+            caption = await wait_for(rejoined, "caption", seq=1)
+            assert caption["ja"] == FakeASREngine.PHRASES[1000]
+            await lesson.control("start")
+        assert lesson.state == "live" and not lesson.auto_paused
+        assert (lesson.lesson_id != first_id) == closing
+        await speak(lesson, 2000)
+        await lesson.pipeline.drain(timeout=3)
+        await lesson.control("end")
+    assert saved_entries(tmp_path) == ([[1], [1]] if closing else [[1, 2]])
+    distinct = [[FakeASREngine.PHRASES[key]] for key in (1000, 2000)]
+    assert saved_texts(tmp_path) == (sorted(distinct) if closing else [distinct[0] + distinct[1]])
+
+
 @run_async
 async def test_teacher_last_wins_and_old_leave_cannot_pause():
     async with classroom() as lesson:
@@ -439,6 +511,288 @@ def recording_config(tmp_path):
     return config
 
 
+@run_async
+async def test_shutdown_keeps_captions_delivered_while_saving_a_partial_record(tmp_path, monkeypatch):
+    from threading import Event
+
+    from server.recorder import load_jsonl_entries
+
+    waiting, second, third, writing, finish = (Event() for _ in range(5))
+    async with classroom(recording_config(tmp_path), recording_wait_s=0.1) as lesson:
+        _, student = await join(lesson)
+        await lesson.control("start")
+        await speak(lesson)
+        first_caption = await wait_for(student, "caption", seq=1)
+        asr = lesson.pipeline._asr
+        transcribe = asr.transcribe
+        write_markdown = lesson._recorder._write_markdown
+
+        def delay_recognition(pcm, rate):
+            if not waiting.is_set():
+                waiting.set()
+                assert second.wait(5)
+            else:
+                assert third.wait(5)
+            return transcribe(pcm, rate)
+
+        def delay_save(*args, **kwargs):
+            writing.set()
+            assert finish.wait(5)
+            return write_markdown(*args, **kwargs)
+
+        monkeypatch.setattr(asr, "transcribe", delay_recognition)
+        monkeypatch.setattr(lesson._recorder, "_write_markdown", delay_save)
+        try:
+            await speak(lesson, 2000)
+            await speak(lesson, 3000)
+            assert await asyncio.to_thread(waiting.wait, 2)
+            stopping = asyncio.create_task(lesson.shutdown())
+            assert await asyncio.to_thread(writing.wait, 2)
+            second.set()
+            second_caption = await wait_for(student, "caption", seq=2)
+            finish.set()
+            await asyncio.wait_for(stopping, 3)
+        finally:
+            second.set()
+            third.set()
+            finish.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    assert second_caption["ja"] in saved.with_name("transcript.ja.md").read_text(encoding="utf-8")
+    assert second_caption["text"] in saved.with_name("transcript.en.md").read_text(encoding="utf-8")
+    assert [(r["seq"], r["ja"], r["translations"]["en"]["text"]) for r in load_jsonl_entries(saved)] == [
+        (c["seq"], c["ja"], c["text"]) for c in (first_caption, second_caption)
+    ]
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+@pytest.mark.parametrize("rejoin", [None, "after_leave", "before_leave", "during_save"])
+@run_async
+async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path, monkeypatch, cancel, rejoin):
+    from threading import Event
+
+    entered, release = Event(), Event()
+    async with classroom(recording_config(tmp_path)) as lesson:
+        client, student = await join(lesson)
+        _, teacher = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await speak(lesson)
+        english = await wait_for(student, "caption", seq=1, lang="en")
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+
+        def slow_chinese(text, lang):
+            if lang == "zh":
+                entered.set()
+                assert release.wait(5)
+            return translate(text, lang)
+
+        async def end_while_translating():
+            with monkeypatch.context() as patch:
+                patch.setattr(lesson, "_recording_wait_s", 0.2)
+                assert await asyncio.wait_for(lesson.control("end"), 2) is None
+            await wait_for(teacher, "session", state="ended")
+            assert (await wait_for(teacher, "error"))["code"] == "recording_pending"
+
+        monkeypatch.setattr(mt, "translate", slow_chinese)
+        try:
+            await lesson.set_lang(client, "zh")
+            assert await asyncio.to_thread(entered.wait, 2)
+            if rejoin == "during_save":
+                await end_while_translating()
+            if rejoin:
+                old = client
+                if rejoin == "after_leave":
+                    await lesson.leave(old)
+                client, student = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+                if rejoin != "after_leave":
+                    await lesson.leave(old)
+            if cancel:
+                ending = asyncio.create_task(lesson.control("end"))
+                await wait_for(teacher, "session", state="ended")
+                await lesson.leave(client)
+                assert await asyncio.wait_for(ending, 2) is not None
+            else:
+                await end_while_translating()
+                release.set()
+                chinese = await wait_for(student, "caption", seq=1, lang="zh")
+            await asyncio.wait_for(lesson.control("start"), 2)
+            assert lesson.state == "live"
+        finally:
+            release.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    row, = saved.read_text(encoding="utf-8").splitlines()
+    translations = json.loads(row)["translations"]
+    assert translations["en"]["text"] == english["text"]
+    if cancel:
+        assert set(translations) == {"en"}
+    else:
+        assert translations["zh"]["text"] == chinese["text"]
+        assert chinese["text"] in saved.with_name("transcript.zh.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
+@pytest.mark.parametrize("route", ["rejoin", "queued_ordinary", "congestion", "already_busy", "ordinary", "late"])
+@run_async
+async def test_end_records_only_switches_requested_before_live_drain(
+    tmp_path, monkeypatch, source, target, route,
+):
+    from threading import Event
+
+    from server.config import Language
+
+    config = recording_config(tmp_path)
+    congested = route in ("congestion", "already_busy")
+    requested = congested or route in ("rejoin", "queued_ordinary")
+    if congested:
+        config.limits.mt_replay_watermark = 1
+    if route == "queued_ordinary":
+        config.languages.append(Language(code="ko", label="한국어"))
+    live, release_live, replay, release_replay = (Event() for _ in range(4))
+    release_ordinary = Event()
+    history_requests = []
+    async with classroom(config) as lesson:
+        client, student = await join(lesson, lang=source)
+        _, teacher = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await speak(lesson)
+        first = await wait_for(student, "caption", seq=1, lang=source)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+
+        def hold_translations(text, lang):
+            if lang == source and text != first["ja"]:
+                live.set()
+                assert release_live.wait(10)
+            if lang in (target, "ko") and text == first["ja"]:
+                history_requests.append(lang)
+                replay.set()
+                release = release_replay if lang == target else release_ordinary
+                assert release.wait(10)
+            return translate(text, lang)
+
+        monkeypatch.setattr(mt, "translate", hold_translations)
+        try:
+            await speak(lesson, 2000)
+            assert await asyncio.to_thread(live.wait, 3)
+            if congested:
+                client, student = await join(lesson, lang=source, last_seq=0)
+                if route == "congestion":
+                    await lesson.set_lang(client, target)
+                await speak(lesson, 3000)
+                await wait_for(teacher, "asr_final", seq=3)
+                if route == "already_busy":
+                    for lang in (target, source, target):
+                        await lesson.set_lang(client, lang)
+            else:
+                if requested:
+                    await lesson.set_lang(client, target)
+                if route == "queued_ordinary":
+                    await join(lesson, lang="ko", last_seq=0)
+                await lesson.leave(client)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(lesson, "_recording_wait_s", 0.2)
+                await lesson.control("end")
+                assert (await wait_for(teacher, "error"))["code"] == "recording_pending"
+            if not congested:
+                client, student = await join(
+                    lesson, lang=source if route == "late" else target, last_seq=0,
+                )
+                if route == "late":
+                    await lesson.set_lang(client, target)
+            release_live.set()
+            assert await asyncio.to_thread(replay.wait, 3)
+            assert history_requests == [target]
+            if requested:
+                with monkeypatch.context() as patch:
+                    patch.setattr(lesson, "_recording_wait_s", 0.2)
+                    await lesson.control("end")
+                release_replay.set()
+                switched = await wait_for(student, "caption", seq=1, lang=target)
+                assert not switched["untranslated"]
+            await asyncio.wait_for(lesson.control("start"), 3)
+            assert lesson.state == "live"
+        finally:
+            release_live.set()
+            release_replay.set()
+            release_ordinary.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    rows = [json.loads(line) for line in saved.read_text(encoding="utf-8").splitlines()]
+    assert [row["seq"] for row in rows] == ([1, 2, 3] if congested else [1, 2])
+    translations = rows[0]["translations"]
+    assert translations[source]["text"] == first["text"]
+    if requested:
+        assert set(translations) == {source, target}
+        assert translations[target]["text"] == switched["text"]
+        assert switched["text"] in saved.with_name(f"transcript.{target}.md").read_text(encoding="utf-8")
+    else:
+        assert set(translations) == {source}
+
+
+@run_async
+async def test_busy_switch_does_not_claim_earlier_unrequested_replays(tmp_path, monkeypatch):
+    from threading import Event
+
+    config = recording_config(tmp_path)
+    config.limits.mt_replay_watermark = 1
+    second, third, ordinary = (Event() for _ in range(3))
+    allow_second, allow_third, allow_ordinary = (Event() for _ in range(3))
+    async with classroom(config) as lesson:
+        _, student = await join(lesson)
+        _, teacher = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await speak(lesson)
+        first = await wait_for(student, "caption", seq=1)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+
+        def hold_translations(text, lang):
+            if lang == "en":
+                entered, release = (third, allow_third) if second.is_set() else (second, allow_second)
+                entered.set()
+                assert release.wait(10)
+            elif text == first["ja"]:
+                ordinary.set()
+                assert allow_ordinary.wait(10)
+            return translate(text, lang)
+
+        monkeypatch.setattr(mt, "translate", hold_translations)
+        try:
+            await speak(lesson, 2000)
+            assert await asyncio.to_thread(second.wait, 3)
+            client, switching = await join(lesson, last_seq=1)
+            await speak(lesson, 3000)
+            await wait_for(teacher, "asr_final", seq=3)
+            await lesson.set_lang(client, "zh")
+            with monkeypatch.context() as patch:
+                patch.setattr(lesson, "_recording_wait_s", 0.2)
+                await lesson.control("end")
+                assert (await wait_for(teacher, "error"))["code"] == "recording_pending"
+            allow_second.set()
+            delivered = await wait_for(switching, "caption", seq=2, lang="zh")
+            assert await asyncio.to_thread(third.wait, 3)
+            await lesson.leave(client)
+            await join(lesson, lang="zh", last_seq=0)
+            allow_third.set()
+            assert await asyncio.to_thread(ordinary.wait, 3)
+            with monkeypatch.context() as patch:
+                patch.setattr(lesson, "_recording_wait_s", 2)
+                await lesson.control("start")
+            assert lesson.state == "live"
+        finally:
+            allow_second.set()
+            allow_third.set()
+            allow_ordinary.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    rows = [json.loads(line) for line in saved.read_text(encoding="utf-8").splitlines()]
+    assert set(rows[0]["translations"]) == {"en"}
+    assert rows[1]["translations"]["zh"]["text"] == delivered["text"]
+
+
 def saved_entries(tmp_path):
     import json
     return sorted(
@@ -463,6 +817,7 @@ async def test_three_lessons_keep_separate_recordings(tmp_path, between_lessons)
             if key != 1000:
                 for action in between_lessons:
                     await lesson.control(action)
+                    assert lesson.state == ("paused" if action == "pause" else "ended")
             await lesson.control("start")
             await speak(lesson, key)
             saved = await lesson.control("end")

@@ -34,10 +34,14 @@ const state = {
   ws: null,
   joined: false,
   acceptedTeacherCode: null,
+  studentJoinCode: null,
+  displayedStudentUrl: null,
+  teacherSession: null,
   localTeacherCode: null,
   sessionState: "idle",
   recordingSaveError: null,
-  startPending: false,
+  startPending: null,
+  stopPending: null,
   hasJoinInfo: false,
   lessonId: "",
   endConfirming: false,
@@ -270,20 +274,19 @@ function applyCertWarning(message) {
   el.certWarning.hidden = !text;
 }
 
-function applyJoinInfo(code, joinUrl) {
-  if (typeof joinUrl === "string" && joinUrl) {
-    if (el.joinUrl.textContent !== joinUrl) {
-      el.qr.textContent = "";
-      new QRCode(el.qr, { text: joinUrl, width: 200, height: 200 });
-    }
+function applyJoinInfo(code, joinUrl, studentUrl = null) {
+  if (typeof joinUrl === "string" && joinUrl && el.joinUrl.textContent !== joinUrl) {
+    el.qr.textContent = "";
+    new QRCode(el.qr, { text: joinUrl, width: 200, height: 200 });
     el.joinUrl.textContent = joinUrl;
   }
-  if (typeof code === "string" && code) {
+  if (typeof code === "string" && code && el.joinCode.textContent !== code) {
     el.joinCode.textContent = code;
     el.joinCodeLive.textContent = code; // 開始後に遅れて来る生徒のため
   }
   if ((typeof code === "string" && code) || (typeof joinUrl === "string" && joinUrl)) {
     state.hasJoinInfo = true;
+    state.displayedStudentUrl = studentUrl;
   }
 }
 
@@ -304,6 +307,11 @@ async function refreshJoinInfo() {
     }
     if (info.code || info.join_url) {
       applyJoinInfo(info.code, info.join_url);
+    } else if (state.joined && state.studentJoinCode && info.student_url &&
+               info.student_url !== state.displayedStudentUrl) {
+      const url = new URL(info.student_url);
+      url.searchParams.set("code", state.studentJoinCode);
+      applyJoinInfo(state.studentJoinCode, url.href, info.student_url);
     }
     setLocalTeacherCode(info.teacher_code);
     el.networkError.hidden = true;
@@ -371,18 +379,24 @@ async function init() {
     setEndConfirming(false);
     const session = state.sessionState;
     const ws = state.ws;
-    state.startPending = true;
+    const pending = microphone.ensureReady();
+    state.startPending = pending;
     setButtons();
     try {
-      await microphone.ensureReady();
+      await pending;
+      if (state.startPending !== pending) return;
       if (session !== "live" && state.sessionState === session && state.ws === ws) {
         sendControl("start");
       }
     } catch (err) {
-      el.micStatus.textContent = `マイクを取得できませんでした: ${err.message}`;
+      if (state.startPending === pending) {
+        el.micStatus.textContent = `マイクを取得できませんでした: ${err.message}`;
+      }
     } finally {
-      state.startPending = false;
-      setButtons();
+      if (state.startPending === pending) {
+        state.startPending = null;
+        setButtons();
+      }
     }
   });
   el.pauseBtn.addEventListener("click", () => {
@@ -419,7 +433,7 @@ async function init() {
   }
   el.recordToggle.addEventListener("change", () => {
     if (state.joined && state.ws.readyState === WebSocket.OPEN) {
-      state.ws.send(JSON.stringify({ type: "recording", on: el.recordToggle.checked }));
+      sendAfterAudio({ type: "recording", on: el.recordToggle.checked });
     }
   });
 
@@ -432,13 +446,25 @@ function applyRecording(on) {
   el.recordToggle.checked = on; // サーバーの状態を正とする
 }
 
-function connect(code) {
+function teacherReplaced() {
+  state.acceptedTeacherCode = null;
+  state.teacherSession = null;
+  clearPartial();
+  const message = "別のタブ・端末で先生ページが接続されたため、この接続は終了しました。";
+  setPageState("disconnected", message);
+  el.pageError.textContent = message;
+  el.pageError.hidden = false;
+}
+
+function connect(code, teacherSession = null) {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   state.ws = ws;
   ws.addEventListener("open", () => {
     if (state.ws !== ws) return;
-    ws.send(JSON.stringify({ type: "join", role: "teacher", code }));
+    const join = { type: "join", role: "teacher", code };
+    if (teacherSession) join.teacher_session = teacherSession;
+    ws.send(JSON.stringify(join));
   });
   ws.addEventListener("message", (ev) => {
     if (state.ws !== ws) return;
@@ -452,19 +478,17 @@ function connect(code) {
     clearAudioQueue();
     state.ws = null;
     state.joined = false;
+    state.studentJoinCode = null;
+    state.displayedStudentUrl = null;
+    if (ev.code === 4000 || state.stopPending) releaseMicrophone();
+    else microphone.disconnect();
+    state.stopPending = null;
     setEndConfirming(false);
     applyInferenceState("ready");
     setButtons();
     if (ev.code === 4000) {
       // 後勝ち接続に置き換えられた（E-08）。再接続すると互いにキックし合うので止まる
-      state.acceptedTeacherCode = null;
-      microphone.release();
-      clearPartial();
-      const replacedMessage =
-        "別のタブ・端末で先生ページが接続されたため、この接続は終了しました。";
-      setPageState("disconnected", replacedMessage);
-      el.pageError.textContent = replacedMessage;
-      el.pageError.hidden = false;
+      teacherReplaced();
       return;
     }
     if (!state.acceptedTeacherCode) {
@@ -472,7 +496,9 @@ function connect(code) {
       return;
     }
     setPageState("disconnected", "サーバーとの接続が切れました。再接続中…");
-    setTimeout(() => connect(state.acceptedTeacherCode), 2000);
+    setTimeout(() => {
+      if (!state.ws && state.acceptedTeacherCode) connect(state.acceptedTeacherCode, state.teacherSession);
+    }, 2000);
   });
 }
 
@@ -480,6 +506,8 @@ function handleMessage(msg, ws, code) {
   switch (msg.type) {
     case "joined":
       state.acceptedTeacherCode = code;
+      state.studentJoinCode = msg.join_code || null;
+      state.teacherSession = msg.teacher_session || null;
       state.joined = true;
       el.teacherCode.value = "";
       el.teacherJoinForm.hidden = true;
@@ -506,8 +534,14 @@ function handleMessage(msg, ws, code) {
     case "join_rejected":
       if (state.acceptedTeacherCode) setPageState("disconnected");
       state.acceptedTeacherCode = null;
+      state.teacherSession = null;
       state.ws = null;
+      releaseMicrophone();
       ws.close();
+      if (msg.reason === "replaced") {
+        teacherReplaced();
+        break;
+      }
       showTeacherJoinForm(msg.reason === "rate_limited"
         ? "参加を一時的に制限しています。しばらく待ってからやり直してください。"
         : "先生コードが違います。サーバーPCの起動案内を確認してください。");
@@ -584,6 +618,9 @@ function applyStats(msg) {
 
 function applySessionState(s) {
   const prevState = state.sessionState;
+  if (s === "ended" || s === "idle" || (s === "paused" && state.stopPending === "pause")) {
+    state.stopPending = null;
+  }
   if (s === "live" && prevState !== "live") {
     clearAudioQueue();
     microphone.resetCapture();
@@ -606,7 +643,7 @@ function applySessionState(s) {
     clearPartial(); // 一時停止・終了で暫定行を残さない（#29）
   }
   if (s === "ended") {
-    microphone.release();
+    releaseMicrophone();
   }
   if (s !== "live" && s !== "paused") {
     setEndConfirming(false);
@@ -616,14 +653,16 @@ function applySessionState(s) {
 
 function setButtons() {
   const connected = state.joined;
+  const stopping = state.stopPending !== null;
   const s = state.sessionState;
-  const recoverMic = s === "live" && !microphone.isReady();
+  const recoverMic = s === "live" && !stopping && !microphone.isReady();
   el.startBtn.textContent = recoverMic ? "マイクを再開" : s === "paused" ? "再開" : "開始";
-  el.startBtn.disabled = !connected || state.startPending || (s === "live" && !recoverMic);
-  el.pauseBtn.disabled = !connected || s !== "live";
-  el.endBtn.disabled = !connected || (s !== "live" && s !== "paused" && !state.recordingSaveError);
+  el.startBtn.disabled = !connected || stopping || Boolean(state.startPending) || (s === "live" && !recoverMic);
+  el.pauseBtn.disabled = !connected || stopping || s !== "live";
+  el.endBtn.disabled = !connected || state.stopPending === "end" ||
+    (s !== "live" && s !== "paused" && !state.recordingSaveError);
   if (el.endBtn.disabled) setEndConfirming(false);
-  el.recordToggle.disabled = !connected;
+  el.recordToggle.disabled = !connected || stopping;
 }
 
 function clearRecordingSaveWarning() {
@@ -650,7 +689,12 @@ function applyRecordingSaveError(message) {
 function sendControl(action) {
   if (state.joined && state.ws.readyState === WebSocket.OPEN) {
     if (action === "end") clearRecordingSaveWarning();
-    state.ws.send(JSON.stringify({ type: "control", action }));
+    if (action !== "start" && state.sessionState !== "ended") {
+      state.stopPending = action;
+      if (action === "end") releaseMicrophone();
+      setButtons();
+    }
+    sendAfterAudio({ type: "control", action });
   }
 }
 
@@ -678,7 +722,13 @@ function setMicNoticeSlot(slot, text) {
   el.micNotice.hidden = !message;
 }
 
-function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onReadinessChange, onPcm, isLive) {
+function releaseMicrophone() {
+  state.startPending = null;
+  microphone.release();
+}
+
+function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange, onPcm, session) {
+  const isLive = () => session() === "live";
   const STORAGE_MIC_DEVICE = "lb_mic_device_id";
   const STORAGE_MIC_PRESET = "lb_mic_preset";
   let micReady = false;
@@ -771,7 +821,7 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     }
     // 保存された選択を復元する。見つからなければ既定へ落とすが、**黙って落とさない** —
     // ピンマイクのつもりで内蔵マイクが使われるのが、この機能で一番まずい失敗
-    const wanted = micReady ? micDeviceId : storageGet(STORAGE_MIC_DEVICE) || "";
+    const wanted = micDeviceId;
     const found = wanted === "" || inputs.some((d) => d.deviceId === wanted);
     micSelect.value = found ? wanted : "";
     if (!found) {
@@ -782,8 +832,8 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
   }
 
   /** 指定デバイスのマイクストリームを取る（グラフには触らない）。 */
-  function getMicStream(deviceId) {
-    const preset = MIC_PRESETS[micPresetKey] || MIC_PRESETS[DEFAULT_MIC_PRESET];
+  function getMicStream(deviceId, presetKey) {
+    const preset = MIC_PRESETS[presetKey] || MIC_PRESETS[DEFAULT_MIC_PRESET];
     const audio = {
       channelCount: 1,
       echoCancellation: preset.echoCancellation,
@@ -867,16 +917,17 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     }
     autoRecoverAttempts++;
     lastAutoRecoverAt = now;
+    const targetCtx = audioCtx;
     autoRecoverPromise = (async () => {
       try {
-        const targetCtx = audioCtx;
         if (targetCtx && targetCtx.state !== "running") {
           await targetCtx.resume();
         }
-        if (!isLive() || !micReady) return false;
+        if (targetCtx !== audioCtx || !isLive() || !micReady) return false;
         if (!hasLiveMic()) {
-          const pending = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");
+          const pending = micRequest?.result === null ? micRequest : requestMic("recover", micDeviceId);
           const outcome = await pending.done;
+          if (outcome.status === "superseded") return false;
           if (outcome.status !== "ready") {
             throw outcome.error || new Error("microphone recover failed");
           }
@@ -891,14 +942,13 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
         onReadinessChange();
         return true;
       } catch {
+        if (targetCtx !== audioCtx || !isLive()) return false;
         lastAutoRecoverFailed = true;
-        if (isLive()) {
-          showLiveNotice("マイクの自動再開に失敗しました。「マイクを再開」を押してください。");
-        }
+        showLiveNotice("マイクの自動再開に失敗しました。「マイクを再開」を押してください。");
         onReadinessChange();
         return false;
       } finally {
-        autoRecoverPromise = null;
+        if (targetCtx === audioCtx) autoRecoverPromise = null;
       }
     })();
     return autoRecoverPromise;
@@ -911,17 +961,18 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
    * 切替で無音の穴を作らない。
    * マイクの切替では `AudioContext` と現在の `AudioWorkletNode` を使い回す。
    */
-  function attachStream(stream, deviceId) {
+  function attachStream(stream, deviceId, presetKey) {
     const source = audioCtx.createMediaStreamSource(stream);
     source.connect(workletNode);
     if (micSource) micSource.disconnect();
-    if (micStream) {
+    if (micStream && micStream !== stream) {
       detachTrackListeners(micStream);
       micStream.getTracks().forEach((t) => t.stop());
     }
     micSource = source;
     micStream = stream;
     micDeviceId = deviceId;
+    micPresetKey = presetKey;
     trackMuted = false;
     for (const track of stream.getAudioTracks()) {
       track.onended = handleTrackEnded;
@@ -930,48 +981,100 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     }
     onReadinessChange();
     storageSet(STORAGE_MIC_DEVICE, deviceId);
+    storageSet(STORAGE_MIC_PRESET, presetKey);
   }
 
   /** select の操作。失敗したら選択を元へ戻し、理由を出す。 */
   async function onMicSelected() {
     const wanted = micSelect.value;
-    if (!micReady) return;
+    if (!micReady) {
+      // 時限の合間は選択だけを更新し、次の開始操作までマイクを開かない。
+      micDeviceId = wanted;
+      storageSet(STORAGE_MIC_DEVICE, wanted);
+      return;
+    }
     if (wanted === micDeviceId && micRequest?.result !== null) return;
-    await requestMic("select", wanted).done;
+    const preset = micRequest?.result === null ? micRequest.presetKey : micPresetKey;
+    await requestMic("select", wanted, preset).done;
   }
 
   async function onMicPresetChanged() {
-    const previous = micPresetKey;
     const wanted = resolvePresetKey(micPreset.value);
-    if (wanted === previous) return;
-    micPresetKey = wanted;
     micPreset.value = wanted;
-    storageSet(STORAGE_MIC_PRESET, wanted);
-    if (!micReady) return;
-    const outcome = await requestMic("preset", micDeviceId).done;
-    if (outcome.status === "failed") {
-      micPresetKey = previous;
-      micPreset.value = previous;
-      storageSet(STORAGE_MIC_PRESET, previous);
+    if (!micReady) {
+      micPresetKey = wanted;
+      storageSet(STORAGE_MIC_PRESET, wanted);
+      return;
     }
+    if (wanted === micPresetKey && micRequest?.result !== null) return;
+    const device = micRequest?.result === null ? micRequest.deviceId : micDeviceId;
+    await requestMic("preset", device, wanted).done;
   }
 
   function hasLiveMic() {
     return Boolean(micStream) && micStream.getAudioTracks().some((track) => track.readyState === "live");
   }
 
-  function requestMic(intent, deviceId) {
+  async function initializeCapture(stream) {
+    // 初期化の途中で終了しても release が両方を解放できるよう、待つ前に登録する。
+    micStream = stream;
+    const ctx = createAudioContext();
+    audioCtx = ctx;
+    await ctx.resume();
+    if (audioCtx !== ctx) return;
+    await ctx.audioWorklet.addModule("/static/audio-worklet.js");
+    if (audioCtx !== ctx) return;
+    audioMute = ctx.createGain();
+    audioMute.gain.value = 0;
+    audioMute.connect(ctx.destination);
+    ctx.onstatechange = () => handleContextStateChange(ctx);
+    replaceAudioWorklet();
+  }
+
+  function restorePendingSelection() {
+    if (micRequest?.result === null) {
+      micSelect.value = micDeviceId;
+      if (micPreset) micPreset.value = micPresetKey;
+    }
+  }
+
+  function cancelMicRequest(reason) {
+    if (reason !== "replace") restorePendingSelection();
+    if (reason === "interrupt" && micRequest?.result === null && micRequest.intent !== "recover") {
+      showMicNotice("切り替えを中止しました。前のマイクと集音モードに戻しました。");
+    }
+    micRequest?.settle({ status: "superseded" });
+    micRequest = null;
+  }
+
+  function requestMic(intent, deviceId, presetKey = micPresetKey) {
+    const requestedWhileConnected = Boolean(session());
+    cancelMicRequest("replace");
+    // 初期化中だけ、取得条件と表示が食い違わないよう選択を固定する。
+    const opening = !micReady;
+    const wasDisabled = micSelect.disabled;
+    if (opening) {
+      micSelect.disabled = true;
+      if (micPreset) micPreset.disabled = true;
+    }
     let resolve;
     const request = {
+      // 機器とモードを1組で引き継ぎ、接続できた組だけを保存する。
+      intent,
+      deviceId,
+      presetKey,
       result: null,
       done: new Promise((done) => { resolve = done; }),
       settle(result) {
         if (this.result !== null) return;
         this.result = result;
+        if (opening) {
+          micSelect.disabled = wasDisabled;
+          if (micPreset) micPreset.disabled = false;
+        }
         resolve(result);
       },
     };
-    micRequest?.settle({ status: "superseded" });
     micRequest = request;
     (async () => {
       let stream;
@@ -979,19 +1082,30 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
       let notice = "";
       try {
         try {
-          stream = await getMicStream(acquiredId);
+          stream = await getMicStream(acquiredId, presetKey);
         } catch (err) {
           if (micRequest !== request) return;
           if (intent !== "recover" || !acquiredId) throw err;
-          stream = await getMicStream("");
+          if (!session()) throw err;
+          stream = await getMicStream("", presetKey);
           acquiredId = "";
           notice = "前回選んだマイクを使えませんでした。既定のマイクを使います。";
         }
+        if (micRequest === request && requestedWhileConnected && !session()) cancelMicRequest("interrupt");
         if (micRequest !== request) {
           stream.getTracks().forEach((track) => track.stop());
           return;
         }
-        attachStream(stream, acquiredId);
+        if (!micReady) {
+          await initializeCapture(stream);
+          if (micRequest !== request) return;
+        }
+        attachStream(stream, acquiredId, presetKey);
+        if (!micReady) {
+          micReady = true;
+          resetRecoveryBudget();
+          showLiveNotice("");
+        }
         micSelect.value = acquiredId;
         showMicNotice(notice);
         micStatus.textContent = intent === "select"
@@ -1001,17 +1115,18 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
             : "マイク取得済み。";
         request.settle({ status: "ready" });
       } catch (error) {
+        if (micRequest !== request) return;
         if (stream && stream !== micStream) {
           stream.getTracks().forEach((track) => track.stop());
         }
-        if (micRequest !== request) return;
-        micSelect.value = micDeviceId;
+        restorePendingSelection();
         if (intent === "select") {
           showMicNotice(`このマイクを使えませんでした（${error.name}）。前のマイクのままです。`);
         } else if (intent === "preset") {
           showMicNotice(`集音モードを切り替えられませんでした（${error.name}）。前の設定のままです。`);
         }
         request.settle({ status: "failed", error });
+        if (!micReady) release();
       }
       refreshMicList();
     })();
@@ -1040,8 +1155,8 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
   }
 
   function release() {
-    micRequest?.settle({ status: "superseded" });
-    micRequest = null;
+    if (micReady || micRequest) micStatus.textContent = "マイクを停止しました。";
+    cancelMicRequest("release");
     micReady = false;
     autoRecoverPromise = null;
     resetRecoveryBudget();
@@ -1091,12 +1206,14 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     const initialRequest = micRequest;
     const wasPending = initialRequest?.result === null;
     if (audioCtx && audioCtx.state !== "running") {
+      const ctx = audioCtx;
       await audioCtx.resume();
+      if (ctx !== audioCtx) return;
     }
     if (micReady) {
       let request = wasPending || micRequest !== initialRequest ? micRequest : null;
       if (!request && !hasLiveMic()) {
-        request = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");
+        request = requestMic("recover", micDeviceId);
       }
       while (request) {
         const result = await request.done;
@@ -1115,40 +1232,9 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
       micStatus.textContent = "マイク取得済み。";
       return;
     }
-    // **マイクを取ってから**音声グラフを作る。`AudioContext.resume()` はユーザー操作の
-    // 文脈でしか解決しないうえ、許可が下りなければグラフは要らない。
-    // 許可を拒否されたあと「開始」を押し直すとここへ戻ってくるので、
-    // グラフの構築は一度きりにする（毎回作ると AudioContext が積み上がる）
-    const wanted = storageGet(STORAGE_MIC_DEVICE) || "";
-    let deviceId = wanted;
-    let stream;
-    try {
-      stream = await getMicStream(wanted);
-    } catch (err) {
-      if (!wanted) throw err; // 既定のマイクすら取れない＝呼び出し側で理由を出す
-      // 前回のマイクが無くなっただけ。許可の取得ごと失敗させずに既定でやり直す
-      stream = await getMicStream("");
-      deviceId = "";
-      showMicNotice("前回選んだマイクを使えませんでした。既定のマイクを使います。");
-    }
-    if (audioCtx === null) {
-      const ctx = createAudioContext();
-      await ctx.resume();
-      await ctx.audioWorklet.addModule("/static/audio-worklet.js");
-      const mute = ctx.createGain();
-      mute.gain.value = 0; // ワークレットをグラフに保持しつつスピーカーには出さない
-      mute.connect(ctx.destination);
-      audioCtx = ctx;
-      ctx.onstatechange = () => handleContextStateChange(ctx);
-      audioMute = mute;
-      replaceAudioWorklet();
-    }
-    attachStream(stream, deviceId);
-    micReady = true;
-    resetRecoveryBudget();
-    showLiveNotice("");
-    micStatus.textContent = "マイク取得済み。";
-    await refreshMicList(); // 許可が下りたのでラベル付きの一覧が取れる
+    const initial = requestMic("recover", micDeviceId);
+    const result = await initial.done;
+    if (result.status === "failed") throw result.error;
   }
 
   function isReady() {
@@ -1157,6 +1243,7 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
 
   function watchDevices() {
     // マイク選択（#30）。許可済みなら再読み込み直後から一覧が出る
+    micDeviceId = storageGet(STORAGE_MIC_DEVICE) || "";
     micPresetKey = resolvePresetKey(storageGet(STORAGE_MIC_PRESET));
     if (micPreset) {
       micPreset.value = micPresetKey;
@@ -1175,6 +1262,10 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
     ensureReady,
     isReady,
     release,
+    disconnect() {
+      if (!micReady && micStream) release();
+      else if (autoRecoverPromise) cancelMicRequest("interrupt");
+    },
     recycleBuffer,
     resetRecoveryBudget,
     resetCapture() {
@@ -1183,7 +1274,8 @@ function createMicrophone({ micSelect, micPreset, micNotice, micStatus }, onRead
   };
 }
 
-const microphone = createMicrophone(el, setButtons, handlePcm, () => state.sessionState === "live");
+const microphone = createMicrophone(el, setButtons, handlePcm,
+  () => state.joined && !state.stopPending ? state.sessionState : null);
 
 const pendingAudioQueue = [];
 let audioDrainTimer = null;
@@ -1203,9 +1295,27 @@ function clearAudioQueue() {
     audioDrainScheduled = false;
   }
   while (pendingAudioQueue.length > 0) {
-    microphone.recycleBuffer(pendingAudioQueue.shift());
+    microphone.recycleBuffer(pendingAudioQueue.shift().buffer);
   }
   clearCongestionWarning();
+}
+
+function sendAfterAudio(message) {
+  const data = JSON.stringify(message);
+  const last = pendingAudioQueue[pendingAudioQueue.length - 1];
+  if (!last) {
+    state.ws.send(data);
+    return;
+  }
+  // 同じ音声の後で何度切り替えても、最後の記録設定と停止要求だけを残す。
+  last[message.type] = data;
+  flushAudioQueue();
+}
+
+function finishAudioChunk({ buffer, recording, control }) {
+  microphone.recycleBuffer(buffer);
+  if (recording) state.ws.send(recording);
+  if (control) state.ws.send(control);
 }
 
 function scheduleAudioDrain() {
@@ -1228,13 +1338,14 @@ function flushAudioQueue() {
     clearAudioQueue();
     return;
   }
+  // 終了確定後は新しい音声が増えない。切断でタイマーが消える前に残りと終了指示を渡す。
   while (
     pendingAudioQueue.length > 0 &&
-    (state.ws.bufferedAmount || 0) <= WS_BUFFERED_LIMIT_BYTES
+    (state.stopPending === "end" || (state.ws.bufferedAmount || 0) <= WS_BUFFERED_LIMIT_BYTES)
   ) {
     const chunk = pendingAudioQueue.shift();
-    state.ws.send(chunk);
-    microphone.recycleBuffer(chunk);
+    state.ws.send(chunk.buffer);
+    finishAudioChunk(chunk);
   }
   if (pendingAudioQueue.length > 0) {
     scheduleAudioDrain();
@@ -1244,23 +1355,20 @@ function flushAudioQueue() {
 }
 
 function enqueueAudioChunk(buffer) {
-  pendingAudioQueue.push(buffer);
-  let dropped = false;
-  while (pendingAudioQueue.length > WS_SEND_QUEUE_MAX) {
-    microphone.recycleBuffer(pendingAudioQueue.shift());
-    dropped = true;
-  }
-  if (dropped) {
+  pendingAudioQueue.push({ buffer });
+  flushAudioQueue();
+  if (pendingAudioQueue.length > WS_SEND_QUEUE_MAX) {
+    finishAudioChunk(pendingAudioQueue.shift());
     congestionWarned = true;
     setMicNoticeSlot("congestion", WS_CONGESTION_WARNING);
   }
-  flushAudioQueue();
 }
 
 function handlePcm(buffer) {
   updateMicMeter(buffer);
   if (
     state.sessionState === "live" &&
+    !state.stopPending &&
     state.joined &&
     state.ws.readyState === WebSocket.OPEN
   ) {

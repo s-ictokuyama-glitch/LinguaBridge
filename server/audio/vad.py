@@ -277,9 +277,11 @@ class VoiceSegmenter:
         self._frames: list[np.ndarray] = []
         self._utt_start_sample = 0
         self._last_speech_end_sample = 0
-        self._silence_run = 0
-        self._speech_run = 0  # 発話開始待ちの連続音声フレーム数
-        self._continue_after_force = False
+        self._silence_run = 0  # 短い物音を挟んでも累積する確定待ちの無音
+        self._trailing_silence = self._silence_frames_to_close  # 連続無音が確定待ち未満なら継続閾値を使う
+        self._speech_run = 0  # 発話の開始・再開を判定する連続音声フレーム数
+        self._speech_before_dip = 0  # 無声区間の直前にあった、未確定の短い音声
+        self._dip_frames = 0
         # 発話終了後、TurnBoundary をまだ出していない間だけ数える無音フレーム
         self._post_silence_run: int | None = None
         # プリロール: 発話開始判定の直前の音声を発話に含める（語頭の欠けを防ぐ。
@@ -287,8 +289,10 @@ class VoiceSegmenter:
         # start_speech_ms ぶんのフレームも「開始と判定される前」なのでここに溜まる。
         # その数を足しておかないと、開始待ちのぶんだけプリロールが食われて語頭が削れる
         self._pre_roll_frames = max(0, pre_roll_ms // frame_ms)
+        # 強制分割の直後は、確定前の短音節と次の音節の間の無声分も保持する。
+        self._opening_frames = self._pre_roll_frames + self._speech_frames_to_open
         self._pre_roll: deque[np.ndarray] = deque(
-            maxlen=self._pre_roll_frames + self._speech_frames_to_open
+            maxlen=self._opening_frames + self._silence_frames_to_close - 1
         )
 
     @property
@@ -344,28 +348,64 @@ class VoiceSegmenter:
         self._post_silence_run = None
         self._reset_utterance()
 
-    def _reset_utterance(self) -> None:
+    def _reset_utterance(self, *, keep_continuation: bool = False) -> None:
         self._frames = []
         self._utt_start_sample = 0
         self._last_speech_end_sample = 0
         self._silence_run = 0
+        if not keep_continuation:
+            self._trailing_silence = self._silence_frames_to_close
         self._speech_run = 0
-        self._continue_after_force = False
+        self._speech_before_dip = 0
+        self._dip_frames = 0
 
     def _process_frame(self, frame: np.ndarray) -> list[SegmenterEvent]:
         self._offset += frame.size
-        speech = self._detect_speech(frame, bool(self._frames))
+        continuing = self._trailing_silence < self._silence_frames_to_close
+        speech = self._detect_speech(frame, continuing)
         if speech:
+            self._speech_run += 1
             self.last_speech_at = time.monotonic()
+        else:
+            if self._speech_run:
+                self._speech_before_dip = (
+                    self._speech_run if continuing and self._speech_run < self._speech_frames_to_open else 0
+                )
+                self._speech_run = 0
+                self._dip_frames = 0
+                if continuing:
+                    # 分割後の語頭が未確定でも、直前の音声で連続無音は途切れる。
+                    self._trailing_silence = 0
+            if continuing:
+                self._trailing_silence += 1
+                if self._trailing_silence >= self._silence_frames_to_close:
+                    self._speech_before_dip = 0
+                elif self._speech_before_dip:
+                    self._dip_frames += 1
 
+        # 無声化の前後を合わせるときも、単発音2つだけでは再開しない。
+        confirmed = self._speech_run >= self._speech_frames_to_open or (
+            self._speech_before_dip > 0
+            and self._speech_run + self._speech_before_dip >= max(3, self._speech_frames_to_open)
+        )
         if not self._frames:
-            return self._process_idle_frame(frame, speech)
+            self._pre_roll.append(frame)
+            if not speech:
+                return self._silence_boundary(additional_frames=1)
+            if self._trailing_silence and not confirmed:
+                return []
+            return self._open()
 
-        events: list[SegmenterEvent] = [SpeechActivity()] if speech else []
+        events: list[SegmenterEvent] = []
         self._frames.append(frame)
         if speech:
-            self._silence_run = 0
-            self._last_speech_end_sample = self._offset
+            self._trailing_silence = 0
+            # 短音では確定待ちをやり直さない。短い無声化を挟んだ語尾の時刻は残す。
+            if confirmed:
+                self._silence_run = 0
+            if self._silence_run < self._speech_frames_to_open:
+                self._last_speech_end_sample = self._offset
+                events.append(SpeechActivity())
         else:
             self._silence_run += 1
             if self._silence_run >= self._silence_frames_to_close:
@@ -380,28 +420,18 @@ class VoiceSegmenter:
             events.append(segment)
         return events
 
-    def _process_idle_frame(self, frame: np.ndarray, speech: bool) -> list[SegmenterEvent]:
-        """発話が開いていないときのフレーム。開始判定と TurnBoundary をここで見る。"""
-        # 音声・無音を問わず溜める。start_speech_ms の判定待ちのフレームも発話に含める
-        self._pre_roll.append(frame)
-        continuation = self._continue_after_force
-        self._continue_after_force = False
-        if not speech:
-            self._speech_run = 0
-            return self._silence_boundary(additional_frames=1)
-
-        self._speech_run += 1
-        if not continuation and self._speech_run < self._speech_frames_to_open:
-            return []  # まだ発話とみなさない（VAD の誤検知1枚で立ち上げず、無音計数もリセットしない）
-
+    def _open(self) -> list[SegmenterEvent]:
         self._post_silence_run = None
         opening = list(self._pre_roll)
+        keep = self._opening_frames + (self._dip_frames if self._speech_before_dip else 0)
+        if len(opening) > keep:
+            del opening[:-keep]
         self._pre_roll.clear()
         self._utt_start_sample = self._offset - sum(f.size for f in opening)
         self._frames = opening
         self._last_speech_end_sample = self._offset
         self._silence_run = 0
-        self._speech_run = 0
+        self._trailing_silence = 0
         segment = self._maybe_force_close()
         return [SpeechActivity()] if segment is None else [SpeechActivity(), segment]
 
@@ -435,8 +465,8 @@ class VoiceSegmenter:
         """上限に達したら、直前 FORCE_LOOKBACK_S の中で一番静かなフレームで切る。
 
         上限ちょうどで切ると語の途中が割れ、次の Segment の文頭の語が別の語に化ける
-        （授業動画の実測。docs/bench/2026-10-25-lesson-asr.md）。切った後ろは捨てず、
-        次の発話の頭として開いたまま持ち越す。
+        （授業動画の実測。docs/bench/2026-10-25-lesson-asr.md）。切った後ろに音声が
+        あれば次の発話へ持ち越し、無声だけなら今の発話に含めて閉じる。
         """
         if self._offset - self._utt_start_sample < self._max_samples:
             return None
@@ -445,11 +475,8 @@ class VoiceSegmenter:
         quietest = int(np.argmin([np.abs(f.astype(np.int32)).mean() for f in tail])) if tail else 0
         keep = len(self._frames) - lookback + quietest + 1
         carried = self._frames[keep:]
-        if not carried:
-            ended_on_speech = self._silence_run == 0
-            segment = self._close(forced=True)
-            self._continue_after_force = ended_on_speech
-            return segment
+        if len(carried) <= self._trailing_silence:
+            return self._close(forced=True)
         kept = self._frames[:keep]
         cut_sample = self._utt_start_sample + sum(f.size for f in kept)
         speech_end = min(self._last_speech_end_sample, cut_sample)
@@ -482,8 +509,8 @@ class VoiceSegmenter:
 
     def _close(self, forced: bool) -> Segment:
         handoff_frames: list[np.ndarray] = []
-        if not forced and self._silence_run > 0 and len(self._frames) > self._silence_run:
-            handoff = min(self._silence_run // 2, self._pre_roll_frames)
+        if not forced and len(self._frames) > self._trailing_silence:
+            handoff = min(self._trailing_silence // 2, self._pre_roll_frames)
             if handoff > 0:
                 handoff_frames = self._frames[-handoff:]
                 self._frames = self._frames[:-handoff]
@@ -491,7 +518,8 @@ class VoiceSegmenter:
         # 直前まで数えていた無音を引き継ぐ（無音で閉じた場合は
         # すでに _silence_frames_to_close ぶん経っている）
         self._post_silence_run = self._silence_run
-        self._reset_utterance()
+        # 分割位置が強制上限や短い語頭直後の無声化に重なれば、継続閾値を引き継ぐ。
+        self._reset_utterance(keep_continuation=forced or self._speech_before_dip > 0)
         if handoff_frames:
             self._pre_roll.extend(handoff_frames)
         return segment

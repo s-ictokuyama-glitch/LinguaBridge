@@ -38,6 +38,7 @@ const state = {
   latestCard: null,
   renderRafId: null,
   scrollRafId: null,
+  followRafId: null,
   preserveScrollOnNextRender: false,
   tailStage: "idle", // "idle" | "speaking" | "translating"
   translatingTimerId: null,
@@ -156,6 +157,8 @@ function applyInferenceState(inferenceState) {
 function clearCards() {
   safeCancelRaf(state.renderRafId);
   state.renderRafId = null;
+  safeCancelRaf(state.followRafId);
+  state.followRafId = null;
   state.renderedCards.clear();
   state.latestCard = null;
   state.visibleStart = 0;
@@ -330,6 +333,22 @@ function scrollToLatest() {
   el.cards.scrollTop = el.cards.scrollHeight;
 }
 
+function followAfterAppend() {
+  if (state.followRafId !== null) return;
+  const anchor = state.latestCard;
+  state.followRafId = requestAnimationFrame(() => {
+    state.followRafId = null;
+    if (!state.following) return;
+    // 先頭の削除でも scrollTop は減るので、直前の末尾と表示枠の位置で判定する。
+    if (anchor?.parentNode === el.cards &&
+        anchor.getBoundingClientRect().bottom > el.cards.getBoundingClientRect().bottom + FOLLOW_THRESHOLD_PX) {
+      setFollowing(false);
+      return;
+    }
+    scrollToLatest();
+  });
+}
+
 // ---- 古い履歴を読み込むボタン ----
 
 function ensureLoadOlderBtn() {
@@ -418,7 +437,7 @@ function cancelReconnectTimer() {
 
 function getReconnectLastSeq() {
   // 切断中に言語を切り替えた場合は保持履歴を新言語で取り直す
-  return state.langChangedWhileDisconnected ? 0 : state.captionRecovery.lastSeq;
+  return state.langChangedWhileDisconnected ? 0 : state.captionRecovery.resumeAfter(state.lang);
 }
 
 function reconnectNow() {
@@ -497,6 +516,7 @@ async function init() {
       state.langChangedWhileDisconnected = true;
     }
     applyI18n();
+    scheduleCaptionRender();
   });
   if (el.reconnectBtn) {
     el.reconnectBtn.addEventListener("click", reconnectNow);
@@ -552,6 +572,7 @@ async function init() {
 
   const checkScrollFollow = () => {
     state.scrollRafId = null;
+    if (state.followRafId !== null) return;
     const atBottom =
       el.cards.scrollHeight - el.cards.scrollTop - el.cards.clientHeight < FOLLOW_THRESHOLD_PX;
     setFollowing(atBottom);
@@ -728,7 +749,9 @@ function handleMessage(msg) {
           state.preserveScrollOnNextRender = true;
         }
       }
-      scheduleCaptionRender();
+      // 終了通知より遅れた訳は、次の描画フレームまでに時限が替わっても反映する。
+      if (state.ended) flushCaptionRender({ appendLatest: isNewLatest });
+      else scheduleCaptionRender();
       break;
     }
     case "session":
@@ -752,6 +775,7 @@ function handleMessage(msg) {
         el.langSelect.value = state.prevLang;
         storageSet(STORAGE_LANG, state.prevLang);
         applyI18n();
+        scheduleCaptionRender();
       }
       break;
   }
@@ -884,7 +908,19 @@ function scheduleCaptionRender() {
   flushCaptionRender();
 }
 
+function removeCaptionCard(seq) {
+  const card = state.renderedCards.get(seq);
+  if (!card) return;
+  card.remove();
+  state.renderedCards.delete(seq);
+  if (state.latestCard === card) state.latestCard = null;
+}
+
 function flushCaptionRender(options = {}) {
+  // 追従中の末尾追加だけなら窓は最大1件ずれる。言語変更などの描画待ちは全件反映する。
+  const appendOnly = options.appendLatest && state.following && state.renderRafId === null;
+  // カード自体はすぐ挿入し、高さを使う追従スクロールだけを同一フレームでまとめる。
+  if (appendOnly && typeof requestAnimationFrame === "function") followAfterAppend();
   safeCancelRaf(state.renderRafId);
   state.renderRafId = null;
 
@@ -902,15 +938,15 @@ function flushCaptionRender(options = {}) {
   const prevScrollHeight = preserveScrollHeight ? el.cards.scrollHeight : 0;
   const prevScrollTop = preserveScrollHeight ? el.cards.scrollTop : 0;
 
-  const visible = captions.slice(state.visibleStart);
-  const visibleSeqs = new Set(visible.map((c) => c.seq));
+  const visible = captions.slice(appendOnly ? -1 : state.visibleStart);
 
   // 表示窓外の古いカードをDOMから除去（メモリ上の配列は保持）
-  for (const [seq, card] of state.renderedCards) {
-    if (!visibleSeqs.has(seq)) {
-      card.remove();
-      state.renderedCards.delete(seq);
-      if (state.latestCard === card) state.latestCard = null;
+  if (appendOnly) {
+    if (state.visibleStart > 0) removeCaptionCard(captions[state.visibleStart - 1].seq);
+  } else {
+    const visibleSeqs = new Set(visible.map((c) => c.seq));
+    for (const seq of state.renderedCards.keys()) {
+      if (!visibleSeqs.has(seq)) removeCaptionCard(seq);
     }
   }
 
@@ -928,7 +964,9 @@ function flushCaptionRender(options = {}) {
   // 窓内の字幕カードを連続バッチごとに DocumentFragment で挿入・更新する
   const tailRef = tailProgressEl && tailProgressEl.parentNode === el.cards ? tailProgressEl : null;
   let pendingBatch = [];
-  for (const msg of visible) {
+  for (const caption of visible) {
+    const msg = state.captionRecovery.forLanguage(caption, state.lang)
+      ?? { ...caption, lang: state.lang, text: caption.ja, untranslated: true };
     const existing = state.renderedCards.get(msg.seq);
     if (existing) {
       if (pendingBatch.length > 0) {
@@ -960,7 +998,7 @@ function flushCaptionRender(options = {}) {
   syncTailProgressDom();
 
   if (state.following) {
-    scrollToLatest();
+    if (state.followRafId === null) scrollToLatest();
   } else if (preserveScrollHeight) {
     el.cards.scrollTop = prevScrollTop + (el.cards.scrollHeight - prevScrollHeight);
   }

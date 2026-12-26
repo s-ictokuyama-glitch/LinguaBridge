@@ -16,7 +16,7 @@ from datetime import datetime
 from email.parser import BytesParser
 from email.policy import compat32
 import hashlib
-from importlib import metadata, util
+from importlib import metadata
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -1643,20 +1643,10 @@ def _watch_directory_or_absence(
             return
 
 
-def _silero_model_file(
-    *, read_set: ValidationReadSet | None = None
-) -> Path:
-    spec = util.find_spec("faster_whisper")
-    if spec is None or spec.origin is None:
-        raise PerformanceEvidenceError("Silero VADを提供するfaster-whisperがありません")
-    origin = (
-        _absolute_path(Path(spec.origin))
-        if read_set is not None
-        else Path(spec.origin).resolve()
-    )
-    path = origin.parent / "assets" / "silero_vad_v6.onnx"
+def _runtime_file(path: Path, label: str) -> Path:
+    path = _assert_no_link_components(path, description=label)
     if not path.is_file():
-        raise PerformanceEvidenceError(f"Silero VADモデルがありません: {path}")
+        raise PerformanceEvidenceError(f"{label}がありません: {path}")
     return path
 
 
@@ -1683,8 +1673,10 @@ def _runtime_assets(
         *_MT_DISTRIBUTIONS[mt_engine],
     }
     if config.vad.engine == "silero":
-        files.append(_silero_model_file(read_set=read_set))
-        distributions |= {"faster-whisper", "onnxruntime"}
+        files.append(
+            _runtime_file(root / "server/audio/assets/silero_vad_v6.onnx", "Silero VADモデル")
+        )
+        distributions.add("onnxruntime")
     elif config.vad.engine != "energy":
         raise PerformanceEvidenceError(f"未監査のVADエンジンです: {config.vad.engine}")
 
@@ -1734,6 +1726,8 @@ def _runtime_assets(
                 read_set=read_set,
             )
         )
+        if hotwords_file := config.asr.haas_onnx.hotwords_file:
+            files.append(_runtime_file(root / hotwords_file, "Haas-ja hotwords"))
 
     if mt_engine == "hy-mt2":
         files.extend(
@@ -1743,6 +1737,8 @@ def _runtime_assets(
                 read_set=read_set,
             )
         )
+        if glossary_file := config.mt.glossary_file:
+            files.append(_runtime_file(root / glossary_file, "Hy-MT2用語集"))
     elif mt_engine == "nllb":
         files.extend(
             _tree_files(
@@ -1821,6 +1817,16 @@ def _distribution_catalog(
             "performance Python distributions are missing: " + ", ".join(missing)
         )
     return catalog
+
+
+def nllb_fallback_available(config: AppConfig) -> bool:
+    """予備の NLLB を計測候補に加えられるか。選択後の資産・依存検証は全候補に行う。"""
+    nllb = config.mt.nllb
+    return (
+        config.models.resolve(nllb.model_dir).is_dir()
+        and config.models.resolve(nllb.tokenizer_dir).is_dir()
+        and _MT_DISTRIBUTIONS["nllb"] <= _distribution_catalog().keys()
+    )
 
 
 def _read_discovery_bytes(

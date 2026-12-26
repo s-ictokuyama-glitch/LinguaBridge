@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+from functools import partial
 import os
 import time
 
 import psutil
+import pytest
 
 from server import ws_protocol as proto
+from server.asr.fake_engine import FakeASREngine
 from server.config import Language
 from server.inference_process import ProcessInferenceRunner
 from server.main import create_app
+from server.mt.fake_engine import FakeTranslationEngine
 from server.publication import Publication
 from tests.helpers import (
     JOIN_CODE,
@@ -146,6 +150,76 @@ def test_idle_unload_releases_subprocess_rss_and_reprepares_for_next_3lang_lesso
     # After app shutdown, all inference subprocesses are reaped
     assert not psutil.pid_exists(asr_pid_2)
     assert not psutil.pid_exists(mt_pid_2)
+
+
+def _build_asr(unavailable):
+    if unavailable.exists():
+        raise RuntimeError("音声認識の準備に失敗しました")
+    return FakeASREngine()
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_failed_reprepare_stays_unavailable_and_reports_lost_speech_until_recovery(tmp_path, monkeypatch, resume):
+    unavailable = tmp_path / "unavailable"
+    monkeypatch.setattr("server.engines.asr_engine_factory", lambda *_: partial(_build_asr, unavailable))
+    config = make_ws_test_config()
+    config.asr.engine = "fake"
+    config.limits.idle_unload_s = 0.05
+    config.limits.inference_startup_timeout_s = 5
+    app = create_app(
+        config, Publication(config.server), mt_engine=FakeTranslationEngine(["en", "zh"]),
+        join_code=JOIN_CODE, teacher_code=TEACHER_CODE,
+    )
+    pipeline = app.state.pipeline
+    with (
+        TestClient(app) as client,
+        client.websocket_connect("/ws") as teacher,
+        client.websocket_connect("/ws") as student,
+    ):
+        _wait_until(lambda: pipeline.ready)
+        join_teacher(teacher)
+        join_student(student, "en")
+        start_session(teacher)
+        teacher.send_json({"type": "control", "action": "end"})
+        wait_for(teacher, proto.SessionStateMsg, state="ended")
+        _wait_until(lambda: pipeline.idle_unloaded)
+
+        unavailable.touch()
+        start_session(teacher)
+        for socket in (teacher, student):
+            assert wait_for(socket, proto.InferenceStatus).state == "repreparing"
+        _wait_until(lambda: not pipeline._asr_runner.has_live_process)
+        assert client.get("/ready").status_code == 503
+        health = client.get("/healthz")
+        assert health.status_code == 200
+        assert health.json() == {"status": "ok", "ready": False, "repreparing": True}
+        with client.websocket_connect("/ws") as late:
+            assert join_student(late, "zh").inference_state == "repreparing"
+
+        send_utterance(teacher, key=1000)
+        _wait_until(lambda: pipeline.asr_calls == 1)
+        client.portal.call(pipeline.drain, 5)
+        assert client.get("/ready").status_code == 503
+        unavailable.unlink()
+        teacher_messages = []
+        student_messages = []
+        if resume:
+            teacher.send_json({"type": "control", "action": "pause"})
+            wait_for(teacher, proto.SessionStateMsg, state="paused", received=teacher_messages)
+            start_session(teacher)
+            _wait_until(lambda: pipeline._reprepare_task is None)
+            assert client.get("/ready").status_code == 200
+        send_utterance(teacher, key=2000)
+        wait_for(teacher, proto.AsrFinal, received=teacher_messages)
+        caption = wait_for(student, proto.Caption, received=student_messages)
+        assert (caption.seq, caption.text) == (1, f"[en] {PHRASE_2000}")
+        errors = [m for m in teacher_messages if isinstance(m, proto.ErrorMsg)]
+        assert [m.code for m in errors] == ["audio_dropped"]
+        assert "音声認識" in errors[0].message
+        for messages in (teacher_messages, student_messages):
+            assert [m.state for m in messages if isinstance(m, proto.InferenceStatus)] == ["ready"]
+        assert client.get("/ready").status_code == 200
+        assert client.get("/healthz").json() == {"status": "ok", "ready": True, "repreparing": False}
 
 
 def test_restarting_before_idle_unload_deadline_cancels_timer_and_keeps_processes():

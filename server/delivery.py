@@ -38,6 +38,13 @@ class EncodedPayload:
 OutgoingPayload = dict[str, Any] | EncodedPayload
 
 
+@dataclass(frozen=True, slots=True)
+class TeacherNotice:
+    """確定通知のために、送信を予約した後でも間引ける先生向けの表示。"""
+
+    payload: OutgoingPayload
+
+
 def encode_payload(payload: dict[str, Any]) -> EncodedPayload:
     return EncodedPayload(
         payload=payload,
@@ -65,7 +72,7 @@ class ClientSender:
         self._close_code = close_code
         self._send_timeout_s = send_timeout_s
         self._label = label
-        self._queue: asyncio.Queue[OutgoingPayload] = asyncio.Queue(maxsize=maxsize)
+        self._queue: asyncio.Queue[OutgoingPayload | TeacherNotice] = asyncio.Queue(maxsize=maxsize)
         self._alive = True
         self._task: asyncio.Task[None] | None = asyncio.create_task(
             self._run(), name=f"sender-{label}"
@@ -80,7 +87,22 @@ class ClientSender:
     def pending(self) -> int:
         return self._queue.qsize()
 
-    def send(self, payload: OutgoingPayload, *, drop_if_full: bool = False) -> bool:
+    def _replace_notice(self, payload: OutgoingPayload | TeacherNotice) -> bool:
+        # 満杯のときだけ、最古の任意通知を1件除いて元の順序に戻す。
+        replaced = False
+        for _ in range(self._queue.qsize()):
+            pending = self._queue.get_nowait()
+            if not replaced and isinstance(pending, TeacherNotice):
+                replaced = True
+            else:
+                self._queue.put_nowait(pending)
+            self._queue.task_done()
+        if replaced:
+            self._queue.put_nowait(payload)
+            logger.debug("確定通知を優先し、先生への任意通知を1件間引きました")
+        return replaced
+
+    def send(self, payload: OutgoingPayload | TeacherNotice, *, drop_if_full: bool = False) -> bool:
         """送信を予約する。ブロックしない。False は「この接続へは届かない」。"""
         if not self._alive:
             return False
@@ -89,6 +111,8 @@ class ClientSender:
         try:
             self._queue.put_nowait(payload)
         except asyncio.QueueFull:
+            if self._replace_notice(payload):
+                return True
             # 追いつけない端末。ここで待つと他の生徒まで巻き込むので接続を切る。
             # クライアントは再接続し、last_seq で欠落分を復元する
             logger.warning("送信キューが溢れたため切断します（client=%s）", self._label)
@@ -100,7 +124,7 @@ class ClientSender:
         while True:
             payload = await self._queue.get()
             try:
-                await self._send_one(payload)
+                await self._send_one(payload.payload if isinstance(payload, TeacherNotice) else payload)
             finally:
                 self._queue.task_done()
             if not self._alive:

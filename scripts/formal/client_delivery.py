@@ -16,7 +16,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 OPERATIONS = ("send", "send_history", "dispatch", "success", "error", "timeout", "close", "abort")
-WITNESSES = ("real_timeout", "isolation", "stall_before_drain", "stall_during_drain", "encoded")
+WITNESSES = ("real_timeout", "isolation", "stall_before_drain", "stall_during_drain", "encoded",
+             "teacher_priority")
 
 
 class Violation(Exception):
@@ -235,12 +236,48 @@ async def encoded_fanout(roster):
             [messages, messages, messages[::2]], [s.sent for s in sockets])
 
 
+async def teacher_priority():
+    from server.config import LimitsConfig
+    from server.roster import Roster
+
+    for capacity in (2, 3, 4):
+        for notices in itertools.product((False, True), repeat=capacity - 1):
+            for extra in range(sum(notices) + 1):
+                trace = [f"capacity={capacity}", f"notices={notices}", f"extra={extra}"]
+                socket = Socket()
+                socket.automatic = True
+                roster = Roster(LimitsConfig(send_queue_max=capacity))
+                try:
+                    await roster.add(socket, "teacher")
+                    for seq, optional in enumerate(notices):
+                        accepted = roster.send_teacher({"seq": seq}, drop_if_full=optional)
+                        require("teacher_priority", trace, True, accepted)
+                    require("teacher_reservation", trace, False,
+                            roster.send_teacher({"seq": -1}, drop_if_full=True))
+                    for seq in range(capacity - 1, capacity + extra):
+                        require("teacher_priority", trace, True, roster.send_teacher({"seq": seq}))
+                    if not any(notices):
+                        require("teacher_overflow", trace, False, roster.send_teacher({"seq": capacity}))
+                        await pump()
+                        require("teacher_overflow", trace, [1013], socket.closed)
+                    else:
+                        skipped = [i for i, optional in enumerate(notices) if optional][:extra]
+                        expected = [i for i in range(capacity + extra) if i not in skipped]
+                        await pump()
+                        require("teacher_priority", trace, expected, socket.sent)
+                        require("teacher_priority", trace, [], socket.closed)
+                finally:
+                    await roster.aclose()
+
+
 async def witness(name):
     from server.delivery import ClientSender
     from server.config import LimitsConfig
     from server.roster import Roster
 
     trace = [name]
+    if name == "teacher_priority":
+        return await teacher_priority()
     if name == "encoded":
         return await encoded_fanout(Roster(LimitsConfig(send_queue_max=4)))
     if name in ("stall_before_drain", "stall_during_drain"):
@@ -317,6 +354,8 @@ async def check(depth, case=None, only_witness=None):
 
 def mutation_check():
     mutations = (
+        ("disconnect_on_preview_backlog", "teacher_priority", ("--witness", "teacher_priority"),
+         "delivery.py", "if self._replace_notice(payload):", "if False:"),
         ("wrong_encoded_text", "encoded_delivery", ("--witness", "encoded"),
          "delivery.py", "send_text(payload.text)", "send_text('{}')"),
         ("unbounded_close", "close_deadline", ("--witness", "stall_before_drain"),
@@ -375,7 +414,12 @@ def mutation_check():
             result = json.loads(child.stdout)
             if not any(v["property"] == property_name for v in result["violations"]):
                 raise RuntimeError(f"mutation missed {property_name}: {name}")
-            results.append(dict(name=name, healthy="PASS", detected=True,
+            target.write_text(source, encoding="utf-8")
+            restored = subprocess.run([sys.executable, "-B", str(script), *arguments], cwd=scratch,
+                                      capture_output=True, text=True, encoding="utf-8", timeout=30)
+            if restored.returncode or json.loads(restored.stdout)["status"] != "PASS":
+                raise RuntimeError(f"restored control failed: {name}\n{restored.stderr}")
+            results.append(dict(name=name, healthy="PASS", detected=True, restored="PASS",
                                 violations=result["violations"]))
     return results
 

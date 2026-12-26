@@ -53,15 +53,18 @@ class Lesson:
         self._join_url_provider = join_url_provider
         self.state: proto.SessionState = "idle"
         self.lesson_id = uuid.uuid4().hex[:12]
+        self._teacher_session: str | None = None
         self.auto_paused = False
         self.recording = config.recording.default_on
         self._recording_wait_s = recording_wait_s
         self._recorder = self._new_recorder()
+        self._recording_changed = False
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recording")
         self._recording_executor = executor
         self._recording_executor_finalizer = weakref.finalize(self, executor.shutdown, wait=False)
         self._recording_task: asyncio.Task[Path | None] | None = None
         self._shutdown_task: asyncio.Task[None] | None = None
+        self._transition_lock = asyncio.Lock()
         self._control_version = 0
         pipeline.on_utterance = self._record_utterance
         pipeline.on_translation = self._record_translation
@@ -71,8 +74,7 @@ class Lesson:
                                self._config.language_codes)
 
     def _submit_live_append(self, fn: Callable[[], object]) -> None:
-        if self._shutdown_task is not None:
-            return
+        self._recording_changed = True
 
         def _run() -> None:
             try:
@@ -80,10 +82,7 @@ class Lesson:
             except OSError:
                 logger.warning("授業記録の逐次追記に失敗しました", exc_info=True)
 
-        try:
-            self._recording_executor.submit(_run)
-        except RuntimeError:
-            pass
+        self._recording_executor.submit(_run)
 
     def _record_utterance(self, utterance: Utterance) -> None:
         if not self.recording:
@@ -123,20 +122,29 @@ class Lesson:
             self.pipeline.cancel_idle_unload()
         self._control_version += 1
         version = self._control_version
-        self.auto_paused = False
         states: dict[str, proto.SessionState] = {
             "start": "live", "pause": "paused", "end": "ended"
         }
         try:
-            if self.state == "ended" and action != "end":
-                await self._finalize_lesson()
-                if self._shutdown_task is not None or version != self._control_version:
+            async with self._transition_lock:
+                if self._shutdown_task is not None:
                     return None
-                self._recorder = self._new_recorder()
-                self._recording_task = None
-                await self.pipeline.reset_lesson()
-                self.lesson_id = uuid.uuid4().hex[:12]
-            await self._transition(states[action])
+                self.auto_paused = False
+                restarting = self.state == "ended" and action != "end"
+                if not restarting:
+                    await self._transition(states[action])
+            if restarting:
+                # 記録の完了待ちは交代後の先生と共有し、最後の操作だけで時限を進める。
+                await self._finalize_lesson()
+                async with self._transition_lock:
+                    if self._shutdown_task is not None or version != self._control_version:
+                        return None
+                    self._recorder = self._new_recorder()
+                    self._recording_changed = False
+                    self._recording_task = None
+                    await self.pipeline.reset_lesson()
+                    self.lesson_id = uuid.uuid4().hex[:12]
+                    await self._transition(states[action])
             if action == "end" and self._needs_recording_save():
                 return await self._finalize_lesson()
         except TimeoutError:
@@ -151,6 +159,7 @@ class Lesson:
     async def _write_recording(self, *, final: bool) -> Path | None:
         loop = asyncio.get_running_loop()
         recorder = self._recorder
+        self._recording_changed = False
         try:
             return await loop.run_in_executor(
                 self._recording_executor,
@@ -172,7 +181,8 @@ class Lesson:
         return None
 
     async def _finish_recording(self) -> Path | None:
-        await self.pipeline.drain(timeout=None, include_replays=False)
+        async with self.pipeline.captions.finish_recorded_switches(self._recorder.is_recorded):
+            await self.pipeline.drain(timeout=None, include_replays=False)
         saved = await self._write_recording(final=True)
         if saved is not None:
             logger.info("授業記録を保存しました: %s", saved)
@@ -209,8 +219,9 @@ class Lesson:
     async def _shutdown(self) -> None:
         self.pipeline.cancel_idle_unload()
         try:
-            if self.state != "ended":
-                await self._transition("ended")
+            async with self._transition_lock:
+                if self.state != "ended":
+                    await self._transition("ended")
             if self._needs_recording_save():
                 with contextlib.suppress(TimeoutError, RecordingSaveError):
                     await self._finalize_lesson()
@@ -219,12 +230,19 @@ class Lesson:
                 self._recording_task.cancel()
                 await asyncio.gather(self._recording_task, return_exceptions=True)
             await self.roster.aclose()
+            self.pipeline.on_utterance = None
+            self.pipeline.on_translation = None
+            if self._recording_changed:
+                # 暫定保存の読み出し後も、配信が終わるまでは原文と訳文が増え得る。
+                with contextlib.suppress(RecordingSaveError):
+                    await self._write_recording(final=False)
             await asyncio.to_thread(self._recording_executor.shutdown, wait=True)
             self._recording_executor_finalizer.detach()
 
     async def _auto_pause_if_teacher_missing(self) -> None:
-        if (self._shutdown_task is None
-                and self.roster.teacher() is None and self.state == "live"):
+        async with self._transition_lock:
+            if self._shutdown_task is not None or self.roster.teacher() is not None or self.state != "live":
+                return
             self.auto_paused = True
             await self._transition("paused")
 
@@ -247,6 +265,13 @@ class Lesson:
 
     async def join(self, socket: ClientSocket, current: Client | None,
                    msg: proto.JoinMessage, client_ip: str) -> Client | None:
+        # 音声確定中の古い live を見せると、交代先の一時停止が次時限の操作になる。
+        # 旧接続の切断や応答の送信中は遷移を妨げない。
+        if msg.role == "teacher":
+            async with self._transition_lock:
+                session_state = self.state
+        else:
+            session_state = self.state
         if self._shutdown_task is not None:
             return current
         reason: proto.JoinRejectReason | None = None
@@ -258,7 +283,10 @@ class Lesson:
             reason = "bad_code"
         else:
             self._limiter.record_success(client_ip, role=msg.role)
-            if msg.role == "student" and msg.lang not in self._config.language_codes:
+            if (msg.role == "teacher" and msg.teacher_session is not None
+                    and msg.teacher_session != self._teacher_session):
+                reason = "replaced"
+            elif msg.role == "student" and msg.lang not in self._config.language_codes:
                 reason = "bad_lang"
             elif (msg.role == "student"
                   and not (current is not None and self.roster.contains(current)
@@ -284,12 +312,17 @@ class Lesson:
             if msg.role == "teacher" and self._join_url_provider is not None
             else None
         )
+        # 明示的な参加は後勝ち。応答を失った自動再接続は同じ値で再試行できる。
+        if msg.role == "teacher" and msg.teacher_session is None:
+            self._teacher_session = uuid.uuid4().hex
+        elif was_teacher and msg.role != "teacher":
+            self._teacher_session = None
         client = await self.roster.add(
             socket, msg.role, msg.lang, current=current,
             initial=proto.Joined(
                 seq_head=self.pipeline.captions.history.seq_head,
                 history_from=self.pipeline.captions.history.history_from,
-                languages=self._config.languages, session_state=self.state,
+                languages=self._config.languages, session_state=session_state,
                 recording=self.recording, speaking=self.pipeline.speaking,
                 inference_state=(
                     "repreparing" if getattr(self.pipeline, "repreparing", False) else "ready"
@@ -298,11 +331,13 @@ class Lesson:
                 recording_save_error=self._failed_recording_message(),
                 join_code=teacher_join_code,
                 join_url=teacher_join_url,
+                teacher_session=self._teacher_session if msg.role == "teacher" else None,
             ).model_dump(
                 exclude={
                     "languages": {"__all__": {"prompt_name"}},
                     **(
-                        {"recording_save_error": True, "join_code": True, "join_url": True}
+                        {"recording_save_error": True, "join_code": True, "join_url": True,
+                         "teacher_session": True}
                         if msg.role == "student"
                         else {}
                     ),
@@ -311,23 +346,21 @@ class Lesson:
         )
         if was_teacher and msg.role != "teacher":
             await self._auto_pause_if_teacher_missing()
-        if msg.role == "student":
-            if msg.last_seq is not None:
-                replay_from = (
-                    0
-                    if (msg.lesson_id is not None and msg.lesson_id != self.lesson_id)
-                    or msg.last_seq > self.pipeline.captions.history.seq_head
-                    else msg.last_seq
-                )
-                await self.pipeline.captions.replay_history(client, replay_from)
-            else:
-                await self.pipeline.captions.catch_up_inflight(client)
-        if (self._shutdown_task is None and msg.role == "teacher"
-                and self.roster.contains(client)):
-            self.pipeline.on_teacher_joined()
-            if self.auto_paused:
-                self.auto_paused = False
-                await self._transition("live")
+        if msg.role == "student" and msg.last_seq is not None:
+            replay_from = (
+                0
+                if (msg.lesson_id is not None and msg.lesson_id != self.lesson_id)
+                or msg.last_seq > self.pipeline.captions.history.seq_head
+                else msg.last_seq
+            )
+            await self.pipeline.captions.replay_history(client, replay_from)
+        if msg.role == "teacher":
+            async with self._transition_lock:
+                if self._shutdown_task is None and self.roster.contains(client):
+                    self.pipeline.on_teacher_joined()
+                    if self.auto_paused:
+                        self.auto_paused = False
+                        await self._transition("live")
         return client
 
     async def set_lang(self, client: Client, lang: str) -> None:
@@ -335,7 +368,7 @@ class Lesson:
                 or client.role != "student"):
             return
         if lang in self._config.language_codes:
-            self.pipeline.captions.set_language(client, lang)
+            self.pipeline.captions.set_language(client, lang, before_end=self.state != "ended")
         else:
             self.roster.send(client, proto.ErrorMsg(
                 code="bad_lang", message=f"未対応の言語: {lang}"

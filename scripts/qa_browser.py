@@ -11,6 +11,7 @@ import argparse
 import ctypes
 import hashlib
 import json
+import math
 import mimetypes
 import os
 from pathlib import Path
@@ -962,19 +963,45 @@ def test_meter(page):
     expect(page.locator("#mic-meter-bar")).to_have_class("silent")
 
 
+def _half_step_startup(rate: int) -> list[int]:
+    """0.5 のステップ入力に対する 6,720 Hz の Blackman 窓付き FIR の応答を直接求める。"""
+    if rate == 16000:
+        return []
+
+    def weight(x: float) -> float:
+        theta = math.pi * x / 12
+        window = 0.42 + 0.5 * math.cos(theta) + 0.08 * math.cos(2 * theta)
+        angle = 2 * math.pi * 6720 * x / rate
+        return window * (math.sin(angle) / angle if angle else 1.0)
+
+    # 44.1/48 kHz の24タップ・64相では、先頭8点だけに入力前の無音がかかる。
+    startup = []
+    for i in range(8):
+        center = round(64 * i * rate / 16000) / 64 - 11
+        positions = range(math.ceil(center - 12), math.floor(center + 12) + 1)
+        total = sum(weight(n - center) for n in positions)
+        step = sum(weight(n - center) for n in positions if n >= 0)
+        startup.append(int(0.5 * step / total * (32767 if step >= 0 else 32768)))
+    return startup
+
+
 @case("MIC-05", "audio_worklet_rate_and_send_gate", "teacher")
 def test_worklet(page):
     source=(ROOT/"web/audio-worklet.js").read_text(encoding="utf-8")
     for rate in [16000,44100,48000]:
-        result=page.evaluate("""({source,rate})=>{
+        startup = _half_step_startup(rate)
+        result = page.evaluate("""({source, rate, length}) => {
           const chunks=[]; let Processor;
           const Base=class {constructor(){this.port={postMessage:b=>chunks.push(Array.from(new Int16Array(b)))}}};
           new Function('sampleRate','AudioWorkletProcessor','registerProcessor',source)(rate,Base,(_,p)=>Processor=p);
           const p=new Processor(); for(let n=0;n<rate*2;n+=128) p.process([[new Float32Array(Math.min(128,rate*2-n)).fill(0.5)]]);
-          return {sizes:chunks.map(x=>x.length),values:chunks.flat().every(x=>x===16383)};
-        }""",{"source":source,"rate":rate})
+          const samples = chunks.flat();
+          return {sizes: chunks.map(x => x.length), startup: samples.slice(0, length),
+                  steady: samples.slice(length).every(x => x === 16383)};
+        }""", {"source": source, "rate": rate, "length": len(startup)})
         assert 19<=len(result["sizes"])<=20 and set(result["sizes"])=={1600}
-        assert result["values"]
+        assert result["startup"] == startup, f"{rate} Hz 立ち上がりの不一致 {result}"
+        assert result["steady"], f"{rate} Hz 定常値が 16383 と異なる"
     page.locator("#start-btn").click()
     page.evaluate("qa.worklet.port.onmessage({data:new Int16Array(1600).buffer})")
     assert page.evaluate("qa.sent.at(-1).audioBytes")==3200

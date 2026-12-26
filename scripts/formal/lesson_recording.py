@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Event
 import time
 from unittest.mock import patch
 
@@ -22,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--depth", type=int, default=4, choices=range(0, 7))
-parser.add_argument("--suite", choices=("all", "commands", "pending", "save", "publication", "append"), default="all")
+parser.add_argument("--suite", choices=("all", "commands", "pending", "save", "publication", "append", "ending"),
+                    default="all")
 parser.add_argument("--json", type=Path)
 parser.add_argument("--source-root", type=Path, default=ROOT)
 parser.add_argument("--mutation-check", action="store_true")
@@ -68,17 +70,21 @@ class ControlledExecutor(Executor):
 
 
 class Classroom:
-    def __init__(self, directory, *, asr_executor=None):
+    def __init__(self, directory, *, asr_executor=None, mt_executor=None, recording_wait_s=30,
+                 replay_watermark=None):
         config = AppConfig(vad=VadConfig(engine="energy", threshold=300))
+        if replay_watermark is not None:
+            config.limits.mt_replay_watermark = replay_watermark
         config.recording = RecordingConfig(default_on=True, out_dir=str(directory))
         config.turn.strategy = "simple"
         config.limits.asr_timeout_s = 90
         self.pipeline = Pipeline(
-            Roster(), config, FakeASREngine(), FakeTranslationEngine(["en"]),
+            Roster(), config, FakeASREngine(), FakeTranslationEngine(config.language_codes),
             asr_runner=InferenceRunner(asr_executor, name="asr"),
+            mt_runner=InferenceRunner(mt_executor, name="mt"),
         )
         self.pipeline._tasks = [asyncio.create_task(self.pipeline._asr_worker())]
-        self.lesson = Lesson(self.pipeline, config, join_code="1234")
+        self.lesson = Lesson(self.pipeline, config, join_code="1234", recording_wait_s=recording_wait_s)
         self.directory = directory
         self.state = "idle"
         self.recording = True
@@ -177,13 +183,17 @@ async def fail_publication(room, executor, fail_at):
     def snapshot():
         return {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
 
-    previous = snapshot()
-    if set(previous) != {"transcript.jsonl", "transcript.ja.md"}:
-        raise RuntimeError(f"unexpected provisional files: {list(previous)}")
+    provisional = snapshot()
+    if set(provisional) != {"transcript.jsonl", "transcript.ja.md"}:
+        raise RuntimeError(f"unexpected provisional files: {list(provisional)}")
+    previous = {}
     replace = recording_files.replace_existing
     attempted = []
 
     def replace_then_fail(stage, target):
+        if not attempted:
+            # 遅着した発話は暫定版にも追記される。置換を始める直前の公開内容を退避。
+            previous.update({name: (directory / name).read_bytes() for name in provisional})
         replace(stage, target)
         attempted.append(target.name)
         if target.name == fail_at:
@@ -196,9 +206,19 @@ async def fail_publication(room, executor, fail_at):
         await settle(task.done, room.pipeline)
     if fail_at not in attempted or not isinstance(task.exception(), RecordingSaveError):
         raise RuntimeError(f"publication fault was not reached: {attempted}")
+    journal = previous["transcript.jsonl"]
+    entries = [json.loads(line) for line in journal.splitlines()]
+    actual = [[str(row["seq"]), row["ja"]] for row in entries]
+    expected = [[str(i), text] for i, text in enumerate(room.expected, 1)]
+    if actual != expected:
+        return Violation("late_provisional_append", room.trace.copy(), expected, actual)
+    if (not journal.startswith(provisional["transcript.jsonl"]) or not journal.endswith(b"\n")
+            or provisional["transcript.ja.md"] != previous["transcript.ja.md"]):
+        return Violation("provisional_prefix", room.trace.copy(), [["preserved"]], [["changed"]])
     restored = snapshot()
-    if restored != previous:
+    if restored != previous or any(p.is_dir() for p in directory.iterdir()):
         changed = sorted(k for k in previous.keys() | restored.keys() if previous.get(k) != restored.get(k))
+        changed.extend(p.name for p in directory.iterdir() if p.is_dir())
         return Violation("provisional_rollback", room.trace.copy(), [], [changed])
     await room.control("end")
     return room.result()
@@ -352,8 +372,222 @@ async def append_case(parent, order):
             await room.close()
 
 
+class Student:
+    def __init__(self):
+        self.captions = []
+
+    async def send_json(self, data):
+        if data["type"] == "caption":
+            self.captions.append([data["seq"], data["ja"], data["lang"], data["text"]])
+
+    async def close(self, code=1000):
+        pass
+
+
+async def ending_case(parent, action, lang):
+    with tempfile.TemporaryDirectory(dir=parent) as directory:
+        asr, mt = ControlledExecutor(), ControlledExecutor()
+        room = Classroom(Path(directory), asr_executor=asr, mt_executor=mt, recording_wait_s=0.05)
+        lesson, pipeline = room.lesson, room.pipeline
+        pipeline.captions.start()
+        socket = Student()
+        client = await pipeline.roster.add(socket, "student", lang)
+        target = "zh" if lang == "en" else "en"
+        room.trace.extend([action, lang])
+        try:
+            await room.control("start")
+            await room.speak()
+            await settle(lambda: mt.pending, pipeline)
+            mt.complete()
+            await settle(lambda: len(socket.captions) == 1, pipeline)
+            if action == "shutdown":
+                for value in (1000, 2000):
+                    pcm = np.concatenate((np.full(6400, value, dtype=np.int16), np.zeros(19200, dtype=np.int16)))
+                    await pipeline.feed_audio(pcm.tobytes())
+                await settle(lambda: asr.pending, pipeline)
+                writing, release = Event(), Event()
+                original = lesson._recorder._write_markdown
+
+                def hold(*args, **kwargs):
+                    writing.set()
+                    if not release.wait(5):
+                        raise RuntimeError("provisional save was never released")
+                    return original(*args, **kwargs)
+
+                with patch.object(lesson._recorder, "_write_markdown", hold):
+                    stopping = asyncio.create_task(lesson.shutdown())
+                    try:
+                        await settle(writing.is_set, pipeline)
+                        asr.complete()
+                        await settle(lambda: mt.pending and asr.pending, pipeline)
+                        mt.complete()
+                        await settle(lambda: len(socket.captions) == 2, pipeline)
+                    finally:
+                        release.set()
+                        await asyncio.wait_for(stopping, 5)
+            else:
+                await lesson.set_lang(client, target)
+                await settle(lambda: mt.pending, pipeline)
+                if action == "rejoin_during_save":
+                    await room.control("end")
+                if action in ("rejoin", "rejoin_before_leave", "rejoin_during_save"):
+                    old = client
+                    if action == "rejoin":
+                        await lesson.leave(old)
+                    client = await pipeline.roster.add(socket, "student", target)
+                    await pipeline.captions.replay_history(client, 0)
+                    if action != "rejoin":
+                        await lesson.leave(old)
+                await room.control("end")
+                if action == "restart_while_pending":
+                    await room.control("start")
+                    if lesson.state != "ended":
+                        return Violation("pending_switch_restart", room.trace, [["ended"]], [[lesson.state]])
+                if action == "cancel":
+                    await lesson.leave(client)
+                else:
+                    mt.complete()
+                    await settle(lambda: len(socket.captions) == 2, pipeline)
+                # 50ms は翻訳保留中に暫定保存させるための期限。実ディスクへの
+                # 確定書き込みを制御の時間枠と混同せず、完了と次の開始を両方確認する。
+                task = lesson._recording_task
+                if task is None:
+                    return Violation("no_recording_task", room.trace, [["save"]], [])
+                await asyncio.shield(task)
+                await room.control("start")
+                if lesson.state != "live":
+                    return Violation("switch_restart", room.trace, [["live"]], [[lesson.state]])
+            expected_keys = [[1, lang]]
+            if action != "cancel":
+                expected_keys.append([2, lang] if action == "shutdown" else [1, target])
+            delivered = [[seq, code] for seq, _, code, _ in socket.captions]
+            if delivered != expected_keys:
+                return Violation("ending_delivery", room.trace, expected_keys, delivered)
+            return check_ending_record(room, socket.captions)
+        finally:
+            await room.close()
+
+
+def check_ending_record(room, captions):
+    path, = room.directory.rglob("transcript.jsonl")
+    entries = load_jsonl_entries(path)
+    expected = sorted(captions)
+    actual = sorted([row["seq"], row["ja"], code, tr["text"]]
+                    for row in entries for code, tr in row["translations"].items())
+    if actual != expected:
+        return Violation("ending_translations", room.trace, expected, actual)
+    fields = {"seq", "created_at", "t_start", "t_end", "ja", "asr_ms", "translations"}
+    for row in entries:
+        if set(row) != fields:
+            return Violation("ending_record_fields", room.trace, [sorted(fields)], [sorted(row)])
+    for seq, ja, code, text in expected:
+        for suffix, value in (("ja", ja), (code, text)):
+            document = path.with_name(f"transcript.{suffix}.md")
+            if not document.exists() or value not in document.read_text("utf-8"):
+                return Violation("ending_markdown", room.trace, [[seq, suffix, value]], [])
+
+
+async def live_switch_case(parent, action, lang):
+    """ライブ完了までに接続か待ち行列が替わる。最後に発話1の切替訳だけを解放する。"""
+    busy = action != "rejoin_during_live"
+    target = "zh" if lang == "en" else "en"
+    with tempfile.TemporaryDirectory(dir=parent) as directory:
+        mt = ControlledExecutor()
+        room = Classroom(Path(directory), mt_executor=mt, recording_wait_s=0.05,
+                         replay_watermark=1 if busy else None)
+        lesson, pipeline = room.lesson, room.pipeline
+        pipeline.captions.start()
+        original, switched = Student(), Student()
+        room.trace.extend([action, lang])
+        try:
+            await room.control("start")
+            await pipeline.roster.add(original, "student", lang)
+            if not busy:
+                client = await pipeline.roster.add(Student(), "student", lang)
+            await room.speak()
+            await settle(lambda: mt.pending, pipeline)
+            mt.complete()
+            await settle(lambda: len(original.captions) == 1, pipeline)
+            await room.speak()
+            await settle(lambda: mt.pending, pipeline)
+            if busy:
+                client = await pipeline.roster.add(switched, "student", lang)
+                await pipeline.captions.replay_history(client, 0)
+                if action == "switch_before_congestion":
+                    await lesson.set_lang(client, target)
+                await room.speak()
+                if action == "switch_during_congestion":
+                    await lesson.set_lang(client, target)
+            else:
+                await lesson.set_lang(client, target)
+                await lesson.leave(client)
+            await room.control("end")
+            if not busy:
+                client = await pipeline.roster.add(switched, "student", target)
+                await pipeline.captions.replay_history(client, 0)
+
+            last = 3 if busy else 2
+            for _ in range(2 * (last - 1)):
+                await settle(lambda: mt.pending, pipeline)
+                mt.complete()
+            await settle(lambda: mt.pending, pipeline)
+            await room.control("end")
+            mt.complete()
+            await settle(lambda: len(switched.captions) == last, pipeline)
+            await asyncio.shield(lesson._recording_task)
+            await room.control("start")
+            if lesson.state != "live":
+                return Violation("switch_restart", room.trace, [["live"]], [[lesson.state]])
+            captions = original.captions + switched.captions
+            expected = [[seq, lang] for seq in range(1, last + 1)]
+            expected.extend([seq, target] for seq in range(2, last + 1))
+            expected.append([1, target])
+            delivered = [[seq, code] for seq, _, code, _ in captions]
+            if delivered != expected:
+                return Violation("ending_delivery", room.trace, expected, delivered)
+            return check_ending_record(room, captions)
+        finally:
+            await room.close()
+
+
 def mutation_check(parent):
     mutations = {
+        "forget_rejoin_during_save": (
+            "while self._collect_recorded_switches():",
+            "if self._collect_recorded_switches():",
+            "ending",
+            "ending_translations",
+        ),
+        "forget_switch_on_rejoin": (
+            "yield from self._replays.items()",
+            "pass",
+            "ending",
+            "ending_translations",
+        ),
+        "forget_active_replay": (
+            "yield client_id, (utterance,)",
+            "pass",
+            "ending",
+            "ending_translations",
+        ),
+        "forget_busy_switch": (
+            "if before_end:",
+            "if before_end and self._mt_queue.qsize() < self._limits.mt_replay_watermark:",
+            "ending",
+            "ending_translations",
+        ),
+        "skip_recorded_switch": (
+            "async with self.pipeline.captions.finish_recorded_switches(self._recorder.is_recorded):",
+            "if True:",
+            "ending",
+            "ending_translations",
+        ),
+        "skip_shutdown_rewrite": (
+            "            if self._recording_changed:",
+            "            if False:",
+            "ending",
+            "ending_markdown",
+        ),
         "lose_late_translation": (
             "if not recorder.is_recorded(utterance.seq):",
             "if not self.recording or not recorder.is_recorded(utterance.seq):",
@@ -361,24 +595,28 @@ def mutation_check(parent):
             "live_append",
         ),
         "remove_recorder_rotation": (
-            "                self._recorder = self._new_recorder()",
-            "                pass",
+            "                    self._recorder = self._new_recorder()",
+            "                    pass",
             "commands",
             "recording_ownership",
         ),
         "skip_save_before_rotation": (
-            '            if self.state == "ended" and action != "end":\n'
-            "                await self._finalize_lesson()",
-            '            if self.state == "ended" and action != "end":\n'
-            "                pass",
+            "                await self._finalize_lesson()\n                async with self._transition_lock:",
+            "                async with self._transition_lock:",
             "save",
             "unsaved recording accepted",
         ),
         "seal_provisional_recording": (
-            "            await self._write_recording(final=False)",
-            "            await self._write_recording(final=True)",
+            "            await self._write_recording(final=False)\n            raise",
+            "            await self._write_recording(final=True)\n            raise",
             "pending",
             "recording_ownership",
+        ),
+        "skip_late_append": (
+            "if self._written or first_created_at is None:",
+            "if self._session_dir is not None or self._written or first_created_at is None:",
+            "publication",
+            "late_provisional_append",
         ),
         "skip_publication_rollback": (
             "                    self._restore(directory)",
@@ -392,25 +630,52 @@ def mutation_check(parent):
         with tempfile.TemporaryDirectory(dir=parent) as directory:
             scratch = Path(directory)
             shutil.copytree(args.source_root / "server", scratch / "server", ignore=shutil.ignore_patterns("__pycache__"))
-            product = scratch / "server" / ("recording_files.py" if suite == "publication" else "lesson.py")
+            module = {
+                "skip_late_append": "recorder.py",
+                "skip_publication_rollback": "recording_files.py",
+                "forget_switch_on_rejoin": "caption_delivery.py",
+                "forget_rejoin_during_save": "caption_delivery.py",
+                "forget_active_replay": "caption_delivery.py",
+                "forget_busy_switch": "caption_delivery.py",
+            }
+            product = scratch / "server" / module.get(name, "lesson.py")
             source = product.read_text(encoding="utf-8")
             if source.count(before) != 1:
                 raise RuntimeError(f"mutation anchor changed: {name}; review the real code")
             product.write_text(source.replace(before, after), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-X", "utf8", str(Path(__file__).resolve()), "--source-root", str(scratch), "--suite", suite, "--depth", "4"],
-                capture_output=True, text=True, encoding="utf-8", timeout=120,
-            )
+            command = [sys.executable, "-B", "-X", "utf8", str(Path(__file__).resolve()),
+                       "--source-root", str(scratch), "--suite", suite, "--depth", "4"]
+            result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=120)
             detected = result.returncode == 1 and diagnostic in result.stdout + result.stderr
-            results.append({"mutation": name, "detected": detected})
             if not detected:
                 raise RuntimeError(f"mutation escaped or harness failed: {name}\n{result.stdout}\n{result.stderr}")
+            product.write_text(source, encoding="utf-8")
+            restored = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=120)
+            if restored.returncode or json.loads(restored.stdout)["status"] != "PASS":
+                raise RuntimeError(f"restored control failed: {name}\n{restored.stdout}\n{restored.stderr}")
+            results.append({"mutation": name, "detected": detected, "restored": "PASS"})
     return results
 
 
 async def explore(parent):
     failures = []
     counts = Counter()
+    if args.suite in ("all", "ending"):
+        actions = (
+            "switch", "rejoin", "rejoin_before_leave", "rejoin_during_save",
+            "restart_while_pending", "cancel", "shutdown",
+        )
+        for action, lang in itertools.product(actions, ("en", "zh")):
+            result = await asyncio.wait_for(ending_case(parent, action, lang), 10)
+            counts["ending"] += 1
+            if result:
+                failures.append(asdict(result))
+        live_actions = ("rejoin_during_live", "switch_before_congestion", "switch_during_congestion")
+        for action, lang in itertools.product(live_actions, ("en", "zh")):
+            result = await asyncio.wait_for(live_switch_case(parent, action, lang), 10)
+            counts["ending"] += 1
+            if result:
+                failures.append(asdict(result))
     if args.suite in ("all", "append"):
         for order in itertools.permutations(("en", "zh")):
             result = await append_case(parent, order)
@@ -462,6 +727,7 @@ def main():
         "python": sys.version.split()[0],
         "pending_asr_timeout_s": 90,
         "drain_timeout_s": 30,
+        "ending_recording_wait_s": 0.05,
     }
     report["status"] = "FAIL" if report["violations"] else "PASS"
     report["sync_commit"] = SYNC_COMMIT

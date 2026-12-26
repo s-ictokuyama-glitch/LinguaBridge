@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -93,10 +94,137 @@ class TestEngineAgnosticHallucinationFilter:
     def test_repetition_loop_is_dropped_without_whisper_metrics(self, text: str):
         assert hallucination_reason(ASRResult(text=text)) == "repetition_loop"
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "1番から順に、" + "丸、" * 10 + "バツ、丸、バツ、最後だけ理由を書いてください。",
+            "丸、" * 6 + "バツ。",
+            "丸" * 6 + "、バツ。",
+            "丸" * 6 + "バツ。",
+            "右左" * 6 + "、止まれ。",
+            "右左" * 6 + "止まれ。",
+            "走り出すよ、" + "右左" * 9 + "。",
+            "ドドドドド、ドドドドド、次はレに移ります。",
+            "丸、" * 15 + "バツ。",
+            "ド、ドド、ドドド、ドドドド。",
+            "ド、ドド、ドドド、ドドドド、ドドド、ドド、ド。",
+            "ド、ドド、ドドド、ドドドド、ドドドド、ドドド、ドド、ド。",
+            "タン、タンタン、タンタンタン、タンタン、タン。",
+            "タン、タンタン、タンタンタン、タンタンタン、タンタン、タン。",
+            "ラララ、ララ、ラ、ラ、ララ、ラララ。",
+            "ララララ、ラララ、ララ、ラ。",
+            "今度は、ド、ドド、ドドド、ドドドド。次は逆に弾いてください。",
+            "右、左、" * 6 + "止まれ。",
+            "右、左、" * 12 + "止まれ。",
+            "丸、" * 6 + "バツ、" + "丸、" * 6 + "三角。",
+            "1、2、" * 8 + "止まれ。",
+        ],
+    )
+    def test_counted_drills_with_distinct_answers_or_instructions_pass(self, text: str):
+        assert hallucination_reason(ASRResult(text=text), audio_s=14.0) is None
+
+    @pytest.mark.parametrize(
+        "text",
+        ["ドド、ド、ドドドド、ドドド。", "十二、十、二十、二、十二、十、二、十二。"],
+        ids=["rhythm", "answers"],
+    )
+    def test_distinct_items_survive_even_if_removing_pauses_creates_a_loop(self, text: str):
+        assert hallucination_reason(ASRResult(text=text), audio_s=4.0) is None
+
+    @pytest.mark.parametrize("beat", ["ド", "タン", "右左"])
+    @pytest.mark.parametrize("separator", ["、", "。", " ", "・"])
+    def test_all_four_beat_orders_pass_but_looping_the_whole_drill_does_not(self, beat, separator):
+        for order in permutations(range(1, 5)):
+            drill = separator.join(beat * count for count in order) + "。"
+            assert hallucination_reason(ASRResult(text=drill), audio_s=4.0) is None, order
+            assert hallucination_reason(ASRResult(text=drill * 3), audio_s=12.0) == "repetition_loop", order
+
+    @pytest.mark.parametrize("digit", list("二三四五六七八九"))
+    def test_answer_lists_can_differ_even_with_only_two_item_lengths(self, digit):
+        answers = "十二、十、二十、二、十二、十、二、十二。".replace("二", digit)
+        assert hallucination_reason(ASRResult(text=answers), audio_s=4.0) is None
+
+    @pytest.mark.parametrize(
+        ("ending", "reason"),
+        [("タン。", "repetition_loop"), ("タン、タンタン。", "repetition_loop"), ("タンタンタンタン。", None)],
+        ids=["one-more-item", "two-more-items", "new-beat"],
+    )
+    def test_partial_drill_loop_is_dropped_unless_the_rhythm_changes(self, ending, reason):
+        text = "タン、タンタン、タンタンタン、" * 4 + ending
+        assert hallucination_reason(ASRResult(text=text), audio_s=12.0) == reason
+
+    def test_opening_beat_distinguishes_a_drill_from_a_loop(self):
+        for first, a, b in permutations((1, 2, 3)):
+            text = "、".join("タン" * count for count in (first, a, b, a, b, a)) + "。"
+            assert hallucination_reason(ASRResult(text=text), audio_s=6.0) is None, first
+
+    @pytest.mark.parametrize("text", [
+        "はい、" * 6, "左、右、" * 8, "ド、" * 12, "ド、ドド、" * 7,
+        "はい、" * 4 + "はいはい、" + "はい、" * 5,
+        "はい。" * 4 + "はいはい。" + "はい。" * 5,
+        "あ、あ、あ、ああ、あ、あ、あ、あ、あ。",
+        "ド、ドド、ドドド、ドドド、ドドド、ドド、ド。",
+        "ド、ドド、ドド、ドドド、ドド、ド。",
+        "は、いは、いはい、はいは、いは、い。",
+        "そうですね。" * 7 + "そうです。",
+        "右左" * 6 + "右。",
+    ])
+    def test_the_same_short_drill_on_a_loop_is_still_rejected(self, text: str):
+        assert hallucination_reason(ASRResult(text=text), audio_s=14.0) == "repetition_loop"
+
     def test_text_compression_ratio_catches_long_repeated_phrase_without_whisper_metrics(self):
         reason = hallucination_reason(ASRResult(text="次のページを見てください。" * 5))
         assert reason is not None
         assert "text_compression_ratio" in reason
+
+    def test_different_numbers_in_the_same_sentence_pattern_are_not_a_loop(self):
+        text = "".join(f"ここが東経{degrees}度です。" for degrees in range(15, 91, 15))
+        assert hallucination_reason(ASRResult(text=text), audio_s=14.0) is None
+        assert "chars_per_second" in (hallucination_reason(ASRResult(text=text), audio_s=0.4) or "")
+
+    @pytest.mark.parametrize(
+        "sentence",
+        ["ここが東経{degrees}度ではありません。", "東経{degrees}度では世界標準時より{hours}時間進んでいます。"],
+    )
+    def test_numbered_list_after_an_introduction_passes(self, sentence: str):
+        text = "次を見ましょう。" + "".join(
+            sentence.format(degrees=15 * i, hours=i) for i in range(1, 7)
+        )
+        assert hallucination_reason(ASRResult(text=text), audio_s=16.0) is None
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "".join(
+                f"{i}番の答えは{answer}です"
+                for i, answer in enumerate(("丸", "丸", "バツ", "バツ", "丸", "丸", "バツ"), 8)
+            ),
+            "".join(f"ここが東経{i}度です。" for i in range(15, 91, 15)) + "以上です。",
+            "".join(
+                f"{city}の面積を確認してください。"
+                for city in ("札幌", "青森", "秋田", "山形", "盛岡", "仙台", "福島")
+            ),
+        ],
+        ids=["answers", "closing-remarks", "cities"],
+    )
+    def test_compressible_sentences_with_distinct_content_pass(self, text: str):
+        assert hallucination_reason(ASRResult(text=text), audio_s=16.0) is None
+        assert "chars_per_second" in (hallucination_reason(ASRResult(text=text), audio_s=0.4) or "")
+
+    def test_repeated_answers_with_a_short_intro_are_still_a_loop(self):
+        text = "では、" + "8番の答えは丸です。" * 6
+        assert "text_compression_ratio" in (hallucination_reason(ASRResult(text=text)) or "")
+
+    @pytest.mark.parametrize(
+        "text",
+        ["いえいえいえ、次を見てください。" * 3, "111番の答えは丸です。" * 5 + "以上です。"],
+    )
+    def test_repeated_phrase_can_itself_start_with_repetition(self, text: str):
+        assert "text_compression_ratio" in (hallucination_reason(ASRResult(text=text)) or "")
+
+    @pytest.mark.parametrize("phrase", ["ここが東経15度です。", "ここが東経15度です。ここが東経30度です。"])
+    def test_repeating_the_same_numbers_is_still_a_loop(self, phrase: str):
+        assert hallucination_reason(ASRResult(text=phrase * 6), audio_s=14.0) is not None
 
     def test_extreme_chars_per_second_is_dropped(self):
         text = "光合成には日光と水と二酸化炭素が必要です。"

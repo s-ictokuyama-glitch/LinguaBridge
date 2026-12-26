@@ -535,11 +535,12 @@ def test_forced_split_without_a_breath_still_respects_the_limit():
     assert sum(np.count_nonzero(s.pcm == 1000) for s in segments) == 5 * SAMPLE_RATE
 
 
-@pytest.mark.parametrize("tail_s", [0.1, 0.2])
-def test_flush_keeps_short_continuation_after_forced_split_without_carry(tail_s: float):
-    seg = VoiceSegmenter(EnergyVAD(threshold=300), max_utterance_s=1, start_speech_ms=300)
+@pytest.mark.parametrize("tail_s,tail_value", [(0.1, 3000), (0.2, 3000), (0.1, 250), (0.5, 250)])
+def test_flush_keeps_continuation_after_forced_split_without_carry(tail_s: float, tail_value: int):
+    vad = EnergyVAD(threshold=300, continue_threshold=200)
+    seg = VoiceSegmenter(vad, max_utterance_s=1, start_speech_ms=300)
     first_pcm = np.concatenate([speech_pcm(2000, 0.9), speech_pcm(1000, 0.1)])
-    tail_pcm = speech_pcm(3000, tail_s)
+    tail_pcm = speech_pcm(tail_value, tail_s)
 
     first, = feed_all(seg, first_pcm)
     assert first.forced
@@ -615,6 +616,207 @@ def test_silero_hysteresis_opens_above_start_and_continues_above_continue_thresh
     assert not seg.is_open
     # 開始フレーム(0.60)と継続2フレーム(0.40 x 2)の計3フレームが発話末尾(t_end)に含まれる
     assert closed[0].t_end == pytest.approx(4 * 0.032)
+
+
+@pytest.mark.parametrize("noise", [[0.4], [0.8, 0.8]])
+def test_noise_during_an_open_segment_does_not_restart_the_silence_wait(noise: list[float]):
+    probs = [0.8] * 3 + [0.0] * 11 + noise + [0.0] * 21
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession(probs)), frame_ms=32, start_speech_ms=96,
+        min_silence_ms=500, force_silence_ms=1000,
+    )
+    frame = np.zeros(512, dtype=np.int16)
+    seg.feed(np.tile(frame, 3 + 11 + len(noise)))
+    assert seg.feed(np.tile(frame, 4)) == []
+    events = seg.feed(frame)  # 物音の前後で無音が合計16フレームになる
+    assert [type(e) for e in events] == [Segment]
+    assert events[0].t_end == pytest.approx(3 * 0.032)
+    assert seg.feed(np.tile(frame, 15)) == []
+    assert [type(e) for e in seg.feed(frame)] == [TurnBoundary]
+
+
+@pytest.mark.parametrize("weak_frames", [1, 2])
+def test_short_weak_tail_is_not_transferred_to_the_next_segment(weak_frames: int):
+    seg = VoiceSegmenter(
+        EnergyVAD(300, continue_threshold=200), frame_ms=32, start_speech_ms=96,
+    )
+    frames = [1000] * 3 + [0] * 15 + [250] * weak_frames + [0]
+    first_pcm = np.repeat(frames, 512).astype(np.int16)
+    first, = feed_all(seg, first_pcm)
+    np.testing.assert_array_equal(first.pcm, first_pcm)
+
+    next_pcm = np.full(3 * 512, 2000, dtype=np.int16)
+    seg.feed(next_pcm)
+    second = seg.flush()
+    assert second is not None
+    np.testing.assert_array_equal(second.pcm, next_pcm)
+
+
+def test_brief_dip_in_a_weak_ending_keeps_the_last_voiced_timestamp():
+    # ゆっくり話した語尾で、1フレームだけ継続閾値を下回った後に2フレーム戻る。
+    probs = [0.8] * 3 + [0.325, 0.572, 0.497]
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession(probs)), frame_ms=32, start_speech_ms=96,
+    )
+    seg.feed(np.ones(6 * 512, dtype=np.int16))
+    closed, = seg.feed(np.zeros(15 * 512, dtype=np.int16))
+    assert isinstance(closed, Segment)
+    assert closed.t_end == pytest.approx(6 * 0.032)
+    assert closed.vad_wait_ms == 15 * 32
+
+
+@pytest.mark.parametrize("pause,weak", [(0, 1), (15, 3)])
+def test_weak_speech_at_the_tail_or_resuming_before_close_is_kept(pause: int, weak: int):
+    probs = [0.8] * 3 + [0.0] * pause + [0.4] * weak
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession(probs)), frame_ms=32, start_speech_ms=96,
+    )
+    pcm = np.repeat([int(p * 1000) for p in probs], 512).astype(np.int16)
+    seg.feed(pcm)
+    assert seg.feed(np.zeros(15 * 512, dtype=np.int16)) == []
+    closed, = seg.feed(np.zeros(512, dtype=np.int16))
+    assert isinstance(closed, Segment)
+    assert closed.t_end == pytest.approx(len(probs) * 0.032)
+    np.testing.assert_array_equal(closed.pcm[:pcm.size], pcm)
+
+
+@pytest.mark.parametrize("finish", ["silence", "flush"])
+def test_forced_split_does_not_emit_silence_after_the_quietest_frame(finish: str):
+    # 16秒の上限までに無声が7枚。最小音量の後にも無声が2枚残る。
+    levels = [800] * 493 + [180] * 4 + [1, 180, 180]
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession([level / 1000 for level in levels])),
+        frame_ms=32, start_speech_ms=96, max_utterance_s=16, force_silence_ms=1000,
+    )
+    pcm = np.repeat(levels, 512).astype(np.int16)
+    events = feed_all(seg, pcm)
+    if finish == "silence":
+        events.extend(feed_all(seg, np.zeros(25 * 512, dtype=np.int16)))
+    final = seg.flush()
+    if final is not None:
+        events.append(final)
+    segments = [e for e in events if isinstance(e, Segment)]
+    assert [(s.t_start, s.t_end, s.pcm.size) for s in segments] == [(0.0, 15.776, 256000)]
+    assert segments[0].forced
+    assert segments[0].vad_wait_ms == 224
+    np.testing.assert_array_equal(segments[0].pcm, pcm)
+    assert [e.at for e in events if isinstance(e, TurnBoundary)] == ([16.8] if finish == "silence" else [])
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        [800] * 32 + [0] * 15 + [810] * 2 + [0],
+        [800] * 499 + [600, 0],
+        [800] * 499 + [0],
+        [800] * 493 + [180] * 4 + [1, 180, 180],
+    ],
+    ids=["silence-deadline", "gap-after-limit", "gap-at-limit", "gap-across-cut"],
+)
+@pytest.mark.parametrize("strong", [0, 2])
+def test_weak_continuation_after_a_brief_dip_at_a_split(prefix: list[int], strong: int):
+    levels = prefix + [810] * strong + [400] * 14
+    probs = [level / 1000 for level in levels]
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession(probs)), frame_ms=32, start_speech_ms=96,
+        max_utterance_s=16, force_silence_ms=1000,
+    )
+    pcm = np.repeat(levels + [0] * 32, 512).astype(np.int16)
+    events = feed_all(seg, pcm)
+    segments = [event for event in events if isinstance(event, Segment)]
+    actual = np.concatenate([segment.pcm for segment in segments])
+    np.testing.assert_array_equal(actual[actual != 0], pcm[pcm != 0])
+    assert [type(event) for event in events] == [Segment, Segment, TurnBoundary]
+    assert segments[-1].t_end == pytest.approx(len(levels) * 0.032)
+    assert segments[-1].vad_wait_ms == 16 * 32
+    assert seg.flush() is None
+
+
+@pytest.mark.parametrize(
+    "prefix", ["H" * 10 + "ZZZZHHZ", "H" * 159 + "Z"], ids=["silence-deadline", "gap-at-limit"],
+)
+@pytest.mark.parametrize("pre_roll_ms", [0, 240])
+def test_short_syllables_across_a_split_keep_their_audio_and_end_time(prefix: str, pre_roll_ms: int):
+    frames = prefix + "HHZ" * 10
+    pcm = np.repeat([1000 if c == "H" else 0 for c in frames + "Z" * 11], 1600).astype(np.int16)
+    seg = VoiceSegmenter(
+        EnergyVAD(300), start_speech_ms=300, max_utterance_s=16, force_silence_ms=1000,
+        pre_roll_ms=pre_roll_ms,
+    )
+    events = feed_all(seg, pcm)
+    segments = [event for event in events if isinstance(event, Segment)]
+    assert sum(np.count_nonzero(s.pcm) for s in segments) == frames.count("H") * 1600
+    assert [type(event) for event in events] == [Segment, Segment, TurnBoundary]
+    assert segments[-1].t_end == pytest.approx((len(frames) - 1) * 0.1)
+
+
+@pytest.mark.parametrize("gap", [1, 2, 4, 8, 14])
+@pytest.mark.parametrize("pre_roll_ms", [0, 240])
+@pytest.mark.parametrize("last", [[], [850] * 6], ids=["end-on-short", "followed-by-speech"])
+def test_short_syllables_after_the_limit_survive_subthreshold_gaps(gap, pre_roll_ms, last):
+    syllables = [810, 810] + ([0] * gap + [810, 810]) * 4
+    levels = [800] * 499 + [0] + syllables + last
+    probs = [level / 1000 for level in levels] + [0.0] * 32
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession(probs)), frame_ms=32, start_speech_ms=96,
+        pre_roll_ms=pre_roll_ms, max_utterance_s=16, force_silence_ms=1000,
+    )
+    pcm = np.repeat(levels + [0] * 32, 512).astype(np.int16)
+    events = feed_all(seg, pcm)
+    segments = [event for event in events if isinstance(event, Segment)]
+    actual = np.concatenate([s.pcm for s in segments])
+    np.testing.assert_array_equal(actual[actual != 0], pcm[pcm != 0])
+    assert [type(event) for event in events] == [Segment, Segment, TurnBoundary]
+    assert segments[0].forced
+    assert segments[1].t_end == pytest.approx(len(levels) * 0.032)
+    assert segments[1].vad_wait_ms == 16 * 32
+    assert seg.flush() is None
+
+
+def test_short_onset_separates_silent_runs_after_a_forced_split():
+    prefix = [800] * 485 + [180] * 14 + [0]
+    tail = [810, 810, 0] + [400] * 32
+    levels = prefix + tail
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession([level / 1000 for level in levels])),
+        frame_ms=32, start_speech_ms=96, max_utterance_s=16, pre_roll_ms=0,
+    )
+    pcm = np.repeat(levels, 512).astype(np.int16)
+    first, = feed_all(seg, pcm)
+    assert first.forced
+    last = seg.flush()
+    assert last is not None, f"分割後の{len(tail)}フレームが欠落した"
+    np.testing.assert_array_equal(last.pcm, pcm[len(prefix) * 512:])
+    assert last.t_end == pytest.approx(len(levels) * 0.032)
+
+
+def test_unrelated_short_sounds_do_not_open_a_new_segment():
+    seg = VoiceSegmenter(EnergyVAD(300), start_speech_ms=300, max_utterance_s=16)
+    noise = np.repeat([1000, 1000, 0] * 4, 1600).astype(np.int16)
+    assert seg.feed(noise) == []
+    assert seg.flush() is None
+
+
+@pytest.mark.parametrize(
+    "prefix", [[800] * 32 + [0] * 15 + [800] * 2, [800] * 499], ids=["silence-deadline", "gap-at-limit"],
+)
+def test_noise_after_a_split_does_not_count_as_a_fresh_onset(prefix: list[int]):
+    levels = prefix + [0] + [800, 0] * 4 + [0] * 32 + [400] * 5
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession([level / 1000 for level in levels])),
+        frame_ms=32, start_speech_ms=96, max_utterance_s=16, force_silence_ms=1000,
+    )
+    events = feed_all(seg, np.repeat(levels, 512).astype(np.int16))
+    assert [type(event) for event in events] == [Segment, TurnBoundary]
+    assert seg.flush() is None
+
+
+def test_alternating_single_frames_after_a_forced_split_do_not_open_a_segment():
+    seg = VoiceSegmenter(EnergyVAD(300), start_speech_ms=200, max_utterance_s=16)
+    frames = [1000] * 159 + [0] + [1000, 0] * 10 + [0] * 5
+    events = feed_all(seg, np.repeat(frames, 1600).astype(np.int16))
+    assert [event.t_end for event in events] == [15.9]
+    assert seg.flush() is None
 
 
 def test_vad_config_validates_continue_threshold():

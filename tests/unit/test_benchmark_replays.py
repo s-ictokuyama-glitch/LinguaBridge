@@ -11,7 +11,7 @@ from threading import Barrier
 import pytest
 
 from scripts import baseline, replay_client, tune_hymt, tune_turn
-from server.config import load_config
+from server.config import AppConfig, load_config
 
 
 MORPH_LABEL = "morph check500 / start96 / force1000"
@@ -332,6 +332,61 @@ def test_replay_cli_reports_the_pass_and_only_updates_the_default_when_enabled(
     assert "合格構成: 翻訳エンジン = hy-mt2" in markdown
     assert "config.yaml の既定に反映" not in markdown
     assert load_config(default).mt.engine == ("hy-mt2" if mode == "default" else "nllb")
+
+
+@pytest.fixture
+def classroom_config(tmp_path):
+    config = AppConfig()
+    classroom = tmp_path / "classroom"
+    config.server.auto_cert = True
+    config.server.cert_dir = str(classroom / "certs")
+    config.server.cert_file = str(classroom / "teacher.pem")
+    config.server.key_file = str(classroom / "teacher-key.pem")
+    config.recording.out_dir = str(classroom / "sessions")
+    config.recording.default_on = True
+    return config
+
+
+@pytest.mark.parametrize("auto_cert", [True, False])
+def test_replay_config_isolates_certificates_and_recordings(tmp_path, classroom_config, auto_cert):
+    classroom_config.server.auto_cert = auto_cert
+    original = classroom_config.model_copy(deep=True)
+    work = tmp_path / "run"
+    work.mkdir()
+    path = replay_client.write_config("hy-mt2", 21510, work, base_config=classroom_config)
+    config = load_config(path)
+
+    assert config.server.http_port == 21510
+    assert not config.server.auto_cert
+    for tls_file in (config.server.cert_path(), config.server.key_path()):
+        assert tls_file.is_relative_to(work)
+        assert tls_file.parent.is_dir()
+        assert not tls_file.exists()
+    assert config.recording.resolved_out_dir.is_relative_to(work)
+    assert config.recording.default_on
+    assert classroom_config == original
+
+
+def test_lesson_asr_replay_does_not_publish_with_classroom_files(
+    tmp_path, monkeypatch, classroom_config,
+):
+    from scripts import lesson_asr_benchmark
+
+    original = classroom_config.model_copy(deep=True)
+    monkeypatch.setattr(lesson_asr_benchmark, "load_profile", lambda *_: (classroom_config, object()))
+    monkeypatch.setattr("server.publication.Publication", lambda server: server)
+    monkeypatch.setattr("server.main.create_app", lambda config, server, **kw: (config, server))
+
+    started = []
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: started.append(app))
+    lesson_asr_benchmark.serve(tmp_path / "profile.yaml", 21511)
+    (config, server), = started
+    assert server.http_port == 21511
+    assert not server.auto_cert
+    assert server.cert_path() != original.server.cert_path()
+    assert server.key_path() != original.server.key_path()
+    assert config.recording.resolved_out_dir != original.recording.resolved_out_dir
+    assert not config.recording.default_on
 
 
 def test_turn_archive_reader_keeps_existing_directory_support(tmp_path):

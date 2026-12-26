@@ -40,8 +40,16 @@ class FixedTextASR(FakeASREngine):
         ("あのー、水半球と言います。", "水半球と言います。"),
         ("あのう、少し待ってください。", "少し待ってください。"),
         ("あの、質問はありますか。", "質問はありますか。"),
+        ("あの、地図を見てください。", "地図を見てください。"),
         ("そのー、地球の半分です。", "地球の半分です。"),
         ("まあ、それで構いません。", "それで構いません。"),
+        ("まあ、そうです。", "そうです。"),
+        ("えー、まあ、次はこれです。", "次はこれです。"),
+        ("ここは、えっと、これです。", "ここは、これです。"),
+        ("えーと、赤・青・黄を選ぶ。", "赤・青・黄を選ぶ。"),
+        ("うーん、なぜ？", "なぜ？"),
+        ("えーと、まあ、これを見てください。", "これを見てください。"),
+        ("えーと、今日は、えっと、『あら、まあ、おや』を読みます。", "今日は、『あら、まあ、おや』を読みます。"),
         ("うーん、難しいですね。", "難しいですね。"),
         ("んー、どうでしょう。", "どうでしょう。"),
         ("えーと、あのー、光合成について学びます。", "光合成について学びます。"),
@@ -64,13 +72,71 @@ def test_strips_standalone_fillers(raw: str, expected: str) -> None:
         "あの人は先生です。",
         "その通りだと思います。",
         "まあまあよくできました。",
+        "まあ、おや。",
+        "うーん、あら、おや。",
+        "あら、おや、うーん。",
+        "えー、びー、しー、でぃー。",
+        "「あら」、まあ、「おや」。",
+        "感動詞は、ああ・まあ・うーん・えーと・はいの五つです。",
+        "感動詞は、ああ、まあ、うーん、えーと、はいの五つです。",
+        "あら、まあ、おやを読みます。",
+        "次の例です。あら、まあ、おや。次も同じです。",
         "あの時代には鉄道がありませんでした。",
+        "この、その、あの、どの。",
+        "この・その・あの・どの",
+        "あの、その、この。",
+        "あの、あれ、あそこ、あちら。",
+        "あの・あそこ・あちら",
+        "あの、こちら、そちら、あちら。",
+        "あの、そう、こう、どう。",
+        "あの、ああ、あんな、あちら。",
+        "あの、こういう、そういう、ああいう、どういう。",
+        "あの、あいつ、あれ。",
+        "あの、これら、それら、あれら。",
+        "あの、どれ？",
+        "あの、あれの二語を書いてください。",
+        "あの・あちらを使います。",
+        "あの、どれが問題ですか。",
+        "あの、「あれ」、「あそこ」を読みます。",
+        "あの、あれです。",
+        "あの、こちらでした。",
+        "あの、ある、いわゆる。",
+        "あの、大きな。",
+        "あの、大きなと小さなです。",
+        "話し手からも聞き手からも遠いときは、あの。",
         "はい、そうです。",
         "水は液体です。",
     ],
 )
 def test_preserves_content_words(text: str) -> None:
     assert strip_fillers_for_mt(text) == text
+
+
+@pytest.mark.parametrize("word", ["えー", "まあ", "えーと", "うーん", "あのー"])
+@pytest.mark.parametrize("separator", ["、", "，", ",", "、 ", "・"])
+def test_reading_a_word_in_any_position_preserves_it(word: str, separator: str) -> None:
+    for position in range(3):
+        items = ["あら", "おや"]
+        items.insert(position, word)
+        words = separator.join(items)
+        for prefix in ("", "例は、", "次の例です。"):
+            for suffix in ("。", "は感動詞です。", "が答えです。", "の三語です。", "を読みます。"):
+                spoken = prefix + words + suffix
+                assert strip_fillers_for_mt(spoken) == spoken
+        quoted = f"『{words}』を読みます。"
+        assert strip_fillers_for_mt("えっと、" + quoted) == quoted
+
+
+@pytest.mark.parametrize("word", ["アレ", "ソレ", "ドレ", "コレラ", "アソコ", "コチラ", "ドッチ", "アイツ"])
+def test_reading_katakana_demonstratives_preserves_both_words(word: str) -> None:
+    spoken = f"あの、{word}を一語ずつひらがなで書きなさい。"
+    assert strip_fillers_for_mt(spoken) == spoken
+
+
+@pytest.mark.parametrize("noun", ["アプリ", "ドリル", "ココア", "ソフト", "ノート"])
+def test_katakana_nouns_still_allow_a_leading_hesitation(noun: str) -> None:
+    instruction = f"{noun}を見てください。"
+    assert strip_fillers_for_mt("あの、" + instruction) == instruction
 
 
 @pytest.mark.parametrize(
@@ -140,6 +206,68 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         assert [row["ja"] for row in jsonl_rows] == [spoken]
         md_text = (out_dir / "transcript.ja.md").read_text(encoding="utf-8")
         assert spoken in md_text
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("short", "full"),
+    [
+        ("あれ、あそこ、あちら。", "あの、あれ、あそこ、あちら。"),
+        ("あれとあそこを書いてください。", "あの、あれとあそこを書いてください。"),
+        ("大きな、小さな。", "あの、大きな、小さな。"),
+        ("あら、おや。", "あら、まあ、おや。"),
+        ("「あら、おや」を読みます。", "「あら、まあ、おや」を読みます。"),
+        pytest.param("あら、おやは感動詞です。", "あら、まあ、おやは感動詞です。", id="subject"),
+        pytest.param("あら、おやを書きます。", "まあ、あら、おやを書きます。", id="leading"),
+        pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
+        pytest.param("感動詞は、あら、おやです。", "感動詞は、まあ、あら、おやです。", id="embedded"),
+        pytest.param(
+            "アレを一語ずつひらがなで書きなさい。", "あの、アレを一語ずつひらがなで書きなさい。",
+            id="katakana",
+        ),
+    ],
+)
+def test_different_lists_with_identical_context_keep_distinct_translations(tmp_path, short, full):
+    intro = ["国語の問題です。", "次の語を順番に読んでください。"]
+    spoken = [*intro, short, *intro, full]
+
+    async def scenario():
+        config = AppConfig(vad=VadConfig(engine="energy", threshold=300))
+        roster = Roster()
+        students = {lang: RecordingSocket() for lang in ("en", "zh")}
+        for lang, student in students.items():
+            await roster.add(student, "student", lang)
+        asr = FixedTextASR("")
+        mt = FakeTranslationEngine(list(students))
+        pipeline = Pipeline(roster, config, asr, mt)
+        recorder = SessionRecorder(tmp_path, config.language_codes)
+        pipeline.on_utterance = recorder.append_utterance
+        pipeline.on_translation = recorder.append_translation
+        await pipeline.set_accepting_audio(True)
+        await pipeline.start()
+        try:
+            for text in spoken:
+                asr._text = text
+                await pipeline.feed_audio(np.concatenate([speech_pcm(2000, 1.0), silence_pcm(1.2)]).tobytes())
+                await pipeline.drain(timeout=5)
+            for sender in roster._senders.values():
+                await asyncio.wait_for(sender._queue.join(), timeout=5)
+        finally:
+            await pipeline.stop()
+        saved = recorder.write(final=True)
+        rows = [
+            json.loads(line) for line in (saved / "transcript.jsonl").read_text(encoding="utf-8").splitlines()
+        ]
+        assert [row["ja"] for row in rows] == spoken
+        for lang, student in students.items():
+            captions = [message for message in student.sent if message["type"] == "caption"]
+            expected = [f"[{lang}] {text}" for text in spoken]
+            assert [message["ja"] for message in captions] == spoken
+            assert [message["text"] for message in captions] == expected
+            assert [row["translations"][lang]["text"] for row in rows] == expected
+            assert f"[{lang}] {full}" in (saved / f"transcript.{lang}.md").read_text(encoding="utf-8")
+        assert sorted(mt.calls[-2:]) == [(full, "en"), (full, "zh")]
 
     asyncio.run(scenario())
 

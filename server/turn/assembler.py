@@ -263,7 +263,8 @@ class TurnAssembler:
                 reason="early_sentence",
                 audio_s=flushed_audio_s,
                 turn_id=self.reserve_turn_id(),
-                vad_wait_ms=last.vad_wait_ms,
+                # 前半の推定終端から後半の音声を含むVAD確定までが待ち時間。
+                vad_wait_ms=last.vad_wait_ms + round((last.t_end - split_t) * 1000),
             )
             self._pending = _Pending(
                 parts=[

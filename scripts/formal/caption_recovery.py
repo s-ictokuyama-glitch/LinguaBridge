@@ -18,7 +18,7 @@ import time
 ROOT = Path(__file__).resolve().parents[2]
 SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
 OPERATIONS = ("set_en", "set_zh", "live_turn", "disconnect", "rejoin")
-WITNESSES = ("retarget", "isolation", "language", "admission")
+WITNESSES = ("retarget", "isolation", "language", "admission", "resume")
 
 
 class FirstTranslationGate(Executor):
@@ -207,6 +207,33 @@ def screen_violation(screen, rendered):
     return None
 
 
+def resume_cases():
+    """3枚のうち、言語切替と再切断をまたいで再取得すべき最初の番号を調べる。"""
+    states = ("missing", "previous", "translated", "fallback", "retained", "retained_fallback")
+    for language, floor, cards, order in itertools.product(
+        ("en", "zh"), range(1, 5), itertools.product(states, repeat=3),
+        itertools.permutations((1, 2, 3)),
+    ):
+        yield dict(language=language, resume=dict(floor=floor, cards=cards, order=order))
+
+
+def resume_violation(screen, rendered):
+    resume = screen["resume"]
+    received = {seq for seq, state in enumerate(resume["cards"], 1)
+                if state in ("translated", "retained", "retained_fallback")}
+    replayable = set(range(resume["floor"], 4))
+    expected = {
+        "after": min(replayable - received, default=4) - 1,
+        "before": [screen["language"] + str(seq) for seq in sorted(received)],
+        "translated": [screen["language"] + str(seq) for seq in sorted(received | replayable)],
+        "after_reset": [],
+    }
+    if rendered != expected:
+        return {"property": "language_resume", "watermark": None, "trace": screen,
+                "expected": expected, "actual": rendered}
+    return None
+
+
 async def check(args):
     counts = {"schedules": 0, "admission": 0, "witnesses": 0, "violating_scenarios": 0}
     findings = {}
@@ -232,6 +259,18 @@ async def check(args):
             counts["admission"] += 1
     for name in WITNESSES:
         if args.case is not None and args.case != name:
+            continue
+        if name == "resume":
+            schedules = list(resume_cases())
+            observations = check_screens(schedules, args.source_root)
+            witnesses[name] = "PASS"
+            for screen, rendered in zip(schedules, observations, strict=True):
+                violation = resume_violation(screen, rendered)
+                if violation is not None:
+                    record([violation])
+                    witnesses[name] = "FAIL"
+            counts["resume_schedules"] = len(schedules)
+            counts["witnesses"] += 1
             continue
         operations = ("set_zh",) if name in ("retarget", "language") else ()
         if name == "retarget":
@@ -277,6 +316,17 @@ def mutation_check(args):
          'await self.roster.retry(client)', 'await self.roster.remove(client)'),
         ("leave_cursor_behind", "isolation", "screen_recovery", view,
          "    this.#advance(index);", ""),
+        ("resume_old_language", "resume", "language_resume", view,
+         "this.forLanguage(this.#captions[i], selectedLang);",
+         "this.forLanguage(this.#captions[i], selectedLang) ?? this.#captions[i];"),
+        ("skip_fallback", "resume", "language_resume", view,
+         "card.seq !== seq + 1 || card.untranslated", "card.seq !== seq + 1"),
+        ("drop_saved_translation", "resume", "language_resume", view,
+         "return this.#savedTranslations.get(lang)?.get(caption.seq);", "return undefined;"),
+        ("reuse_previous_lesson", "resume", "language_resume", view,
+         "this.#savedTranslations.clear();", ""),
+        ("resume_past_gaps", "resume", "language_resume", view,
+         "let seq = this.#expiredThrough;", "return this.lastSeq;\n    let seq = this.#expiredThrough;"),
     )
     results = []
     for name, case, property_name, filename, old, new in mutations:
@@ -291,7 +341,7 @@ def mutation_check(args):
             if original.count(old) != 1:
                 raise RuntimeError(f"mutation anchor changed: {name}")
             report = source / "result.json"
-            command = [sys.executable, str(Path(__file__).resolve()), "--suite", "witnesses",
+            command = [sys.executable, "-B", str(Path(__file__).resolve()), "--suite", "witnesses",
                        "--case", case, "--source-root", str(source), "--json", str(report)]
             baseline = subprocess.run(command, capture_output=True, text=True, timeout=30)
             if baseline.returncode != 0:
@@ -305,7 +355,12 @@ def mutation_check(args):
             violations = [v for v in data["violations"] if v["property"] == property_name]
             if not violations:
                 raise RuntimeError(f"mutation missed expected property: {name}")
+            path.write_text(original, encoding="utf-8")
+            restored = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            if restored.returncode or json.loads(report.read_text(encoding="utf-8"))["status"] != "PASS":
+                raise RuntimeError(f"restored witness must pass: {name}\n{restored.stderr}")
             results.append({"mutation": name, "baseline_status": "PASS", "detected": True,
+                            "restored_status": "PASS",
                             "counterexample": violations[0]})
     return results
 

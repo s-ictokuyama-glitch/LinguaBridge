@@ -30,10 +30,10 @@ PACKET = 3200
 
 def make_lesson(config, native):
     if native:
+        from scripts.formal.isolated_publication import isolated_publication
         from server.main import create_app
-        from server.publication import Publication
 
-        return create_app(config, Publication(config.server)).state.lesson
+        return create_app(config, isolated_publication(config.server)).state.lesson
     config.vad.engine, config.vad.threshold = "energy", 300
     asr, mt = Recognition(), Translation()
     startup = config.limits.inference_startup_timeout_s

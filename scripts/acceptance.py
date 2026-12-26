@@ -40,7 +40,7 @@ class LatencyStats:
 
 
 def latency_stats(delays_ms: list[int]) -> LatencyStats | None:
-    """caption の delay_ms（発話終了→送出）分布から中央値・p95・最大を出す。"""
+    """字幕の delay_ms（音声確定から送出準備まで）から中央値・p95・最大を出す。"""
     if not delays_ms:
         return None
     ordered = sorted(delays_ms)
@@ -335,6 +335,7 @@ def judge(
     resources: list[ResourceTrend | None] | None = None,
     dropped: DroppedAudio | None = None,
     restore: RestoreResult | None = None,
+    errors: list[str] | None = None,
 ) -> Verdict:
     """計測値を受け入れ基準に照らし、合否と不合格理由を返す。
 
@@ -344,8 +345,10 @@ def judge(
     いずれも N-08「試験長を通して劣化なし」の別の顔なので N-08 として数える。
     """
     reasons: list[str] = []
+    if errors:
+        reasons.append(f"試験中のエラー {len(errors)}件（先頭のエラーは {errors[0]}）")
     if latency is None:
-        reasons.append("captionを1件も受信できなかった（ASR/翻訳が機能していない可能性）")
+        reasons.append("翻訳済みのcaptionを1件も受信できなかった（ASR/翻訳が機能していない可能性）")
     else:
         if latency.median_s > LATENCY_MEDIAN_LIMIT_S:
             reasons.append(f"遅延中央値 {latency.median_s}s > {LATENCY_MEDIAN_LIMIT_S}s (N-01)")

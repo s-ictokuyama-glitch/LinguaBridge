@@ -15,11 +15,6 @@
       color: #0d1824;
       background: #fbfcfd;
     }
-    @media (prefers-color-scheme: dark) {
-      body { color: #e9eef3; background: #0e151c; }
-      section { border-color: #26313c; background: #18212b; }
-      a { color: #8cb8ff; }
-    }
     nav { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0.75rem 0 1.25rem; }
     a { color: #164ca0; font-weight: 700; }
     h1 { font-size: 1.45rem; line-height: 1.35; margin: 0 0 0.5rem; }
@@ -34,6 +29,11 @@
     ol { margin: 0.4rem 0 0; padding-left: 1.35rem; }
     li { margin: 0.45rem 0; }
     p { margin: 0.5rem 0 0; }
+    @media (prefers-color-scheme: dark) {
+      body { color: #e9eef3; background: #0e151c; }
+      section { border-color: #26313c; background: #18212b; }
+      a { color: #8cb8ff; }
+    }
   </style>
 </head>
 <body>

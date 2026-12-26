@@ -91,6 +91,7 @@ def test_legacy_stats_payload_keeps_all_defaults():
         "asr_active_seconds": 0.0,
         "median_asr_ms": 0,
         "mt_queue_depth": 0,
+        "live_pending": False,
         "median_mt_ms": 0,
         "mt_cache_hit_rate": 0.0,
         "mt_cache_hits": 0,

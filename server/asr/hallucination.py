@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import zlib
+from itertools import pairwise
 
 from server.asr.base import ASRResult
 
@@ -44,6 +45,7 @@ _STRIP_PATTERN = re.compile(r"[\s。、．，!！?？・…〜~\-\.「」『』�
 _SINGLE_CHAR_RUN_PATTERN = re.compile(rf"([^\d])\1{{{SINGLE_CHAR_RUN_LIMIT - 1},}}")
 _REPETITION_MOTIF_PATTERN = re.compile(r"(.{1,6})\1{5,}")
 _DIGIT_PATTERN = re.compile(r"\d+")
+_KANJI_NUMBER = re.compile(r"[〇零一二三四五六七八九十百千万億兆]+")
 
 
 def sanitize_asr_text(text: str) -> str:
@@ -68,11 +70,60 @@ def _is_repetition_loop(norm: str) -> bool:
     return False
 
 
+def _has_distinct_short_items(text: str, norm: str) -> bool:
+    """短い反復の前後に別の解答や号令があれば、読点がなくても残す。"""
+    for width in range(1, min(6, len(norm) // 3) + 1):
+        if norm[width:] == norm[:-width]:
+            break
+    else:
+        return norm not in (norm + norm)[1:-1]
+
+    items = [part.lower() for part in _STRIP_PATTERN.split(text) if part]
+    if len(set(items)) < 3:
+        return False
+    # 音の途中で区切られた反復は残さない。漢数字は区切りごとに独立した解答になる。
+    if any(len(item) % width for item in items) and not all(_KANJI_NUMBER.fullmatch(item) for item in items):
+        return False
+    if len(items) % 2 == 0 and items == items[::-1]:
+        items.pop(len(items) // 2)
+    if any(a == b for a, b in pairwise(items)):
+        return False
+    # 同じ項目列が2周以上あれば、区切りを含む前半が1周期後にも現れる。
+    # その分ずらして末尾まで一致すれば、最後の周が途中でもループとする。
+    grouped = "、" + "、".join(items) + "、"
+    half = (len(grouped) + 1) // 2
+    shift = grouped.find(grouped[:half], 1)
+    return shift < 0 or grouped[shift:] != grouped[:-shift]
+
+
 def _text_compression_ratio(text: str) -> float | None:
     utf8 = text.encode("utf-8")
     if len(utf8) < TEXT_COMPRESSION_MIN_BYTES:
         return None
     return len(utf8) / len(zlib.compress(utf8))
+
+
+def _is_repeated_phrase(norm: str) -> bool:
+    """高圧縮でも、同じ語句の3回以上の連続が全体の75%以上を占める場合だけ除外する。"""
+    # 反復の開始は先頭25%以内。25%〜50%の部分は、必ず1周期後にも現れる。
+    size = len(norm)
+    quarter = size // 4
+    anchor = norm[quarter : 2 * quarter]
+    pos = quarter
+    while (pos := norm.find(anchor, pos + 1)) >= 0:
+        period = pos - quarter
+        if period * 3 > size:
+            break
+        # 同じ周期で一致する範囲を両端へ広げ、完結した繰り返しだけ数える。
+        left, right = quarter, pos + quarter
+        while left > 0 and norm[left - 1] == norm[left - 1 + period]:
+            left -= 1
+        while right < size and norm[right] == norm[right - period]:
+            right += 1
+        repeats = (right - left) // period
+        if repeats >= 3 and repeats * period >= size - quarter:
+            return True
+    return False
 
 
 def hallucination_reason(result: ASRResult, *, audio_s: float | None = None) -> str | None:
@@ -92,10 +143,17 @@ def hallucination_reason(result: ASRResult, *, audio_s: float | None = None) -> 
     if norm in KNOWN_HALLUCINATIONS:
         return "known_phrase"
     if _is_repetition_loop(norm):
-        return "repetition_loop"
-    text_ratio = _text_compression_ratio(cleaned)
-    if text_ratio is not None and text_ratio > TEXT_COMPRESSION_RATIO_LIMIT:
-        return f"text_compression_ratio={text_ratio:.2f}"
+        if not _has_distinct_short_items(cleaned, norm):
+            return "repetition_loop"
+    elif (
+        (text_ratio := _text_compression_ratio(cleaned)) is not None
+        and text_ratio > TEXT_COMPRESSION_RATIO_LIMIT
+        and _is_repeated_phrase(norm)
+    ):
+        # 長い同文ループでは、短い導入や結びがあっても列挙と見なさない。
+        short_items = sum(0 < len(part) <= 6 for part in _STRIP_PATTERN.split(cleaned))
+        if short_items < 3 or not _has_distinct_short_items(cleaned, norm):
+            return f"text_compression_ratio={text_ratio:.2f}"
     if audio_s is not None and audio_s > 0:
         # アラビア数字は発話長に対して文字数が膨らみやすいため除外して文字速度を見る
         linguistic = _DIGIT_PATTERN.sub("", norm)

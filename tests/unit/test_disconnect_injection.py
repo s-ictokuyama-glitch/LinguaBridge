@@ -158,6 +158,35 @@ print("qualified")
     assert result.stdout.strip() == "qualified"
 
 
+@pytest.mark.parametrize(
+    ("address", "ready"),
+    [
+        (("127.0.0.1", 21512), True),
+        (("0.0.0.0", 21512), True),
+        (("127.0.0.1", 21513), False),
+        (("192.0.2.1", 21512), False),
+    ],
+)
+def test_wait_ready_only_contacts_the_replay_process_tree(monkeypatch, address, ready):
+    listener = SimpleNamespace(laddr=address, status=replay.psutil.CONN_LISTEN)
+    child = SimpleNamespace(net_connections=lambda kind: [listener])
+    launcher = SimpleNamespace(children=lambda recursive: [child], net_connections=lambda kind: [])
+    monkeypatch.setattr(replay.psutil, "Process", lambda pid: launcher)
+    monkeypatch.setattr(replay.time, "sleep", lambda seconds: None)
+    exits = iter([None, 1])
+    proc = SimpleNamespace(pid=42, poll=lambda: next(exits), returncode=1)
+
+    with patch.object(replay.urllib.request, "urlopen") as request:
+        request.return_value.__enter__.return_value.status = 200
+        if ready:
+            replay.wait_ready(21512, proc)
+            request.assert_called_once()
+        else:
+            with pytest.raises(RuntimeError, match="サーバーが起動前に終了"):
+                replay.wait_ready(21512, proc)
+            request.assert_not_called()
+
+
 def test_replay_server_spawns_use_distinct_fresh_pycache_environments(
     tmp_path: Path, monkeypatch,
 ) -> None:
@@ -439,11 +468,9 @@ def _stub_replay_main(monkeypatch, tmp_path, events: list[str]) -> None:
         ["replay_client.py", "--out-dir", str(tmp_path / "run"), "--no-config-update"],
     )
     monkeypatch.setattr(replay, "ensure_new_performance_run", lambda _path: None)
-    monkeypatch.setattr(
-        replay,
-        "load_config",
-        lambda _path: SimpleNamespace(mt=SimpleNamespace(engine="hy-mt2")),
-    )
+    config = replay.AppConfig()
+    config.models.dir = str(tmp_path / "models")
+    monkeypatch.setattr(replay, "load_config", lambda _path: config)
     monkeypatch.setattr(
         replay,
         "write_config",

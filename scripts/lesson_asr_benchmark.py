@@ -13,6 +13,7 @@ import socket
 import statistics
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from contextlib import ExitStack
 from dataclasses import asdict
@@ -146,13 +147,15 @@ def load_profile(path: Path, stack: ExitStack):
 def serve(profile: Path, port: int) -> None:
     import uvicorn
 
+    from scripts.replay_client import isolated_replay_config
     from server.main import create_app
     from server.publication import Publication
 
     logging.basicConfig(level=logging.INFO)
     with ExitStack() as stack:
-        config, engine = load_profile(profile, stack)
-        config.server.http_port = port
+        source, engine = load_profile(profile, stack)
+        runtime = stack.enter_context(tempfile.TemporaryDirectory(prefix="lesson-asr-"))
+        config = isolated_replay_config(source, port, Path(runtime))
         config.mt.cache_size = 0
         config.recording.default_on = False
         publication = Publication(config.server)
@@ -211,6 +214,8 @@ def replay(profile: Path, out: Path, seconds: float | None) -> bool:
     dropped = asdict(results.dropped_audio())
     expected_captions = len(results.published_seqs) * 2
     delivery = dict(Counter(lang for _, lang in results.captions))
+    by_student = replay_client.continuous_delivery_summary(results)
+    errors = replay_client.measurement_errors(results, by_student)
     server_log = read_server_log(out.with_suffix(".log"))
     server_errors = len(re.findall(r"^ERROR[: ]", server_log, flags=re.MULTILINE))
     evidence = {
@@ -223,6 +228,8 @@ def replay(profile: Path, out: Path, seconds: float | None) -> bool:
         "audio_bytes_sent": results.audio_bytes_sent,
         "students": results.measurement_langs,
         "captions": delivery,
+        "continuous_delivery_by_student": by_student,
+        "untranslated_by_lang": dict(results.untranslated_by_lang),
         "published_turns": len(results.published_seqs),
         "asr_calls": stats.get("asr_calls"),
         "mt_calls": stats.get("mt_calls"),
@@ -231,7 +238,7 @@ def replay(profile: Path, out: Path, seconds: float | None) -> bool:
         "dropped": dropped,
         "disconnects": results.disconnects,
         "crashes": results.crashes,
-        "errors": results.errors,
+        "errors": errors,
         "server_errors": server_errors,
         "median_delay_ms": statistics.median(delays) if delays else None,
         "max_delay_ms": max(delays) if delays else None,
@@ -256,7 +263,7 @@ def replay(profile: Path, out: Path, seconds: float | None) -> bool:
         and bool(results.resource_samples)
         and results.resource_samples[-1]["at_s"] >= results.measurement_seconds
         and not any(dropped.values())
-        and not (results.errors or results.crashes or results.disconnects or server_errors)
+        and not (errors or results.crashes or results.disconnects or server_errors)
         and not (set(results.notices) - {"mic_silent"})
         and hashlib.sha256(profile.read_bytes()).hexdigest() == profile_digest
     )

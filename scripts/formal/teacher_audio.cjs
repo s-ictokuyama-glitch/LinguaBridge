@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { isDeepStrictEqual } = require("node:util");
 const vm = require("node:vm");
 
 const OPERATIONS = ["pause", "start", "suspend", "end_track"];
@@ -43,6 +44,7 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
   const sockets = [];
   const contexts = [];
   const storage = new Map();
+  const timers = new Map();
   const observed = { packets: 0, bytes: 0, nonzero: 0, matching: 0, wanted: 0, sizes: new Set() };
   let Processor;
   vm.runInNewContext(fs.readFileSync(path.join(sourceRoot, "web/audio-worklet.js"), "utf8"), {
@@ -174,7 +176,8 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
     fetch: async () => ({ ok: true, json: async () => ({
       teacher_code: "654321", code: "123456", join_url: "http://127.0.0.1/" }) }),
     AbortSignal: { timeout: () => ({}) },
-    setTimeout() {},
+    setTimeout(callback, delay) { timers.set(callback, delay); return callback; },
+    clearTimeout(callback) { timers.delete(callback); },
     Option: function(text, value) { return { text, value }; },
     QRCode: function() {},
   };
@@ -188,7 +191,7 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
   const state = () => vm.runInContext("state", sandbox);
   if (!state().joined) throw new Error("teacher did not join");
 
-  function pump(samples, signal) {
+  function pump(samples, signal, gains = [1]) {
     const channel = new Float32Array(128);
     const zero = new Float32Array(128);
     for (let position = 0; position < samples; position += 128) {
@@ -201,7 +204,13 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
           const live = context.sources.some((source) => source.target === node &&
             source.stream.getAudioTracks().some((track) => track.readyState === "live"));
           const input = live ? channel : zero;
-          node.active = node.processor.process([[length === 128 ? input : input.subarray(0, length)]]);
+          const block = length === 128 ? input : input.subarray(0, length);
+          const channels = gains.map((gain) => {
+            if (!live || gain === 1) return block;
+            if (typeof gain === "function") return block.map((_, i) => gain(position + i));
+            return block.map((sample) => gain * sample);
+          });
+          node.active = node.processor.process([channels]);
         }
       }
     }
@@ -212,6 +221,13 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
 
   return {
     observed, state, pump,
+    runTimers(delay) {
+      for (const [callback, ms] of [...timers]) {
+        if (ms !== delay) continue;
+        timers.delete(callback);
+        callback();
+      }
+    },
     async click(action) {
       const button = elements.get(`${action}-btn`);
       if (button.disabled) throw new Error(`disabled button: ${action}`);
@@ -314,6 +330,56 @@ async function bounded(sourceRoot, onlyCase) {
   return result;
 }
 
+async function checkRecovery(sourceRoot, queued, bufferedAmount, timerFirst) {
+  const sent = [];
+  const teacher = await page(sourceRoot, (bytes) => {
+    socket.bufferedAmount += bytes.length;
+    sent.push(bytes.readInt16LE(0));
+  }, undefined, 16000);
+  const socket = teacher.state().ws;
+  await teacher.click("start");
+  const pump = (marker) => teacher.pump(FRAME_BYTES / 2, () => (marker + 0.25) / 32767);
+  socket.bufferedAmount = 35200;
+  for (let i = 1; i <= queued; i++) pump(i);
+  const blocked = sent.length;
+  socket.bufferedAmount = bufferedAmount;
+  if (timerFirst) teacher.runTimers(50);
+  const beforeInput = sent.length;
+  pump(queued + 1);
+  const immediate = sent.length;
+  socket.bufferedAmount = 0;
+  teacher.runTimers(50);
+
+  const markers = Array.from({ length: queued + 1 }, (_, i) => i + 1);
+  const capacity = Math.max(0, 1 + Math.floor((32000 - bufferedAmount) / FRAME_BYTES));
+  const dropped = queued === 8 && capacity === 0;
+  const expected = {
+    blocked: 0, beforeInput: timerFirst ? Math.min(capacity, queued) : 0,
+    immediate: Math.min(capacity, markers.length), sent: dropped ? markers.slice(1) : markers,
+  };
+  const actual = { blocked, beforeInput, immediate, sent };
+  if (!isDeepStrictEqual(actual, expected)) {
+    return { property: "queued_pcm", queued, bufferedAmount, timerFirst, expected, actual };
+  }
+}
+
+async function recoveries(sourceRoot) {
+  const result = { cases: 0, failed: 0 };
+  for (const queued of [6, 7, 8]) {
+    for (const bytes of [0, 3200, 25600, 28800, 31999, 32000, 32001, 35200]) {
+      for (const timerFirst of [false, true]) {
+        const violation = await checkRecovery(sourceRoot, queued, bytes, timerFirst);
+        if (violation) {
+          result.failed++;
+          result.firstViolation ??= violation;
+        }
+        result.cases++;
+      }
+    }
+  }
+  return result;
+}
+
 async function sustained(sourceRoot, pcm, seconds) {
   fs.mkdirSync(path.dirname(path.resolve(pcm)), { recursive: true });
   const descriptor = fs.openSync(pcm, "w");
@@ -354,8 +420,9 @@ async function main() {
   }
   const sourceRoot = path.resolve(options["source-root"]);
   const result = { status: "PASS", bounded: await bounded(sourceRoot, options.case) };
+  if (!options.case) result.recovery = await recoveries(sourceRoot);
   if (options.pcm) result.sustained = await sustained(sourceRoot, options.pcm, seconds);
-  if (result.bounded.failed || result.sustained?.status === "FAIL") result.status = "FAIL";
+  if (result.bounded.failed || result.recovery?.failed || result.sustained?.status === "FAIL") result.status = "FAIL";
   const output = JSON.stringify(result, null, 2) + "\n";
   if (options.json) {
     fs.mkdirSync(path.dirname(path.resolve(options.json)), { recursive: true });

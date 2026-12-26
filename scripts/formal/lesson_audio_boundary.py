@@ -208,7 +208,7 @@ MUTATIONS = (
      "        )\n        segment = None", Case("end", 1, 3, 3), "before", "asr"),
     ("reuse_opening_audio", "audio/vad.py", "segment = self._current_segment(forced=False) if self._frames else None",
      "if not self._frames:\n            self._pending = np.zeros(0, dtype=np.int16)\n"
-     "            self._continue_after_force = False\n            return None\n"
+     "            self._trailing_silence = self._silence_frames_to_close\n            return None\n"
      "        segment = self._current_segment(forced=False)", Case("pause", 1, 2, 1), "after", "asr"),
     ("reset_flush_offset", "audio/vad.py", "segment = self._current_segment(forced=False) if self._frames else None",
      "segment = self._current_segment(forced=False) if self._frames else None\n        self._offset = 0",
