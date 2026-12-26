@@ -15,7 +15,7 @@ from scripts import qa_package_smoke as smoke
 def messages():
     first = {"type": "asr_final", "seq": 1, "ja": "教科書を開きます。"}
     second = {"type": "asr_final", "seq": 2, "ja": "質問はありますか。"}
-    idle = {"type": "stats", "queue_depth": 0, "audio_queue_seconds": 0, "mt_queue_depth": 0}
+    idle = {"type": "stats", "queue_depth": 0, "audio_queue_seconds": 0, "mt_queue_depth": 0, "live_pending": False}
     return {
         "teacher": [
             first, {"type": "session", "state": "paused"},
@@ -91,6 +91,19 @@ def test_missing_second_caption_fails(messages, check):
     messages["zh"].pop()
     with pytest.raises(RuntimeError):
         check(messages)
+
+
+def test_end_missing_from_all_three_streams_fails_even_with_contiguous_sequences(messages, check):
+    for stream in messages.values():
+        stream[:] = [message for message in stream if message.get("seq") != 2]
+    with pytest.raises(RuntimeError, match="発話数"):
+        check(messages)
+
+
+def test_in_flight_finalization_is_not_zero_work(messages, check):
+    messages["teacher"][2].update(audio_queue_seconds=0, live_pending=True)
+    report = check(messages)
+    assert [row["asr_final"]["seq"] for row in report["utterances"]] == [1, 2]
 
 
 def test_a_gap_in_all_three_streams_fails(messages, check):
