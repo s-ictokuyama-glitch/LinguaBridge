@@ -88,9 +88,12 @@ def _has_distinct_short_items(text: str, norm: str) -> bool:
         items.pop(len(items) // 2)
     if any(a == b for a, b in pairwise(items)):
         return False
-    # 区切りを含めても同じ項目列が循環するなら、数唱自体のループ。
-    grouped = "、".join(items) + "、"
-    return grouped not in (grouped + grouped)[1:-1]
+    # 同じ項目列が2周以上あれば、区切りを含む前半が1周期後にも現れる。
+    # その分ずらして末尾まで一致すれば、最後の周が途中でもループとする。
+    grouped = "、" + "、".join(items) + "、"
+    half = (len(grouped) + 1) // 2
+    shift = grouped.find(grouped[:half], 1)
+    return shift < 0 or grouped[shift:] != grouped[:-shift]
 
 
 def _text_compression_ratio(text: str) -> float | None:
