@@ -136,6 +136,13 @@ class TestEngineAgnosticHallucinationFilter:
         text = "では、" + "8番の答えは丸です。" * 6
         assert "text_compression_ratio" in (hallucination_reason(ASRResult(text=text)) or "")
 
+    @pytest.mark.parametrize(
+        "text",
+        ["いえいえいえ、次を見てください。" * 3, "111番の答えは丸です。" * 5 + "以上です。"],
+    )
+    def test_repeated_phrase_can_itself_start_with_repetition(self, text: str):
+        assert "text_compression_ratio" in (hallucination_reason(ASRResult(text=text)) or "")
+
     @pytest.mark.parametrize("phrase", ["ここが東経15度です。", "ここが東経15度です。ここが東経30度です。"])
     def test_repeating_the_same_numbers_is_still_a_loop(self, phrase: str):
         assert hallucination_reason(ASRResult(text=phrase * 6), audio_s=14.0) is not None
