@@ -661,6 +661,38 @@ def test_silero_evidence_tracks_the_bundled_model_without_whisper(tmp_path, monk
         validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
 
 
+@pytest.mark.parametrize("asset", ["hotwords", "glossary"])
+def test_performance_evidence_tracks_configured_vocabulary(tmp_path, asset):
+    root, audio = make_root(tmp_path)
+    run = root / "runs" / "fresh-soak"
+    config = prepare_config(root, run)
+    active = evidence.load_config(config)
+    active.asr.engine = "haas-onnx"
+    model = active.models.resolve(active.asr.haas_onnx.model)
+    model.mkdir()
+    (model / "weights.onnx").write_bytes(b"Haas fixture")
+    terms = root / "terms.txt"
+    terms.write_text("地理\n", encoding="utf-8")
+    if asset == "hotwords":
+        active.asr.haas_onnx.hotwords_file = terms.name
+    else:
+        active.mt.glossary_file = str(terms)
+    config.write_text(active.model_dump_json(), encoding="utf-8")
+
+    manifest = begin_performance_run(
+        run, kind="soak", arguments=soak_args(root, audio) | {"asr": "haas-onnx"},
+        effective_configs=[config], root=root, started_at="2026-09-07T00:30:00+09:00",
+    )
+    report, sealed = seal_run(root, run, manifest)
+    assert terms.name in sealed["continuous_lock"]["files"]
+    assert sealed["runtime_asset_hashes"][terms.name] == hashlib.sha256(terms.read_bytes()).hexdigest()
+    validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+    terms.write_text("理科\n", encoding="utf-8")
+    with pytest.raises(PerformanceEvidenceError, match="資産"):
+        validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+
 def test_validator_rejects_source_or_report_changed_after_run(tmp_path) -> None:
     root, audio = make_root(tmp_path)
     run = root / "runs" / "fresh-soak"
