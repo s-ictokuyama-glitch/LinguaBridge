@@ -1819,6 +1819,16 @@ def _distribution_catalog(
     return catalog
 
 
+def nllb_fallback_available(config: AppConfig) -> bool:
+    """予備の NLLB を計測候補に加えられるか。選択後の資産・依存検証は全候補に行う。"""
+    nllb = config.mt.nllb
+    return (
+        config.models.resolve(nllb.model_dir).is_dir()
+        and config.models.resolve(nllb.tokenizer_dir).is_dir()
+        and _MT_DISTRIBUTIONS["nllb"] <= _distribution_catalog().keys()
+    )
+
+
 def _read_discovery_bytes(
     path: Path,
     *,

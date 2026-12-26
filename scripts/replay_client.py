@@ -9,7 +9,7 @@
 first caption latency / サーバーのCPU使用率 / `audio_queue_seconds`（ASR滞留の実時間）。
 これらは合否には使わない（基準が無いので「今どうなっているか」の記録）。
 
-    python scripts/replay_client.py                    # 既定エンジンで45分試験→否なら他エンジンで再判定
+    python scripts/replay_client.py                    # 既定エンジンで45分試験。予備があれば不合格時に再判定
     python scripts/replay_client.py --minutes 2        # 短縮（スモーク用）
     python scripts/replay_client.py --audio rec.wav    # 実録音（16kHz mono WAV）をリプレイ
     python scripts/replay_client.py --engine nllb      # エンジン固定
@@ -236,6 +236,7 @@ from scripts.performance_evidence import (  # noqa: E402
     ensure_new_performance_run,
     fresh_python_child_environment,
     isolated_python_module_command,
+    nllb_fallback_available,
     recheck_imported_module_state,
     recheck_performance_run_state,
     require_qualified_producer_bootstrap,
@@ -1840,12 +1841,12 @@ def main() -> int:
             "config": {"source": str(config_input), "snapshot": SOAK_CONFIG_INPUT},
         }
     default_engine = base_config.mt.engine
-    if args.engine:
-        engines = [args.engine]
-    else:
-        # 既定→（否なら）もう一方、の順で試す
-        other = "nllb" if default_engine == "hy-mt2" else "hy-mt2"
-        engines = [default_engine, other]
+    engines = [args.engine or default_engine]
+    if not args.engine:
+        if default_engine != "hy-mt2":
+            engines.append("hy-mt2")
+        elif nllb_fallback_available(base_config):
+            engines.append("nllb")
 
     effective_configs = {
         engine: write_config(
