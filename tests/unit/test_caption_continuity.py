@@ -6,33 +6,63 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from server.caption_delivery import CaptionDelivery
+from server.asr.fake_engine import FakeASREngine
+from server.inference import InferenceSucceeded, InferenceTimedOut
+from server.lesson import Lesson
 from server.mt.fake_engine import FakeTranslationEngine
+from server.pipeline import Pipeline
 from server.roster import Roster
-from tests.helpers import RecordingSocket, make_ws_test_config
+from server.ws_protocol import JoinMessage
+from tests.helpers import JOIN_CODE, RecordingSocket, make_ws_test_config
 
 
 @asynccontextmanager
-async def classroom(*, depth=50, watermark=128, engine=None, runner=None):
+async def classroom(*, depth=50, watermark=128, runner=None):
     config = make_ws_test_config()
     config.history_resend = depth
     config.limits.mt_replay_watermark = watermark
     roster = Roster(config.limits)
-    warnings = []
-
-    async def notify(code, message):
-        warnings.append(code)
-
-    delivery = CaptionDelivery(
-        roster, config, engine or FakeTranslationEngine(["en", "zh"]), notify, runner=runner,
+    pipeline = Pipeline(
+        roster, config, FakeASREngine(), FakeTranslationEngine(["en", "zh"]), mt_runner=runner,
     )
-    delivery.start()
+    lesson = Lesson(pipeline, config, join_code=JOIN_CODE)
+    await pipeline.start()
     try:
-        yield delivery, roster, warnings
-        await delivery.drain(timeout=5)
+        yield pipeline.captions, roster, lesson
+        await pipeline.drain(timeout=5)
     finally:
-        await delivery.stop()
-        await roster.aclose()
+        await lesson.shutdown()
+        await pipeline.stop()
+
+
+async def join(lesson, lang, *, last_seq=None):
+    socket = RecordingSocket()
+    msg = JoinMessage(type="join", role="student", lang=lang, code=JOIN_CODE, last_seq=last_seq)
+    client = await lesson.join(socket, None, msg, "test-ip")
+    assert client is not None
+    return client, socket
+
+
+class GatedMT:
+    def __init__(self, hold="en", fail=None):
+        self.hold = hold
+        self.fail = fail
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls = []
+
+    async def run(self, operation, *, timeout):
+        lang = operation.args[1]
+        self.calls.append(lang)
+        if lang == self.hold:
+            self.started.set()
+            await asyncio.wait_for(self.release.wait(), 3)
+        if lang == self.fail:
+            return InferenceTimedOut()
+        return InferenceSucceeded(operation(), 1)
+
+    async def aclose(self):
+        self.release.set()
 
 
 def append(delivery, number):
@@ -65,5 +95,62 @@ def test_language_change_keeps_promised_replay_outside_history(depth, watermark,
 
         assert socket.closed_with is None
         assert sorted(captions(socket)) == [(seq, "zh") for seq in range(1, depth + 2)]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("watermark, late_lang, queued_lang", [
+    (128, "en", "zh"),
+    (1, "zh", None),
+    (128, "zh", "zh"),
+])
+def test_join_during_translation_gets_all_live_captions_in_order(watermark, late_lang, queued_lang):
+    async def scenario():
+        runner = GatedMT(hold="zh" if late_lang == "en" else "en")
+        async with classroom(watermark=watermark, runner=runner) as (delivery, _, lesson):
+            _, original = await join(lesson, "en")
+            if late_lang == "en":
+                await join(lesson, "zh")
+            await delivery.publish(append(delivery, 1), closed_at=time.monotonic())
+            await asyncio.wait_for(runner.started.wait(), 2)
+            if queued_lang and late_lang == "zh":
+                await join(lesson, queued_lang, last_seq=0)
+            await delivery.publish(append(delivery, 2), closed_at=time.monotonic())
+            _, late = await join(lesson, late_lang)
+            runner.release.set()
+
+        assert captions(original) == [(1, "en"), (2, "en")]
+        assert captions(late) == [(1, late_lang), (2, late_lang)]
+        assert sorted(runner.calls) == ["en", "en", "zh", "zh"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("switch", [False, True])
+def test_live_failure_is_reported_once_and_new_connection_can_retry(switch):
+    async def scenario():
+        lang = "zh" if switch else "en"
+        runner = GatedMT(fail=lang)
+        async with classroom(runner=runner) as (delivery, _, lesson):
+            client, socket = await join(lesson, "en")
+            if switch:
+                await join(lesson, "zh")
+            await delivery.publish(append(delivery, 1), closed_at=time.monotonic())
+            await asyncio.wait_for(runner.started.wait(), 2)
+            if switch:
+                await lesson.set_lang(client, "zh")
+            else:
+                _, socket = await join(lesson, "en", last_seq=0)
+            runner.release.set()
+            await delivery.drain(timeout=5)
+            failed_calls = runner.calls.copy()
+            runner.fail = None
+            _, retry = await join(lesson, lang, last_seq=0)
+
+        assert failed_calls == (["en", "zh"] if switch else ["en"])
+        assert captions(socket) == [(1, lang)]
+        assert next(m for m in socket.sent if m["type"] == "caption")["untranslated"]
+        assert captions(retry) == [(1, lang)]
+        assert not next(m for m in retry.sent if m["type"] == "caption")["untranslated"]
 
     asyncio.run(scenario())
