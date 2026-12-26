@@ -221,7 +221,7 @@ class CaptionDelivery:
             if client is None or client.lang is None:
                 continue
             for utterance in pending:
-                if (client.lang in utterance.switch_languages
+                if ((utterance.seq in client.switch_seqs or client.lang in utterance.interrupted_switches)
                         and client.lang not in utterance.translations
                         and recorded(utterance.seq)):
                     self._recording_switches[client_id] = utterance.seq
@@ -292,6 +292,7 @@ class CaptionDelivery:
         self.reset_latency()
         for client in self.roster.clients:
             client.caption_languages.clear()
+            client.switch_seqs.clear()
 
     def metrics(self) -> CaptionMetrics:
         return CaptionMetrics(
@@ -653,6 +654,7 @@ class CaptionDelivery:
             return
         client.lang = lang
         client.caption_languages.clear()
+        client.switch_seqs.clear()
         owed = self._replays.pop(client.id, deque())
         prev_refresh = self._remove_refresh(client.id)
         if prev_refresh is not None:
@@ -673,11 +675,17 @@ class CaptionDelivery:
                 self._mt_work.set()
         if before_end:
             if self._active_replay is not None and self._active_replay[0] == client.id:
-                self._active_replay[1].switch_languages.add(lang)
-            for utterance in utterances:
-                utterance.switch_languages.add(lang)
+                client.switch_seqs.add(self._active_replay[1].seq)
+            client.switch_seqs.update(u.seq for u in utterances)
 
     def cancel_history(self, client: Client) -> None:
+        if client.lang is not None and client.switch_seqs:
+            for client_id, pending in self._pending_history():
+                if client_id == client.id:
+                    for utterance in pending:
+                        if utterance.seq in client.switch_seqs and client.lang not in utterance.translations:
+                            utterance.interrupted_switches.add(client.lang)
+            client.switch_seqs.clear()
         self._replays.pop(client.id, None)
         self._remove_refresh(client.id)
 
@@ -756,6 +764,10 @@ class CaptionDelivery:
         if self._mt_queue.qsize() + len(self._replays) >= self._limits.mt_replay_watermark:
             await self.roster.retry(client)
             return
+        for utterance in missing:
+            if client.lang in utterance.interrupted_switches:
+                utterance.interrupted_switches.remove(client.lang)
+                client.switch_seqs.add(utterance.seq)
         self._replays[client.id] = deque(missing)
         self._mt_idle.clear()
         self._mt_work.set()

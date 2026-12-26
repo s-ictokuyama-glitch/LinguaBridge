@@ -26,6 +26,8 @@ class Client:
     lang: str | None
     ws: ClientSocket
     caption_languages: dict[int, str] = field(default_factory=dict)
+    # この接続が終了前に切り替えた言語で、履歴から訳を求めた発話番号。
+    switch_seqs: set[int] = field(default_factory=set)
 
 
 class Roster:

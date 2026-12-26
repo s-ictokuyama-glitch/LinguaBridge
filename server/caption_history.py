@@ -27,8 +27,8 @@ class Utterance:
     segments: int = 1  # 連結した Segment 数（1 なら連結なし）
     vad_wait_ms: int = 0
     context_ja: tuple[str, ...] = field(default=(), repr=False)
-    # 終了前に切替を受け付けた言語。再参加後も同じ発話で共有し、記録には出力しない。
-    switch_languages: set[str] = field(default_factory=set, repr=False, compare=False)
+    # 切替訳の配信前に切断されたときだけ、再参加への引継ぎを残す。
+    interrupted_switches: set[str] = field(default_factory=set, repr=False, compare=False)
 
 
 class CaptionHistory:
