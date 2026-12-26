@@ -42,8 +42,10 @@ def check_server(base, override, data):
     original = certificate_digests(classroom)
     server = load_config(base, override=override, data_root=data).server
     publication = Publication(server)
-    assert publication.cert_path == data / "certs/cert.pem"
-    assert publication.key_path == data / "certs/key.pem"
+    # Windows の一時領域は 8.3 形式の短いパスで渡されることがある。
+    certs = data.resolve() / "certs"
+    assert publication.cert_path == certs / "cert.pem"
+    assert publication.key_path == certs / "key.pem"
     assert publication.https_available is classroom.auto_cert
     assert certificate_digests(classroom) == original
 
