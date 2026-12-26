@@ -546,6 +546,8 @@ async def test_shutdown_keeps_captions_delivered_while_saving_a_partial_record(t
             finish.set()
 
     saved, = tmp_path.glob("*/transcript.jsonl")
+    assert second_caption["ja"] in saved.with_name("transcript.ja.md").read_text(encoding="utf-8")
+    assert second_caption["text"] in saved.with_name("transcript.en.md").read_text(encoding="utf-8")
     assert [(r["seq"], r["ja"], r["translations"]["en"]["text"]) for r in load_jsonl_entries(saved)] == [
         (c["seq"], c["ja"], c["text"]) for c in (first_caption, second_caption)
     ]
