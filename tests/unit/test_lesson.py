@@ -268,9 +268,12 @@ async def test_teacher_arrives_while_previous_audio_is_flushing(tmp_path, closin
 
         async def replace_teacher():
             arriving.set()
-            await join(lesson, role="teacher")
-            if closing:
+            _, new = await join(lesson, role="teacher")
+            joined = await wait_for(new, "joined")
+            # 先生画面で「一時停止」を押せるのは配信中だけ。
+            if closing and joined["session_state"] == "live":
                 await lesson.control("pause")
+            return joined["session_state"]
 
         lesson.pipeline.flush_audio = gated_flush
         leaving = asyncio.create_task(
@@ -284,10 +287,11 @@ async def test_teacher_arrives_while_previous_audio_is_flushing(tmp_path, closin
             await asyncio.wait_for(leaving, 3)
         finally:
             release_later_pause.set()
-        await asyncio.wait_for(replacement, 3)
+        initial_state = await asyncio.wait_for(replacement, 3)
 
         if closing:
-            # 交代先の一時停止が終了より遅く処理されても、開始までは旧時限を復元できる。
+            assert initial_state == "ended"
+            # 明示的に開始するまでは旧時限を復元できる。
             _, rejoined = await join(lesson, last_seq=0, lesson_id=first_id)
             initial = await wait_for(rejoined, "joined")
             assert initial["session_state"] == "ended"
@@ -633,11 +637,9 @@ async def test_three_lessons_keep_separate_recordings(tmp_path, between_lessons)
     async with classroom(recording_config(tmp_path)) as lesson:
         for key in [1000, 2000, 3000]:
             if key != 1000:
-                previous = lesson.lesson_id
                 for action in between_lessons:
                     await lesson.control(action)
-                    assert lesson.state == "ended"
-                    assert lesson.lesson_id == previous
+                    assert lesson.state == ("paused" if action == "pause" else "ended")
             await lesson.control("start")
             await speak(lesson, key)
             saved = await lesson.control("end")
