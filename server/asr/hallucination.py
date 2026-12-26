@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import zlib
+from itertools import pairwise
 
 from server.asr.base import ASRResult
 
@@ -69,15 +70,15 @@ def _is_repetition_loop(norm: str) -> bool:
 
 
 def _has_distinct_short_items(text: str, norm: str) -> bool:
-    """解答や号令の列挙を、区切りを消した結果だけで反復と判定しない。"""
-    items = [part for part in _STRIP_PATTERN.split(text.lower()) if part]
-    sizes = [len(item) for item in items]
-    if sum(size <= 6 for size in sizes) < 3:
-        return False
-    # 同じ短い語の途中で終わる場合も含め、区切りの揺れだけでは救済しない。
-    # 「ド、ドド、ドドド」のように長さが順に増減する数唱だけは区別する。
+    """短い反復の前後に別の解答や号令があれば、読点がなくても残す。"""
     if any(norm[width:] == norm[:-width] for width in range(1, min(6, len(norm) // 3) + 1)):
-        return all(a < b for a, b in zip(sizes, sizes[1:])) or all(a > b for a, b in zip(sizes, sizes[1:]))
+        # 同一語の途中で終わる反復や区切りの揺れと、長さが3段階以上の数唱を区別する。
+        sizes = [len(part) for part in _STRIP_PATTERN.split(text) if part]
+        if len(set(sizes)) < 3:
+            return False
+        steps = [b - a for a, b in pairwise(sizes)]
+        reversals = sum(a * b < 0 for a, b in pairwise(steps))
+        return 0 not in steps and reversals <= 1
     # 項目の並び全体が同じ周期の繰り返しなら、一周期ずらしても一致する。
     return norm not in (norm + norm)[1:-1]
 
@@ -135,9 +136,11 @@ def hallucination_reason(result: ASRResult, *, audio_s: float | None = None) -> 
         (text_ratio := _text_compression_ratio(cleaned)) is not None
         and text_ratio > TEXT_COMPRESSION_RATIO_LIMIT
         and _is_repeated_phrase(norm)
-        and not _has_distinct_short_items(cleaned, norm)
     ):
-        return f"text_compression_ratio={text_ratio:.2f}"
+        # 長い同文ループでは、短い導入や結びがあっても列挙と見なさない。
+        short_items = sum(0 < len(part) <= 6 for part in _STRIP_PATTERN.split(cleaned))
+        if short_items < 3 or not _has_distinct_short_items(cleaned, norm):
+            return f"text_compression_ratio={text_ratio:.2f}"
     if audio_s is not None and audio_s > 0:
         # アラビア数字は発話長に対して文字数が膨らみやすいため除外して文字速度を見る
         linguistic = _DIGIT_PATTERN.sub("", norm)
