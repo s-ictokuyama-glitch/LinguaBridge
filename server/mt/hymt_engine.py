@@ -258,17 +258,10 @@ class HyMt2Engine(TranslationEngine):
             logger.debug("トークン数の取得に失敗。文字数で代用します", exc_info=True)
             return len(text_ja)
 
-    def _fit_prompt(self, text: str, label: str, context: tuple[str, ...], output: int) -> str:
-        budget = CONTEXT_TOKENS - CHAT_TEMPLATE_TOKENS - output
+    def _fits(self, prompt: str, budget: int) -> bool:
+        return len(prompt.encode("utf-8")) <= budget or self._count_input_tokens(prompt) <= budget
 
-        def fits(prompt: str) -> bool:
-            # 通常の短い入力はUTF-8のバイト数で上限内と分かり、再トークン化が不要。
-            return len(prompt.encode("utf-8")) <= budget or self._count_input_tokens(prompt) <= budget
-
-        prompt = build_prompt(text, label, context=context, glossary=self._glossary)
-        if fits(prompt):
-            return prompt
-
+    def _shorten_prompt(self, text: str, label: str, context: tuple[str, ...], budget: int) -> str:
         original_count = len(context)
         glossary = tuple(
             entry for entry in self._glossary
@@ -276,7 +269,7 @@ class HyMt2Engine(TranslationEngine):
         )
         while True:
             prompt = build_prompt(text, label, context=context, glossary=glossary)
-            if fits(prompt) or not (context or glossary):
+            if self._fits(prompt, budget) or not (context or glossary):
                 logger.warning(
                     "翻訳の入力上限に合わせて用語ヒント%d件と過去発話%d件を省略しました",
                     len(self._glossary) - len(glossary), original_count - len(context),
@@ -299,7 +292,11 @@ class HyMt2Engine(TranslationEngine):
         if self._llm is None:  # 通常は起動時 warmup 済み。直接利用時の保険
             self.warmup()
         output = max_tokens_for(self._count_input_tokens(text_ja), self._max_tokens_cap)
-        prompt = self._fit_prompt(text_ja, label, context, output)
+        prompt = build_prompt(text_ja, label, context=context, glossary=self._glossary)
+        budget = CONTEXT_TOKENS - CHAT_TEMPLATE_TOKENS - output
+        # UTF-8は1文字あたり最大4バイト。上限を超え得る入力だけ実際の長さを求める。
+        if 4 * len(prompt) > budget and not self._fits(prompt, budget):
+            prompt = self._shorten_prompt(text_ja, label, context, budget)
         response = self._llm.create_chat_completion(
             messages=[{"role": "user", "content": prompt}],
             temperature=self._temperature,
