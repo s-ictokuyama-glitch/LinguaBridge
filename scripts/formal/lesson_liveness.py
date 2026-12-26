@@ -397,7 +397,7 @@ MUTATIONS = (
      "await self._process_segment(event)",
      "await self._process_segment(event)\n                        if self.asr_calls >= 16:\n                            return"),
     ("lose_mt_wakeup", "eventual_drain", "held_drain", "server/caption_delivery.py",
-     "        self._mt_work.set()\n\n    async def _mt_worker", "\n    async def _mt_worker"),
+     "        self._sync_live_idle()\n        self._mt_work.set()", "        self._sync_live_idle()"),
     ("drop_full_live_job", "caption_delivery", "capacity", "server/caption_delivery.py",
      "            await self._mt_queue.put(job)", "            return"),
     ("drain_before_mt", "drain_completion", "held_drain", "server/pipeline.py",
