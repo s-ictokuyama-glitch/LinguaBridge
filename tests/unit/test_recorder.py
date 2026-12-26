@@ -308,7 +308,10 @@ def test_late_publication_failure_rolls_back_published_files(tmp_path, monkeypat
     assert (directory / "transcript.zh.md").read_text(encoding="utf-8").endswith("第二。\n")
 
 
-def test_retry_after_failed_restore_uses_last_complete_recording_access(tmp_path, monkeypatch):
+@pytest.mark.parametrize("append_before_retry", [False, True])
+def test_retry_after_failed_restore_uses_last_complete_recording_access(
+    tmp_path, monkeypatch, append_before_retry,
+):
     from server import recording_files as recording_io
 
     rec = SessionRecorder(tmp_path, ["en"])
@@ -317,7 +320,8 @@ def test_retry_after_failed_restore_uses_last_complete_recording_access(tmp_path
     target = directory / "transcript.jsonl"
     restrict_recording_file(target)
     previous, permissions = target.read_bytes(), file_access(target)
-    rec.add(make_utterance(2, "二。", {"en": "Second."}))
+    second = make_utterance(2, "二。", {"en": "Second."})
+    rec.add(second)
 
     def fail_publication(stage, destination):
         # ReplaceFileW の ERROR_UNABLE_TO_MOVE_REPLACEMENT では旧公開名が消える場合がある。
@@ -338,6 +342,11 @@ def test_retry_after_failed_restore_uses_last_complete_recording_access(tmp_path
             rec.write()
     assert any(p.read_bytes() == previous and file_access(p) == permissions
                for p in tmp_path.rglob("transcript.jsonl"))
+    if append_before_retry:
+        assert rec.append_utterance(second) == target
+        assert [entry["seq"] for entry in load_jsonl_entries(target)] == [1, 2]
+        assert file_access(target) == permissions
+        assert set(recording_files(directory)) == {"transcript.jsonl", "transcript.ja.md", "transcript.en.md"}
     assert rec.write() == directory
     assert file_access(target) == permissions
     assert [json.loads(line)["seq"] for line in target.read_text(encoding="utf-8").splitlines()] == [1, 2]
