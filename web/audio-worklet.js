@@ -153,6 +153,30 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.outSampleIndex = k;
   }
 
+  // 強い帯域外の音で左右の相関が逆転する場合に、送信帯域での極性を確かめる。
+  // 確認用の畳み込みだけに位相0の係数を使い、送出する標本は元の入力から作る。
+  passbandPolarity(left, right) {
+    const taps = this.taps;
+    const step = Math.floor(this.ratio);
+    if (left.length < taps + 8 * step) return 0;
+    let leftPower = 0;
+    let rightPower = 0;
+    let cross = 0;
+    for (let i = 0; i <= left.length - taps; i += step) {
+      let a = 0;
+      let b = 0;
+      for (let t = 0; t < taps; t++) {
+        a += left[i + t] * this.firTable[t];
+        b += right[i + t] * this.firTable[t];
+      }
+      leftPower += a * a;
+      rightPower += b * b;
+      cross += a * b;
+      if (i === 5 * step && cross * cross < 0.5 * leftPower * rightPower) return 0;
+    }
+    return cross * cross > 0.98 * leftPower * rightPower ? Math.sign(cross) : 0;
+  }
+
   stereoPolarity(left, right) {
     let leftPower = 0;
     let rightPower = 0;
@@ -165,6 +189,13 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     if (!leftPower || !rightPower) {
       this.opposedFrames = null;
       return 1;
+    }
+    if (this.firTable) {
+      const passband = this.passbandPolarity(left, right);
+      if (passband && passband * cross < 0.9 * Math.sqrt(leftPower * rightPower)) {
+        this.opposedFrames = 0;
+        return passband;
+      }
     }
     if (cross >= 0) {
       this.opposedFrames = 0;
