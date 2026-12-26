@@ -499,6 +499,58 @@ def recording_config(tmp_path):
     return config
 
 
+@run_async
+async def test_shutdown_keeps_captions_delivered_while_saving_a_partial_record(tmp_path, monkeypatch):
+    from threading import Event
+
+    from server.recorder import load_jsonl_entries
+
+    waiting, second, third, writing, finish = (Event() for _ in range(5))
+    async with classroom(recording_config(tmp_path), recording_wait_s=0.1) as lesson:
+        _, student = await join(lesson)
+        await lesson.control("start")
+        await speak(lesson)
+        first_caption = await wait_for(student, "caption", seq=1)
+        asr = lesson.pipeline._asr
+        transcribe = asr.transcribe
+        write_markdown = lesson._recorder._write_markdown
+
+        def delay_recognition(pcm, rate):
+            if not waiting.is_set():
+                waiting.set()
+                assert second.wait(5)
+            else:
+                assert third.wait(5)
+            return transcribe(pcm, rate)
+
+        def delay_save(*args, **kwargs):
+            writing.set()
+            assert finish.wait(5)
+            return write_markdown(*args, **kwargs)
+
+        monkeypatch.setattr(asr, "transcribe", delay_recognition)
+        monkeypatch.setattr(lesson._recorder, "_write_markdown", delay_save)
+        try:
+            await speak(lesson, 2000)
+            await speak(lesson, 3000)
+            assert await asyncio.to_thread(waiting.wait, 2)
+            stopping = asyncio.create_task(lesson.shutdown())
+            assert await asyncio.to_thread(writing.wait, 2)
+            second.set()
+            second_caption = await wait_for(student, "caption", seq=2)
+            finish.set()
+            await asyncio.wait_for(stopping, 3)
+        finally:
+            second.set()
+            third.set()
+            finish.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    assert [(r["seq"], r["ja"], r["translations"]["en"]["text"]) for r in load_jsonl_entries(saved)] == [
+        (c["seq"], c["ja"], c["text"]) for c in (first_caption, second_caption)
+    ]
+
+
 def saved_entries(tmp_path):
     import json
     return sorted(
