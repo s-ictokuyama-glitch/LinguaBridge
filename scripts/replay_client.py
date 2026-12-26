@@ -480,6 +480,11 @@ class Results:
             "lead_min_s": (round(min(leads), 3) if leads else None),
         }
 
+    @property
+    def stats_after_audio(self) -> bool:
+        last_at = self.stats_samples[-1]["at_s"] if self.stats_samples else None
+        return last_at is not None and last_at >= self.measurement_seconds
+
     def dropped_audio(self) -> DroppedAudio:
         """一度観測した音声破棄は、後の累計値がリセットされても残す。"""
         return DroppedAudio(
@@ -522,8 +527,8 @@ class Results:
             self.first_caption_at = received_at
         if self.audio_started_at is not None:
             received_elapsed = received_at - self.audio_started_at
-            # `delay_ms` は発話確定から受信まで。受信が目標時刻後でも、発話が
-            # 観測区間内なら終盤バックログとして最後の窓へ残す。
+            # 受信時刻からサーバー側の処理時間を引いて音声の確定時刻を推定し、
+            # 観測区間内なら終盤のバックログとして最後の窓へ残す。
             closed_elapsed = max(0.0, received_elapsed - msg["delay_ms"] / 1000)
             self.lat_samples.append((closed_elapsed, msg["delay_ms"]))
         self.captions[key] = msg["delay_ms"]
@@ -750,8 +755,7 @@ def continuous_delivery_summary(results: Results) -> dict[str, dict]:
 def measurement_errors(results: Results, delivery: dict[str, dict]) -> list[str]:
     """授業全体で音声破棄の観測と各生徒への字幕配信を確認する。"""
     errors = results.errors.copy()
-    last_stats = results.stats_samples[-1]["at_s"] if results.stats_samples else None
-    if last_stats is None or last_stats < results.measurement_seconds:
+    if not results.stats_after_audio:
         errors.append("音声送信終了後の統計が未着で、音声破棄の累計を確認できない")
     for code in ("audio_dropped", "asr_timeout", "mt_timeout"):
         if results.notices.get(code):
@@ -1516,6 +1520,7 @@ def run_engine_test(
             "stats_first_at_s": stats_coverage["first_at_s"],
             "stats_measurement_last_at_s": stats_coverage["measurement_last_at_s"],
             "stats_last_at_s": stats_coverage["last_at_s"],
+            "stats_after_audio": results.stats_after_audio,
             "stats_max_gap_s": stats_coverage["max_gap_s"],
         },
         "dropped": {**dropped.__dict__, "notices": results.notices},
@@ -1589,14 +1594,14 @@ def build_report(results: list[dict], system: dict) -> str:
             "（0 = 無効）。ループ合成の音源はヒット率が実授業よりはるかに高くなるので、"
             "既定のままでは Hy-MT2 がほとんど動かない状態を測ることになる"
         )
-    add("- 遅延指標は caption の `delay_ms`（発話終了→送出）。ローカル同居クライアントのため受信までの差は無視できる")
+    add("- 遅延は音声確定からサーバーでの字幕送出準備までの `delay_ms`。端末での表示は未計測です。")
     add("")
     add("> **注意**: 授業投入の正式判定は**実機（学校のi5）で45分の実授業録音**を `--audio` に与えて")
     add("> 再実行すること。合成音源（fixtureループ）は速度・安定性の確認用で、認識精度は実地検証#19で見る。")
     add("")
     add("## 受け入れ基準（PRD）")
     add("")
-    add("- N-01: 発話終了→表示 中央値 ≤ 5s / 最大 ≤ 8s")
+    add("- N-01: 発話終了→表示 中央値 ≤ 5s / 最大 ≤ 8s（この試験では `delay_ms` で判定）")
     add("- N-05: サーバー常駐メモリ ≤ 5GB")
     add("- N-08: 試験長を通してクラッシュ・切断復元失敗・メモリ増加傾向なし")
     add("")
@@ -1658,11 +1663,17 @@ def build_report(results: list[dict], system: dict) -> str:
         )
         dropped = r.get("dropped", {})
         notices = dropped.get("notices") or {}
+        loss = (
+            f"容量{dropped.get('segments', 0)}件"
+            f"（{dropped.get('seconds', 0.0):.1f}s）/ 上限超過{dropped.get('frames_rejected', 0)}枚"
+        )
+        if not dropped or r.get("resource_observation", {}).get("stats_after_audio") is False:
+            observed_loss = dropped.get("segments") or dropped.get("frames_rejected")
+            loss = f"{loss}（観測分のみ）" if observed_loss else "不明（統計未着）"
         add(
             f"| {r['engine']} | {drift_cell} | {cell('threads')} | {cell('handles')} | "
             f"{cell('tasks')} | {cell('audio_queue_seconds')} | {cell('mt_queue_depth')} | "
-            f"容量{dropped.get('segments', 0)}件"
-            f"（{dropped.get('seconds', 0.0):.1f}s）/ 上限超過{dropped.get('frames_rejected', 0)}枚 | "
+            f"{loss} | "
             f"{', '.join(f'{k}×{v}' for k, v in notices.items()) if notices else 'なし'} |"
         )
     add("")
@@ -1672,7 +1683,7 @@ def build_report(results: list[dict], system: dict) -> str:
     add("  （`-` は測れなかった指標。0→0 と区別する）")
     add("- ASR滞留・MTキューは **queue growth** の判定。最大値だけでは「一度跳ねた」と")
     add("  「増え続けている」が区別できないので、メモリと同じ前半/後半の中央値で見る")
-    add("- 破棄は2種類で意味が違う。**容量** = `limits.asr_queue_seconds`(30s) 到達で捨てた")
+    add("- 破棄は2種類で意味が違う。**容量** = `limits.asr_queue_seconds` 到達で捨てた")
     add("  Segment（0でなければ授業で字幕が欠けている）。**上限超過** = `limits.max_audio_bytes`")
     add("  を超えたフレーム（不正入力側で、正常なクライアントでは 0）。")
     add("  送信キュー溢れ（遅い生徒）は破棄ではなく切断なので、上の表の「切断」に出る")
@@ -1737,9 +1748,9 @@ def build_report(results: list[dict], system: dict) -> str:
     add("")
     add("- 生徒人数に対する回数の不変性はスケーリングベンチ（`scripts/scale_bench.py`）で測る")
     add("")
-    add("- 初回字幕 = 配信開始→最初のcaption到達。**最初の発話が終わるまでの待ちを含む**")
+    add("- 初回字幕 = 配信開始→最初の翻訳字幕の到達。**最初の発話が終わるまでの待ちを含む**")
     add(f"- CPU はサーバープロセスツリー合計（1コア=100%、論理{results[0].get('cpu_percent', {}).get('cores', '?') if results[0].get('cpu_percent') else '?'}コア）")
-    add("- ASR滞留 = `audio_queue_seconds`（ASR待ち＋処理中の音声の秒数）。2秒間隔のサンプリング")
+    add("- ASR滞留 = `audio_queue_seconds`（ASR待ち＋処理中の音声の秒数）。サーバーの統計通知から集計")
     add("")
     for r in results:
         if not r["verdict"]["passed"]:
@@ -1770,7 +1781,6 @@ def build_report(results: list[dict], system: dict) -> str:
             add(f"- 既定エンジン {results[0]['engine']} が基準を満たさなかったため {chosen} で再判定し合格")
     else:
         add("- **どのエンジン構成も基準を満たさなかった** → plan.md R-01 に従い構成再検討")
-        add("  （ASRを whisper small のまま beam/圧縮を見直す、より軽量なMTを追加調査、等）")
     add("")
     return "\n".join(lines)
 

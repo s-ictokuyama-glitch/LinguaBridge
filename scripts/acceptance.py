@@ -40,7 +40,7 @@ class LatencyStats:
 
 
 def latency_stats(delays_ms: list[int]) -> LatencyStats | None:
-    """caption の delay_ms（発話終了→送出）分布から中央値・p95・最大を出す。"""
+    """字幕の delay_ms（音声確定から送出準備まで）から中央値・p95・最大を出す。"""
     if not delays_ms:
         return None
     ordered = sorted(delays_ms)
