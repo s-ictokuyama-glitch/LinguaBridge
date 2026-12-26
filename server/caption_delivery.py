@@ -136,6 +136,7 @@ class CaptionDelivery:
         self._notify_overload = notify_overload
         self._mt_runner = runner if runner is not None else InferenceRunner(name="mt")
         self._worker_task: asyncio.Task[None] | None = None
+        self._history_request: asyncio.Task[object] | None = None
         self._stop_task: asyncio.Task[None] | None = None
         self._calls = 0
         self._delay_samples = LatencySamples()
@@ -219,6 +220,8 @@ class CaptionDelivery:
 
     def reset_lesson(self) -> None:
         self._lesson_epoch += 1
+        if self._history_request is not None:
+            self._history_request.cancel()
         self._lang_schedule_cursor = 0
         self._prepared_mt_cache = None
         self.history.clear()
@@ -444,10 +447,23 @@ class CaptionDelivery:
                 if (self._mt_accepts_context and context)
                 else partial(translate_fn, mt_text, lang)
             )
-            outcome = await self._mt_runner.run(
-                operation,
-                timeout=self._limits.mt_timeout_s,
-            )
+            request = self._mt_runner.run(operation, timeout=self._limits.mt_timeout_s)
+            if self._live_busy:
+                outcome = await request
+            else:
+                # 旧時限の履歴翻訳だけを中断し、ライブ字幕のワーカーを引き継ぐ。
+                task = asyncio.create_task(request)
+                self._history_request = task
+                try:
+                    outcome = await task
+                except asyncio.CancelledError:
+                    if epoch == self._lesson_epoch or self._stop_task is not None:
+                        raise
+                    return None
+                finally:
+                    self._history_request = None
+            if epoch != self._lesson_epoch:
+                return None
             if isinstance(outcome, InferenceTimedOut):
                 logger.error(
                     "翻訳が %.0f 秒で返らないため諦めます; lang=%s seq=%s",
@@ -479,8 +495,6 @@ class CaptionDelivery:
                 engine=self._mt_engine_name,
                 mt_ms=mt_ms,
             )
-            if epoch != self._lesson_epoch:
-                return None
             self._mt_cache.put(
                 self._cache_key(mt_text, lang, context, context_hash=context_hash), text
             )
