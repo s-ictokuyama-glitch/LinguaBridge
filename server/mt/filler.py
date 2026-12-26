@@ -28,7 +28,7 @@ FILLERS: tuple[str, ...] = (
 # 指示語にもなる「あの」は、別の指示語と並んでいない発話の先頭でだけ除去する。
 _SEP = r"[、，,。．…・\s]"
 _FILLER_ALT = "|".join(re.escape(item) for item in FILLERS if item != "あの")
-_DEMONSTRATIVE = r"(?:[こそど](?:の|こ|う)|あそこ|[こそあど](?:れ|ちら|っち|んな))"
+_DEMONSTRATIVE = r"(?:[こそど](?:の|こ)|あそこ|(?:[こそど]う|ああ)(?:いう)?|[こそあど](?:れら?|ちら|っち|んな|いつ))"
 _LEADING_RE = re.compile(
     rf"^\s*(?:{_FILLER_ALT}|あの(?!{_SEP}+{_DEMONSTRATIVE}(?:{_SEP}|[!！?？]|$))){_SEP}+"
 )
