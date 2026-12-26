@@ -462,6 +462,56 @@ test("initial connection error, manual/online/visibility reconnect, and disconne
   });
 });
 
+for (const fallback of [false, true]) {
+  test(`再送できない番号でも受信済みの訳を言語別に保持する (中国語未訳=${fallback})`, async () => {
+    const h = makeHarness();
+    await h.run("init()");
+    h.run('state.lang = "en"; state.code = "1234"; connect(null)');
+    const socket = h.sockets[0];
+    socket.emit("open");
+    const receive = (msg) => socket.emit("message", { data: JSON.stringify(msg) });
+    const select = (lang) => {
+      h.getEl("lang-select").value = lang;
+      h.getEl("lang-select").dispatch("change");
+      h.flushRaf();
+    };
+    const texts = () => h.getEl("cards").children.map((node) => node.querySelector(".text").textContent);
+    receive({ type: "joined", session_state: "live", lesson_id: "l1", history_from: 1 });
+    receive({ type: "caption", seq: 1, lang: "en", ja: "一", text: "One" });
+    h.flushRaf();
+    assert.deepEqual(texts(), ["One"]);
+    select("zh");
+    assert.deepEqual(texts(), ["一"]);
+    receive({ type: "caption", seq: 1, lang: "zh", ja: "一", text: fallback ? "一" : "壹", untranslated: fallback });
+    receive({ type: "caption", seq: 2, lang: "zh", ja: "二", text: "贰" });
+    h.flushRaf();
+    assert.deepEqual(texts(), [fallback ? "一" : "壹", "贰"]);
+    select("en");
+    // サーバーが再送できるのは直近の2番だけ。
+    receive({ type: "caption", seq: 2, lang: "en", ja: "二", text: "Two" });
+    h.flushRaf();
+    assert.deepEqual(texts(), ["One", "Two"]);
+    select("zh");
+    assert.deepEqual(texts(), [fallback ? "一" : "壹", "贰"]);
+    select("en");
+    receive({ type: "caption", seq: 1, lang: "en", ja: "一", text: "一", untranslated: true });
+    h.flushRaf();
+    assert.deepEqual(texts(), ["One", "Two"]);
+    socket.emit("close");
+    h.emitWin("online");
+    const next = h.sockets.at(-1);
+    next.emit("open");
+    assert.equal(next.sent[0].last_seq, 2);
+    next.emit("message", { data: JSON.stringify({
+      type: "joined", session_state: "live", lesson_id: "l2", history_from: 1,
+    }) });
+    select("zh");
+    next.emit("message", { data: JSON.stringify({ type: "caption", seq: 1, lang: "zh", ja: "新", text: "新课" }) });
+    select("en");
+    assert.deepEqual(texts(), ["新"]);
+  });
+}
+
 for (const timing of ["online", "offline", "fallback"]) {
   test(`再接続は選択言語で訳を取得済みの範囲だけを飛ばす (${timing})`, async () => {
     const h = makeHarness({ withRaf: false });
