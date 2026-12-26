@@ -59,6 +59,12 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.polarities = new Array(32);
     this.channelNorms = new Array(32);
     this.recentPower = new Float64Array(32);
+    this.groups = new Int8Array(32);
+    this.partners = new Int8Array(32);
+    this.correlations = new Float64Array(32 * 32);
+    this.correlationWindow = sampleRate * 0.04;
+    this.checkAfter = 0;
+    this.channelCount = 0;
     this.mix = new Float64Array(RING_SIZE);
     this.writeIndex = 0;
     this.totalInput = 0;
@@ -171,73 +177,98 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     return confidence > 0.98 || this.opposedFrames >= minimum ? -1 : 1;
   }
 
-  alignCancelledGroup(channels, offset, count, totalPower, peakPower) {
-    const mix = this.mix;
-    const norms = this.channelNorms;
-    let mixPower = 0;
-    for (let i = 0; i < count; i++) mixPower += mix[i] * mix[i];
-    // 和がほぼ無音か、独立した1入力だけが残る場合を調べる。
-    if (mixPower >= peakPower + (totalPower - peakPower) / 8) return;
-    let separate = -1;
-    let residual = mixPower;
-    for (let c = 0; c < channels.length && residual > 0; c++) {
-      if (!norms[c]) continue;
-      const ch = channels[c];
-      if (ch.length < offset + count) return;
-      let power = 0;
-      for (let i = 0; i < count; i++) {
-        const difference = mix[i] - ch[offset + i];
-        power += difference * difference;
-        if (power >= residual) break;
-      }
-      if (power < residual) {
-        residual = power;
-        separate = c;
-      }
+  // 逆相の組を見つけたら、同じ音を含む入力にも符号を伝える。
+  // 各グループの先頭チャンネルを基準にし、独立した入力は反転しない。
+  linkChannels(a, b, polarity, size) {
+    const groups = this.groups;
+    const signs = this.polarities;
+    if (groups[a] === groups[b]) return;
+    const first = Math.min(groups[a], groups[b]);
+    const second = Math.max(groups[a], groups[b]);
+    const factor = signs[a] * signs[b] * polarity;
+    for (let c = second; c < size; c++) {
+      if (groups[c] !== second) continue;
+      groups[c] = first;
+      signs[c] *= factor;
     }
-    if (separate >= 0) totalPower -= norms[separate] ** 2;
-    if (residual >= totalPower / 8) return;
+  }
 
-    // A, B, -(A+B) のうち、直近の電力が最も大きい入力を反転和とみなす。
-    // 発音直後の短い量子だけでは電力が偏るので、初回はピークで比べる。
-    // 対象音の先頭チャンネルが反転和なら、残りの入力の極性を変える。
-    let first = -1;
-    let strongest = -1;
-    let strongestPower = 0;
-    for (let c = 0; c < channels.length; c++) {
-      if (c === separate || !norms[c]) continue;
-      if (first < 0) first = c;
-      let power = this.recentPower[c];
-      if (!power) {
-        const ch = channels[c];
-        for (let i = offset; i < offset + count; i++) {
-          const squared = ch[i] * ch[i];
-          if (squared > power) power = squared;
+  // 二つの負相関だけでは独立した音が一時的に逆向きになった場合と区別できない。
+  // 三つの入力の和がほぼ消える場合だけ、反転和を発音直後から補正する。
+  linkSum(channels, inverted, a, b, offset, end) {
+    const norms = this.channelNorms;
+    const recent = this.recentPower;
+    if (recent[inverted] <= Math.max(recent[a], recent[b])) return;
+    const limit = (norms[a] ** 2 + norms[b] ** 2 + norms[inverted] ** 2) / 64;
+    let power = 0;
+    for (let i = offset; i < end; i++) {
+      const sum = channels[inverted][i] + channels[a][i] + channels[b][i];
+      power += sum * sum;
+      if (power >= limit) return;
+    }
+    this.linkChannels(inverted, a, -1, channels.length);
+    this.linkChannels(inverted, b, -1, channels.length);
+  }
+
+  alignChannels(channels, offset, count) {
+    const norms = this.channelNorms;
+    const size = channels.length;
+    const partners = this.partners;
+    const history = this.correlations;
+    const weight = Math.min(1, count / this.correlationWindow);
+    let opposing = false;
+    for (let c = 0; c < size; c++) {
+      const channel = channels[c];
+      partners[c] = -1;
+      this.recentPower[c] = norms[c] ? this.recentPower[c] * (1 - weight) + norms[c] ** 2 * weight / count : 0;
+      for (let j = 0; j < c; j++) {
+        const previous = channels[j];
+        const index = c * 32 + j;
+        if (!norms[c] || !norms[j] || channel.length !== previous.length) {
+          history[index] = 0;
+          continue;
         }
-        power *= count;
-      } else {
-        power += norms[c] ** 2;
-      }
-      if (power > strongestPower) {
-        strongestPower = power;
-        strongest = c;
+        const end = Math.min(channel.length, offset + count);
+        let dot = 0;
+        for (let i = offset; i < end; i++) dot += channel[i] * previous[i];
+        const correlation = dot / (norms[c] * norms[j]);
+        const average = history[index] + (dot / count - history[index]) * weight;
+        // ほぼ同じ波形の間は即時に判定できる。別の声に戻った後まで反転を残さない。
+        history[index] = Math.abs(correlation) > 0.98 ? 0 : average;
+        // 弱い声が合成音に含まれる場合は、その声の電力を基準にする。
+        const threshold = Math.max(0.07 * norms[c] * norms[j], 0.45 * Math.min(norms[c], norms[j]) ** 2);
+        if (Math.abs(correlation) > 0.9) {
+          this.linkChannels(c, j, Math.sign(correlation), size);
+        } else if (Math.abs(average) * count > threshold) {
+          this.linkChannels(c, j, Math.sign(average), size);
+        }
+        if (correlation >= -0.5) continue;
+        opposing = true;
+        if (correlation < -0.9) continue;
+        if (partners[c] >= 0) this.linkSum(channels, c, j, partners[c], offset, end);
+        if (partners[j] >= 0) this.linkSum(channels, j, c, partners[j], offset, end);
+        partners[c] = j;
+        partners[j] = c;
       }
     }
-    for (let c = 0; c < channels.length; c++) {
-      const reverse = first === strongest ? c !== strongest : c === strongest;
-      this.polarities[c] = c !== separate && norms[c] && reverse ? -1 : 1;
+    if (!opposing) {
+      history.fill(0);
+      this.recentPower.fill(0);
+      this.polarities.fill(1, 0, size);
+      this.checkAfter = this.correlationWindow;
+    } else {
+      this.checkAfter = 0;
     }
   }
 
   mixChannels(channels, offset, count) {
     const mix = this.mix;
     const norms = this.channelNorms;
-    let totalPower = 0;
-    let peakPower = 0;
     mix.fill(0, 0, count);
     for (let c = 0; c < channels.length; c++) {
       const channel = channels[c];
       const limit = channel ? Math.min(count, channel.length - offset) : 0;
+      this.groups[c] = c;
       this.polarities[c] = 1;
       let power = 0;
       for (let i = 0; i < limit; i++) {
@@ -246,15 +277,12 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         mix[i] += value;
       }
       norms[c] = Math.sqrt(power);
-      totalPower += power;
-      if (power > peakPower) peakPower = power;
     }
-    // 複数の逆相ペアが同時に消えるときは、ペアごとに極性をそろえる。
-    if (this.alignPairs(channels, offset, count) < 2) {
-      this.alignCancelledGroup(channels, offset, count, totalPower, peakPower);
-    }
+    // 独立した入力では完全な逆相だけを毎回調べ、共通音を含む組も定期的に見直す。
+    this.checkAfter -= count;
+    if (this.checkAfter > 0 && !this.hasOppositePair(channels, offset, count)) return;
+    this.alignChannels(channels, offset, count);
     for (let c = 0; c < channels.length; c++) {
-      this.recentPower[c] = norms[c] ? this.recentPower[c] * 0.95 + norms[c] ** 2 : 0;
       if (this.polarities[c] === 1) continue;
       const ch = channels[c];
       const available = Math.min(count, ch.length - offset);
@@ -262,8 +290,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     }
   }
 
-  alignPairs(channels, offset, count) {
-    let matches = 0;
+  hasOppositePair(channels, offset, count) {
     const norms = this.channelNorms;
     for (let c = 1; c < channels.length; c++) {
       if (!norms[c]) continue;
@@ -283,14 +310,10 @@ class PCM16Downsampler extends AudioWorkletProcessor {
           sumPower += sum * sum;
           if (sumPower >= limit) break;
         }
-        if (sumPower < limit) {
-          this.polarities[c] = -this.polarities[j];
-          matches++;
-          break;
-        }
+        if (sumPower < limit) return true;
       }
     }
-    return matches;
+    return false;
   }
 
   process(inputs) {
@@ -305,6 +328,12 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     }
     const frames = ch0.length;
     const chCount = channels.length;
+    if (chCount !== this.channelCount) {
+      this.channelCount = chCount;
+      this.correlations.fill(0);
+      this.recentPower.fill(0);
+      this.checkAfter = 0;
+    }
     const right = chCount === 2 && channels[1]?.length === frames ? channels[1] : null;
     const polarity = right ? this.stereoPolarity(ch0, right) : 1;
     if (!right) this.opposedFrames = null;
