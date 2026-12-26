@@ -23,7 +23,10 @@ def server_override():
     with socket.socket() as http, socket.socket() as https:
         http.bind(("0.0.0.0", 0))
         https.bind(("0.0.0.0", 0))
-        return {"http_port": http.getsockname()[1], "https_port": https.getsockname()[1], "cert_dir": "certs"}
+        return {
+            "http_port": http.getsockname()[1], "https_port": https.getsockname()[1],
+            "cert_dir": "certs", "cert_file": "cert.pem", "key_file": "key.pem",
+        }
 
 
 def check_links(root):
