@@ -14,6 +14,18 @@ const LAYOUTS = [
   { gains: [0.5, 0.5, -1], expectedGain: 2 / 3 },
   { gains: [-1, 0.5, 0.5], expectedGain: -2 / 3 },
   { gains: [0, 1, 0, -1], expectedGain: 1 / 2 },
+  { gains: [1, -0.25, 0], expectedGain: 5 / 12 },
+];
+
+const voice = (i) => (i & 8 ? 1 : -1) / 8;
+const otherVoice = (i) => (i & 16 ? 1 : -1) / 8;
+const noise = (i) => (i & 1 ? 1 : -1) / 64;
+const inverted = (i) => -voice(i) - otherVoice(i);
+const MIXTURES = [
+  { name: "common_noise", signals: [(i) => voice(i) + noise(i), (i) => -voice(i) + noise(i)],
+    expected: voice },
+  { name: "inverted_sum", signals: [voice, otherVoice, inverted],
+    expected: (i) => Math.fround((voice(i) + otherVoice(i)) * 2 / 3) },
 ];
 
 // One reproducible Float32 signal with changing slopes, both signs and clipped peaks.
@@ -98,13 +110,14 @@ function packetCount(samples, rate) {
   return Math.floor(available / PACKET);
 }
 
-async function checkCase(root, rate, first, second, { gains, expectedGain }) {
-  const mixed = (i) => Math.fround(microphone(i) * expectedGain);
+async function checkCase(root, rate, first, second, layout) {
+  const { gains, expectedGain, signals, name } = layout;
+  const mixed = layout.expected ?? ((i) => Math.fround(microphone(i) * expectedGain));
   let received = 0;
   let consumed = 0;
   let violation;
   function fail(property, expected, actual, outputSample) {
-    violation ??= { property, rate, gains, offsets: [first, second], inputSamples: consumed,
+    violation ??= { property, rate, gains, name, offsets: [first, second], inputSamples: consumed,
       outputSample, expected, actual };
   }
   const teacher = await page(root, (bytes) => {
@@ -130,7 +143,8 @@ async function checkCase(root, rate, first, second, { gains, expectedGain }) {
     while (consumed < end && !violation) {
       const start = consumed;
       consumed = Math.min(end, start + 128);
-      teacher.pump(consumed - start, (i) => microphone(start + i), gains);
+      const channels = signals ? signals.map((signal) => (i) => signal(start + i)) : gains;
+      teacher.pump(consumed - start, (i) => microphone(start + i), channels);
       const due = packetCount(consumed, rate);
       if (received !== due) fail("packet_count", due, received, Math.min(due, received) * PACKET);
     }
@@ -143,10 +157,11 @@ async function bounded(root, only) {
   let failed = 0;
   let firstViolation;
   for (const rate of RATES) {
+    const layouts = [16000, 44100, 48000].includes(rate) ? [...LAYOUTS, ...MIXTURES] : LAYOUTS;
     for (const first of OFFSETS) {
       for (const second of OFFSETS) {
         if (only && (rate !== only[0] || first !== only[1] || second !== only[2])) continue;
-        for (const layout of LAYOUTS) {
+        for (const layout of layouts) {
           const violation = await checkCase(root, rate, first, second, layout);
           if (violation) {
             failed++;

@@ -205,7 +205,11 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
             source.stream.getAudioTracks().some((track) => track.readyState === "live"));
           const input = live ? channel : zero;
           const block = length === 128 ? input : input.subarray(0, length);
-          const channels = gains.map((gain) => gain === 1 ? block : block.map((sample) => gain * sample));
+          const channels = gains.map((gain) => {
+            if (!live || gain === 1) return block;
+            if (typeof gain === "function") return block.map((_, i) => gain(position + i));
+            return block.map((sample) => gain * sample);
+          });
           node.active = node.processor.process([channels]);
         }
       }

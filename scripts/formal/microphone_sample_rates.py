@@ -128,13 +128,16 @@ def mutation_check(directory):
     shutil.copyfile(ROOT / "web/teacher.js", web / "teacher.js")
     worklet = web / "audio-worklet.js"
     healthy = (ROOT / "web" / worklet.name).read_text(encoding="utf-8")
+    stereo = "return confidence > 0.98 || this.opposedFrames >= minimum ? -1 : 1;"
     results = {}
     for rate, name, before, after, expected in (
         (16000, "wait_for_next_sample", "while (k < total)", "while (k + 1 < total)", "packet_count"),
-        (48000, "cancel_stereo", "return sumPower < differencePower * 0.01 ? -1 : 1;",
-         "return 1;", "pcm_sample"),
-        (16000, "cancel_multichannel", "mix[i] += sign * ch[offset + i];",
-         "mix[i] += ch[offset + i];", "pcm_sample"),
+        (48000, "cancel_stereo", stereo, "return 1;", "pcm_sample"),
+        (48000, "miss_common_noise", stereo, "return confidence > 0.98 ? -1 : 1;", "pcm_sample"),
+        (16000, "cancel_multichannel", "mix[i] -= 2 * ch[offset + i];",
+         "mix[i] -= 0;", "pcm_sample"),
+        (16000, "miss_inverted_sum",
+         "this.alignCancelledGroup(channels, offset, count, totalPower, peakPower);", "", "pcm_sample"),
         (48000, "ignore_channel_gain", "const gain = norms[c] / norms[j];",
          "const gain = 1;", "pcm_sample"),
         (44100, "round_ratio", "const rate = this.sampleRate;",
@@ -155,6 +158,8 @@ def mutation_check(directory):
         violation = broken.get("firstViolation", {})
         if broken["status"] != "FAIL" or violation.get("property") != expected:
             raise RuntimeError(f"{name} did not detect {expected}: {broken}")
+        if name.startswith("miss_") and violation.get("name") != name.removeprefix("miss_"):
+            raise RuntimeError(f"{name} failed on the wrong microphone input: {violation}")
         results[name] = violation
 
     # A fresh interpreter imports the scratch server, including the mutated caption sender.
