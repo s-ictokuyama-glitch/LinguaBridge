@@ -165,7 +165,9 @@ class CaptionDelivery:
         self._live_idle.set()
         self._live_busy = False
         self._history_refreshes: OrderedDict[str, HistoryRefresh] = OrderedDict()
-        self._recording_switches: set[str] = set()
+        # 訳文は接続が替わっても同じ時限・発話・言語で共有する。
+        self._switch_through: dict[str, int] = {}
+        self._recording_switches: dict[str, int] = {}
         self._switches_finished = asyncio.Event()
         self._caption_receipt_limit = 2 * config.history_resend
         self._lesson_epoch = 0
@@ -201,10 +203,12 @@ class CaptionDelivery:
 
     async def finish_recorded_switches(self, recorded: Callable[[int], bool]) -> None:
         """授業終了時点で記録対象の発話を含む、明示的な言語変更だけを待つ。"""
-        self._recording_switches = {
-            client_id for client_id, refresh in self._history_refreshes.items()
-            if any(recorded(u.seq) for u in refresh.utterances)
-        }
+        for client_id, refresh in self._history_refreshes.items():
+            through = self._switch_through[refresh.lang]
+            for utterance in reversed(refresh.utterances):
+                if utterance.seq <= through and recorded(utterance.seq):
+                    self._recording_switches[client_id] = utterance.seq
+                    break
         if self._recording_switches:
             self._switches_finished.clear()
             try:
@@ -212,13 +216,13 @@ class CaptionDelivery:
             finally:
                 self._recording_switches.clear()
 
+    def _finish_recording_switch(self, client_id: str) -> None:
+        if self._recording_switches.pop(client_id, None) is not None and not self._recording_switches:
+            self._switches_finished.set()
+
     def _remove_refresh(self, client_id: str) -> HistoryRefresh | None:
-        refresh = self._history_refreshes.pop(client_id, None)
-        if client_id in self._recording_switches:
-            self._recording_switches.remove(client_id)
-            if not self._recording_switches:
-                self._switches_finished.set()
-        return refresh
+        self._finish_recording_switch(client_id)
+        return self._history_refreshes.pop(client_id, None)
 
     def _clear_refreshes(self) -> None:
         for client_id in tuple(self._history_refreshes):
@@ -257,6 +261,7 @@ class CaptionDelivery:
         self._prepared_mt_cache = None
         self.history.clear()
         self._mt_cache.clear()
+        self._switch_through.clear()
         self._replays.clear()
         self._clear_refreshes()
         self._sync_live_idle()
@@ -640,6 +645,7 @@ class CaptionDelivery:
         utterances.extend(self.history.since(0))
         if utterances:
             required_seqs = {u.seq for u in owed}
+            self._switch_through[lang] = utterances[-1].seq
             self._history_refreshes[client.id] = HistoryRefresh(lang, utterances, required_seqs)
             self._mt_idle.clear()
             self._mt_work.set()
@@ -689,6 +695,8 @@ class CaptionDelivery:
                 self._remember_caption(client, utterance.seq, refresh.lang)
         refresh.utterances.popleft()
         refresh.required_seqs.discard(utterance.seq)
+        if self._recording_switches.get(client_id) == utterance.seq:
+            self._finish_recording_switch(client_id)
         if not refresh.utterances:
             self._remove_refresh(client_id)
         else:
@@ -704,6 +712,13 @@ class CaptionDelivery:
         if self._mt_queue.qsize() + len(self._replays) >= self._limits.mt_replay_watermark:
             await self.roster.retry(client)
             return
-        self._replays[client.id] = deque(missing)
+        through = self._switch_through.get(client.lang, 0)
+        if through and any(u.seq <= through and client.lang not in u.translations for u in missing):
+            # 明示切替で要求済みの未着訳だけ保存待ちに戻す。再接続分は全件を配信する。
+            self._history_refreshes[client.id] = HistoryRefresh(
+                client.lang, deque(missing), {u.seq for u in missing}
+            )
+        else:
+            self._replays[client.id] = deque(missing)
         self._mt_idle.clear()
         self._mt_work.set()
