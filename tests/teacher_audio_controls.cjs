@@ -454,6 +454,30 @@ async function pendingStart(phase, { missingDevice = false } = {}) {
 }
 
 for (const phase of ["permission", "resume", "worklet"]) {
+  for (const ended of [false, true]) {
+    test("initial device choices stay fixed while opening " + phase + ", ended " + ended, async () => {
+      const { h, gate, start } = await pendingStart(phase);
+      const select = h.elements.get("mic-select");
+      const preset = h.elements.get("mic-preset");
+      assert.equal(select.disabled, true);
+      assert.equal(preset.disabled, true);
+      if (ended) {
+        await h.sockets[0].emit("message", { data: JSON.stringify({ type: "session", state: "ended" }) });
+        await h.flushMicrotasks();
+        assert.equal(select.disabled, false);
+        assert.equal(preset.disabled, false);
+      }
+      gate.resolve();
+      await start;
+      await h.flushMicrotasks();
+      assert.equal(select.disabled, false);
+      assert.equal(preset.disabled, false);
+      assert.equal(select.value, "usb-1");
+    });
+  }
+}
+
+for (const phase of ["permission", "resume", "worklet"]) {
   for (const event of ["replaced", "ended"]) {
     test(`${event} during ${phase} stops capture immediately and ignores late completion`, async () => {
       const { h, gate, start } = await pendingStart(phase);
