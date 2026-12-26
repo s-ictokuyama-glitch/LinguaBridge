@@ -652,6 +652,19 @@ def test_short_weak_tail_is_not_transferred_to_the_next_segment(weak_frames: int
     np.testing.assert_array_equal(second.pcm, next_pcm)
 
 
+def test_brief_dip_in_a_weak_ending_keeps_the_last_voiced_timestamp():
+    # ゆっくり話した語尾で、1フレームだけ継続閾値を下回った後に2フレーム戻る。
+    probs = [0.8] * 3 + [0.325, 0.572, 0.497]
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession(probs)), frame_ms=32, start_speech_ms=96,
+    )
+    seg.feed(np.ones(6 * 512, dtype=np.int16))
+    closed, = seg.feed(np.zeros(15 * 512, dtype=np.int16))
+    assert isinstance(closed, Segment)
+    assert closed.t_end == pytest.approx(6 * 0.032)
+    assert closed.vad_wait_ms == 15 * 32
+
+
 @pytest.mark.parametrize("pause,weak", [(0, 1), (15, 3)])
 def test_weak_speech_at_the_tail_or_resuming_before_close_is_kept(pause: int, weak: int):
     probs = [0.8] * 3 + [0.0] * pause + [0.4] * weak
