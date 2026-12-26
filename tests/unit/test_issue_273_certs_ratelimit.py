@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import socket
+from pathlib import Path
+
+import pytest
 
 from cryptography import x509
 
@@ -18,6 +21,7 @@ from server.network import InterfaceAddress
 from server.publication import Publication
 from server.rate_limit import JoinRateLimiter
 from tests.certificates import write_pair
+from tests.file_access import file_access, restrict_file
 from tests.net_guard import guard_network
 
 
@@ -80,6 +84,34 @@ def test_ensure_self_signed_certificate_backs_up_and_regenerates_on_ip_change_or
     assert certificate_ready(healed)
     expected_local = f"{sanitize_local_hostname(socket.gethostname())}.local"
     assert expected_local in healed["certificate"]["dns_names"]
+
+
+@pytest.mark.parametrize("operation", ["auto", "manual", "restore"])
+@pytest.mark.parametrize("check_backup", [False, True])
+def test_certificate_renewal_preserves_individual_key_access(tmp_path, operation, check_backup):
+    from scripts.make_cert import replace_pair
+
+    config = ServerConfig(cert_dir=str(tmp_path))
+    ensure_self_signed_certificate(config, "192.168.50.10")
+    key = config.key_path()
+    restrict_file(key)
+    access = file_access(key)
+    old = key.read_bytes()
+    if operation == "manual":
+        replace_pair(config.cert_path(), key, ip="192.168.50.20", restore=None)
+        backup, = (tmp_path / "backups").iterdir()
+    else:
+        updated = ensure_self_signed_certificate(config, "192.168.50.20")
+        backup = Path(updated["backup_path"])
+    assert (backup / "key.pem").read_bytes() == old
+    assert key.read_bytes() != old
+    assert certificate_ready(inspect_certificate(config, "192.168.50.20"))
+    if operation == "restore":
+        key.unlink()
+        replace_pair(config.cert_path(), key, ip="192.168.50.10", restore=backup)
+        assert key.read_bytes() == old
+        assert certificate_ready(inspect_certificate(config, "192.168.50.10"))
+    assert file_access(backup / "key.pem" if check_backup else key) == access
 
 
 def test_inspect_certificate_flags_expiring_soon_and_builds_warning(tmp_path):

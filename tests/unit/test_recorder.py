@@ -7,7 +7,6 @@ import json
 import os
 import shutil
 import stat
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,6 +14,7 @@ import pytest
 
 from server.caption_history import Translation, Utterance
 from server.recorder import SessionRecorder, load_jsonl_entries
+from tests.file_access import file_access, restrict_file as restrict_recording_file
 
 STARTED = datetime(2026, 9, 1, 10, 30, tzinfo=timezone.utc)
 
@@ -187,25 +187,6 @@ def test_failed_rewrite_preserves_provisional_jsonl(tmp_path, monkeypatch):
         with pytest.raises(OSError, match="injected JSONL failure"):
             rec.write()
     assert path.read_bytes() == before
-
-
-def restrict_recording_file(path: Path, *, extra_reader: bool = False) -> None:
-    if os.name == "nt":
-        grants = ["*S-1-3-4:(F)"]  # OWNER RIGHTS
-        if extra_reader:
-            grants.append("*S-1-5-18:(R)")  # Local System
-        subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", *grants],
-                       check=True, capture_output=True)
-    else:
-        path.chmod(0o640 if extra_reader else 0o600)
-
-
-def file_access(path: Path):
-    if os.name == "nt":
-        listing = subprocess.check_output(["icacls", path.name], cwd=path.parent)
-        return [line.strip() for line in listing.removeprefix(os.fsencode(path.name)).splitlines()]
-    info = path.stat()
-    return stat.S_IMODE(info.st_mode), info.st_uid, info.st_gid
 
 
 def test_final_recording_preserves_individual_file_permissions(tmp_path):
