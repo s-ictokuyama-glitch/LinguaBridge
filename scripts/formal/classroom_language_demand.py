@@ -257,21 +257,17 @@ async def exercise(config, case, models=None):
                 demand = [case.languages(case.after)]
                 students.expect(after, 1)
             elif case.cut == "mt0":
-                # mt0 pauses before sending the first language: catch_up_inflight
-                # adds any newly joined language, and all current students receive seq 1.
+                # 最初の送信前に参加した全員と、当初必要だった言語を検査する。
                 demand = [case.languages(case.before) | case.languages(case.after)]
                 students.expect(after, 1)
             else:
-                # mt1 changes attendance after the first language was already sent.
-                # Surviving/new students of the still-pending language receive seq 1,
-                # while before-students of sent_lang already received it before change.
-                demand = [case.languages(case.before)]
+                # 1言語目の送信後に参加しても、この発話が完了するまでに1回だけ補う。
+                # 既に受信して退席した人も対象。着席したままなら同じ接続を二重に数えない。
+                demand = [case.languages(case.before) | case.languages(case.after)]
                 sent_lang = requested[0][1]
                 expected_members = {
                     s: key for s, key in before.items() if LANG[case.seats[s]] == sent_lang
-                } | {
-                    s: key for s, key in after.items() if LANG[case.seats[s]] != sent_lang
-                }
+                } | after
                 students.expect(expected_members, 1)
             release.set()
             await drain()

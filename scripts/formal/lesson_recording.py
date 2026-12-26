@@ -177,13 +177,17 @@ async def fail_publication(room, executor, fail_at):
     def snapshot():
         return {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
 
-    previous = snapshot()
-    if set(previous) != {"transcript.jsonl", "transcript.ja.md"}:
-        raise RuntimeError(f"unexpected provisional files: {list(previous)}")
+    provisional = snapshot()
+    if set(provisional) != {"transcript.jsonl", "transcript.ja.md"}:
+        raise RuntimeError(f"unexpected provisional files: {list(provisional)}")
+    previous = {}
     replace = recording_files.replace_existing
     attempted = []
 
     def replace_then_fail(stage, target):
+        if not attempted:
+            # 遅着した発話は暫定版にも追記される。置換を始める直前の公開内容を退避。
+            previous.update({name: (directory / name).read_bytes() for name in provisional})
         replace(stage, target)
         attempted.append(target.name)
         if target.name == fail_at:
@@ -196,9 +200,19 @@ async def fail_publication(room, executor, fail_at):
         await settle(task.done, room.pipeline)
     if fail_at not in attempted or not isinstance(task.exception(), RecordingSaveError):
         raise RuntimeError(f"publication fault was not reached: {attempted}")
+    journal = previous["transcript.jsonl"]
+    entries = [json.loads(line) for line in journal.splitlines()]
+    actual = [[str(row["seq"]), row["ja"]] for row in entries]
+    expected = [[str(i), text] for i, text in enumerate(room.expected, 1)]
+    if actual != expected:
+        return Violation("late_provisional_append", room.trace.copy(), expected, actual)
+    if (not journal.startswith(provisional["transcript.jsonl"]) or not journal.endswith(b"\n")
+            or provisional["transcript.ja.md"] != previous["transcript.ja.md"]):
+        return Violation("provisional_prefix", room.trace.copy(), [["preserved"]], [["changed"]])
     restored = snapshot()
-    if restored != previous:
+    if restored != previous or any(p.is_dir() for p in directory.iterdir()):
         changed = sorted(k for k in previous.keys() | restored.keys() if previous.get(k) != restored.get(k))
+        changed.extend(p.name for p in directory.iterdir() if p.is_dir())
         return Violation("provisional_rollback", room.trace.copy(), [], [changed])
     await room.control("end")
     return room.result()
@@ -361,16 +375,14 @@ def mutation_check(parent):
             "live_append",
         ),
         "remove_recorder_rotation": (
-            "                self._recorder = self._new_recorder()",
-            "                pass",
+            "                    self._recorder = self._new_recorder()",
+            "                    pass",
             "commands",
             "recording_ownership",
         ),
         "skip_save_before_rotation": (
-            '            if self.state == "ended" and action != "end":\n'
-            "                await self._finalize_lesson()",
-            '            if self.state == "ended" and action != "end":\n'
-            "                pass",
+            "                await self._finalize_lesson()\n                async with self._transition_lock:",
+            "                async with self._transition_lock:",
             "save",
             "unsaved recording accepted",
         ),
@@ -379,6 +391,12 @@ def mutation_check(parent):
             "            await self._write_recording(final=True)",
             "pending",
             "recording_ownership",
+        ),
+        "skip_late_append": (
+            "if self._written or first_created_at is None:",
+            "if self._session_dir is not None or self._written or first_created_at is None:",
+            "publication",
+            "late_provisional_append",
         ),
         "skip_publication_rollback": (
             "                    self._restore(directory)",
@@ -392,7 +410,8 @@ def mutation_check(parent):
         with tempfile.TemporaryDirectory(dir=parent) as directory:
             scratch = Path(directory)
             shutil.copytree(args.source_root / "server", scratch / "server", ignore=shutil.ignore_patterns("__pycache__"))
-            product = scratch / "server" / ("recording_files.py" if suite == "publication" else "lesson.py")
+            module = {"skip_late_append": "recorder.py", "skip_publication_rollback": "recording_files.py"}
+            product = scratch / "server" / module.get(name, "lesson.py")
             source = product.read_text(encoding="utf-8")
             if source.count(before) != 1:
                 raise RuntimeError(f"mutation anchor changed: {name}; review the real code")
