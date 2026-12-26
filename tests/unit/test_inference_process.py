@@ -255,6 +255,99 @@ def test_first_request_after_startup_expiry_keeps_its_inference_budget(tmp_path,
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("operation", ["first", "hang-first"])
+def test_request_during_idle_warmup_keeps_its_inference_budget(tmp_path, operation):
+    async def scenario():
+        release = tmp_path / "release-startup"
+        release.touch()
+        engine, runner = await prepared(tmp_path, slow_start=True)
+        try:
+            assert await runner.unload()
+            marker = tmp_path / "entered-startup"
+            marker.unlink()
+            release.unlink()
+            warmup = asyncio.create_task(runner.run(engine.warmup, timeout=None))
+            await wait_for(marker.exists)
+            first = asyncio.create_task(runner.run(partial(engine.translate, operation, "zh"), timeout=0.2))
+            await asyncio.sleep(0.3)
+            release.touch()
+            assert isinstance(await warmup, InferenceSucceeded)
+            result = await asyncio.wait_for(first, 2)
+            pid = int(marker.read_text())
+            if operation == "hang-first":
+                assert isinstance(result, InferenceTimedOut)
+                assert (tmp_path / "entered-hang-first").exists()
+                assert_reaped(tmp_path)
+            else:
+                assert isinstance(result, InferenceSucceeded), result
+                assert result.value == (pid, operation, "zh")
+        finally:
+            release.touch()
+            await runner.aclose()
+        assert_reaped(tmp_path)
+
+    asyncio.run(scenario())
+
+
+def test_shared_reprepare_timeout_does_not_retry_or_report_ready(tmp_path):
+    async def scenario():
+        factory = partial(ProbeEngine, tmp_path, slow_start=True)
+        engine = factory()
+        states = []
+        runner = ProcessInferenceRunner(engine, factory, startup_timeout_s=1.5, on_state_change=states.append)
+        release = tmp_path / "release-startup"
+        marker = tmp_path / "entered-startup"
+        try:
+            release.touch()
+            assert isinstance(await runner.run(engine.warmup, timeout=None), InferenceSucceeded)
+            assert await runner.unload()
+            release.unlink()
+            marker.unlink()
+            warmup = asyncio.create_task(runner.run(engine.warmup, timeout=None))
+            await wait_for(marker.exists)
+            result = await asyncio.wait_for(runner.run(partial(engine.translate, "first", "en"), timeout=0.2), 4)
+            for outcome in (await warmup, result):
+                assert isinstance(outcome, InferenceFailed), outcome
+                assert isinstance(outcome.error, TimeoutError)
+            assert len(loaded_pids(tmp_path)) == 2
+            assert_reaped(tmp_path)
+            await runner.unload()
+        finally:
+            await runner.aclose()
+        assert states == [True]
+
+    asyncio.run(scenario())
+
+
+def test_failed_process_start_does_not_report_recovery(tmp_path, monkeypatch):
+    from multiprocessing.process import BaseProcess
+
+    def fail_start(process):
+        raise OSError("process start failed")
+
+    async def scenario():
+        engine, runner = await prepared(tmp_path)
+        states = []
+        runner.on_state_change = states.append
+        try:
+            assert await runner.unload()
+            with monkeypatch.context() as patch:
+                patch.setattr(BaseProcess, "start", fail_start)
+                failure = await runner.run(engine.warmup, timeout=None)
+            assert isinstance(failure, InferenceFailed)
+            assert isinstance(failure.error, OSError)
+            assert states == [True]
+            recovered = await runner.run(partial(engine.translate, "next", "en"), timeout=2)
+            assert isinstance(recovered, InferenceSucceeded)
+            assert recovered.value[1:] == ("next", "en")
+            assert states == [True, False]
+        finally:
+            await runner.aclose()
+        assert_reaped(tmp_path)
+
+    asyncio.run(scenario())
+
+
 def test_later_waiter_cannot_reset_startup_budget(tmp_path):
     async def scenario():
         factory = partial(ProbeEngine, tmp_path, slow_start=True)
