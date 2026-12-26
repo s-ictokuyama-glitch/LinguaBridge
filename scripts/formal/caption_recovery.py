@@ -209,7 +209,7 @@ def screen_violation(screen, rendered):
 
 def resume_cases():
     """3枚のうち、言語切替と再切断をまたいで再取得すべき最初の番号を調べる。"""
-    states = ("missing", "previous", "translated", "fallback")
+    states = ("missing", "previous", "translated", "fallback", "retained", "retained_fallback")
     for language, floor, cards, order in itertools.product(
         ("en", "zh"), range(1, 5), itertools.product(states, repeat=3),
         itertools.permutations((1, 2, 3)),
@@ -219,9 +219,15 @@ def resume_cases():
 
 def resume_violation(screen, rendered):
     resume = screen["resume"]
-    retained = list(range(resume["floor"], 4))
-    gaps = [seq for seq in retained if resume["cards"][seq - 1] != "translated"]
-    expected = {"after": min(gaps, default=4) - 1, "translated": retained}
+    received = {seq for seq, state in enumerate(resume["cards"], 1)
+                if state in ("translated", "retained", "retained_fallback")}
+    replayable = set(range(resume["floor"], 4))
+    expected = {
+        "after": min(replayable - received, default=4) - 1,
+        "before": [screen["language"] + str(seq) for seq in sorted(received)],
+        "translated": [screen["language"] + str(seq) for seq in sorted(received | replayable)],
+        "after_reset": [],
+    }
     if rendered != expected:
         return {"property": "language_resume", "watermark": None, "trace": screen,
                 "expected": expected, "actual": rendered}
@@ -311,9 +317,14 @@ def mutation_check(args):
         ("leave_cursor_behind", "isolation", "screen_recovery", view,
          "    this.#advance(index);", ""),
         ("resume_old_language", "resume", "language_resume", view,
-         "card.lang !== selectedLang || card.untranslated", "card.untranslated"),
+         "this.forLanguage(this.#captions[i], selectedLang);",
+         "this.forLanguage(this.#captions[i], selectedLang) ?? this.#captions[i];"),
         ("skip_fallback", "resume", "language_resume", view,
-         "card.lang !== selectedLang || card.untranslated", "card.lang !== selectedLang"),
+         "card.seq !== seq + 1 || card.untranslated", "card.seq !== seq + 1"),
+        ("drop_saved_translation", "resume", "language_resume", view,
+         "return this.#savedTranslations.get(lang)?.get(caption.seq);", "return undefined;"),
+        ("reuse_previous_lesson", "resume", "language_resume", view,
+         "this.#savedTranslations.clear();", ""),
         ("resume_past_gaps", "resume", "language_resume", view,
          "let seq = this.#expiredThrough;", "return this.lastSeq;\n    let seq = this.#expiredThrough;"),
     )
