@@ -68,6 +68,11 @@ def test_strips_standalone_fillers(raw: str, expected: str) -> None:
         "この、その、あの、どの。",
         "この・その・あの・どの",
         "あの、その、この。",
+        "あの、あれ、あそこ、あちら。",
+        "あの・あそこ・あちら",
+        "あの、こちら、そちら、あちら。",
+        "あの、そう、こう、どう。",
+        "あの、どれ？",
         "話し手からも聞き手からも遠いときは、あの。",
         "はい、そうです。",
         "水は液体です。",
@@ -144,6 +149,44 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         assert [row["ja"] for row in jsonl_rows] == [spoken]
         md_text = (out_dir / "transcript.ja.md").read_text(encoding="utf-8")
         assert spoken in md_text
+
+    asyncio.run(scenario())
+
+
+def test_different_demonstrative_lists_with_identical_context_keep_distinct_translations(tmp_path):
+    intro = ["例を言います。", "遠くのものを指します。"]
+    short = "あれ、あそこ、あちら。"
+    full = "あの、" + short
+    spoken = [*intro, short, *intro, full]
+
+    async def scenario():
+        config = AppConfig(vad=VadConfig(engine="energy", threshold=300))
+        roster = Roster()
+        student = RecordingSocket()
+        await roster.add(student, "student", "en")
+        asr = FixedTextASR("")
+        mt = FakeTranslationEngine(["en"])
+        pipeline = Pipeline(roster, config, asr, mt)
+        recorder = SessionRecorder(tmp_path, config.language_codes)
+        pipeline.on_utterance = recorder.append_utterance
+        pipeline.on_translation = recorder.append_translation
+        await pipeline.set_accepting_audio(True)
+        await pipeline.start()
+        try:
+            for text in spoken:
+                asr._text = text
+                await pipeline.feed_audio(np.concatenate([speech_pcm(2000, 1.0), silence_pcm(1.2)]).tobytes())
+                await pipeline.drain(timeout=5)
+            for sender in roster._senders.values():
+                await asyncio.wait_for(sender._queue.join(), timeout=5)
+        finally:
+            await pipeline.stop()
+        saved = recorder.write(final=True)
+        captions = [message for message in student.sent if message["type"] == "caption"]
+        assert [message["ja"] for message in captions] == spoken
+        assert [message["text"] for message in captions] == [f"[en] {text}" for text in spoken]
+        assert mt.calls[-1] == (full, "en")
+        assert f"[en] {full}" in (saved / "transcript.en.md").read_text(encoding="utf-8")
 
     asyncio.run(scenario())
 
