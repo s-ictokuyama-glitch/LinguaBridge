@@ -58,6 +58,7 @@ class Lesson:
         self.recording = config.recording.default_on
         self._recording_wait_s = recording_wait_s
         self._recorder = self._new_recorder()
+        self._recording_changed = False
         executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recording")
         self._recording_executor = executor
         self._recording_executor_finalizer = weakref.finalize(self, executor.shutdown, wait=False)
@@ -73,8 +74,7 @@ class Lesson:
                                self._config.language_codes)
 
     def _submit_live_append(self, fn: Callable[[], object]) -> None:
-        if self._shutdown_task is not None:
-            return
+        self._recording_changed = True
 
         def _run() -> None:
             try:
@@ -82,10 +82,7 @@ class Lesson:
             except OSError:
                 logger.warning("授業記録の逐次追記に失敗しました", exc_info=True)
 
-        try:
-            self._recording_executor.submit(_run)
-        except RuntimeError:
-            pass
+        self._recording_executor.submit(_run)
 
     def _record_utterance(self, utterance: Utterance) -> None:
         if not self.recording:
@@ -143,6 +140,7 @@ class Lesson:
                     if self._shutdown_task is not None or version != self._control_version:
                         return None
                     self._recorder = self._new_recorder()
+                    self._recording_changed = False
                     self._recording_task = None
                     await self.pipeline.reset_lesson()
                     self.lesson_id = uuid.uuid4().hex[:12]
@@ -161,6 +159,7 @@ class Lesson:
     async def _write_recording(self, *, final: bool) -> Path | None:
         loop = asyncio.get_running_loop()
         recorder = self._recorder
+        self._recording_changed = False
         try:
             return await loop.run_in_executor(
                 self._recording_executor,
@@ -230,6 +229,12 @@ class Lesson:
                 self._recording_task.cancel()
                 await asyncio.gather(self._recording_task, return_exceptions=True)
             await self.roster.aclose()
+            self.pipeline.on_utterance = None
+            self.pipeline.on_translation = None
+            if self._recording_changed:
+                # 暫定保存の読み出し後も、配信が終わるまでは原文と訳文が増え得る。
+                with contextlib.suppress(RecordingSaveError):
+                    await self._write_recording(final=False)
             await asyncio.to_thread(self._recording_executor.shutdown, wait=True)
             self._recording_executor_finalizer.detach()
 
