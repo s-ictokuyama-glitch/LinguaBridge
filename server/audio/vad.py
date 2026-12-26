@@ -465,8 +465,8 @@ class VoiceSegmenter:
         """上限に達したら、直前 FORCE_LOOKBACK_S の中で一番静かなフレームで切る。
 
         上限ちょうどで切ると語の途中が割れ、次の Segment の文頭の語が別の語に化ける
-        （授業動画の実測。docs/bench/2026-10-25-lesson-asr.md）。切った後ろは捨てず、
-        次の発話の頭として開いたまま持ち越す。
+        （授業動画の実測。docs/bench/2026-10-25-lesson-asr.md）。切った後ろに音声が
+        あれば次の発話へ持ち越し、無声だけなら今の発話に含めて閉じる。
         """
         if self._offset - self._utt_start_sample < self._max_samples:
             return None
@@ -475,7 +475,7 @@ class VoiceSegmenter:
         quietest = int(np.argmin([np.abs(f.astype(np.int32)).mean() for f in tail])) if tail else 0
         keep = len(self._frames) - lookback + quietest + 1
         carried = self._frames[keep:]
-        if not carried:
+        if len(carried) <= self._trailing_silence:
             return self._close(forced=True)
         kept = self._frames[:keep]
         cut_sample = self._utt_start_sample + sum(f.size for f in kept)
