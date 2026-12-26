@@ -260,6 +260,21 @@ def test_replay_uses_configured_languages_when_cli_omits_them(tmp_path, monkeypa
     assert report["langs"] == ["en", "vi", "zh"]
 
 
+@pytest.mark.parametrize("observed", [False, True])
+def test_markdown_distinguishes_measured_values_from_missing_data(tmp_path, monkeypatch, lesson, observed):
+    lesson.record_caption(caption(2))
+    if not observed:
+        lesson.stats_samples.clear()
+    report = replay_report(tmp_path, monkeypatch, lesson)
+    system = dict(date="2030-01-01", cpu="test", cores=4, threads=8, ram_gb=8, os="test")
+
+    markdown = replay.build_report([report], system)
+
+    assert ("容量0件" in markdown) is observed
+    assert "端末での表示は未計測" in markdown
+    assert "`limits.asr_queue_seconds`(30s)" not in markdown
+
+
 @pytest.mark.parametrize("untranslated", [False, True])
 def test_replay_report_needs_every_translation(tmp_path, monkeypatch, lesson, untranslated):
     second = caption(2)
