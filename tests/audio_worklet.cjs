@@ -269,17 +269,24 @@ for (const rate of [16000, 44100, 48000]) {
     expectMix([inverted, a, other, b], inverted.map((v, i) => (other[i] + 2 * v) / 4));
     expectMix([a, b, other], a.map((v, i) => (v + b[i] + other[i]) / 3));
   });
+
+  test(`${rate} Hz a louder independent channel cannot mask cancellation of two voices`, () => {
+    const loud = other.map((v) => 4 * v);
+    const inverted = a.map((v, i) => -v - b[i]);
+    expectMix([a, loud, inverted, b], inverted.map((v, i) => (loud[i] - 2 * v) / 4));
+  });
 }
 
-test("ordinary stereo keeps both voices and silence", () => {
-  const rate = 48000;
-  const left = Float32Array.from({ length: rate }, (_, i) =>
-    i < rate / 2 ? 0.5 * Math.sin(2 * Math.PI * 437 * i / rate) : 0);
-  const right = left.map((_, i) =>
-    i < rate / 2 ? 0.4 * Math.sin(2 * Math.PI * 610 * i / rate) : 0);
-  const mono = left.map((sample, i) => (sample + right[i]) / 2);
-  assert.deepEqual(convertChannels(rate, [left, right], [128]), convert(rate, mono, [128]));
-});
+for (const rate of [16000, 44100, 48000, 88200, 96000]) {
+  test(`${rate} Hz ordinary stereo keeps both voices and silence`, () => {
+    const left = Float32Array.from({ length: rate }, (_, i) =>
+      i < rate / 2 ? 0.5 * Math.sin(2 * Math.PI * 437 * i / rate) : 0);
+    const right = left.map((_, i) =>
+      i < rate / 2 ? 0.4 * Math.sin(2 * Math.PI * 610 * i / rate) : 0);
+    const mono = left.map((sample, i) => (sample + right[i]) / 2);
+    assert.deepEqual(convertChannels(rate, [left, right], [128]), convert(rate, mono, [128]));
+  });
+}
 
 test("process() performs zero Float32Array/ArrayBuffer allocations in steady state with recycling", () => {
   let float32Allocations = 0;
