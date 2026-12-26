@@ -230,12 +230,15 @@ def lesson():
     return results
 
 
-def replay_report(tmp_path, monkeypatch, results):
+def replay_report(tmp_path, monkeypatch, results, *, config_langs=None):
+    requested = ["en"] if config_langs is None else None
     args = SimpleNamespace(
-        port=21512, minutes=0.5, students=1, langs=["en"], audio=None, drain_seconds=5,
+        port=21512, minutes=0.5, students=1, langs=requested, audio=None, drain_seconds=5,
         out_dir=tmp_path,
     )
-    cfg = replay.write_config("fake", args.port, tmp_path, base_config=replay.AppConfig())
+    cfg = replay.write_config(
+        "fake", args.port, tmp_path, langs=config_langs or requested, base_config=replay.AppConfig(),
+    )
     monkeypatch.setattr(replay, "recheck_performance_run_state", lambda _: None)
     monkeypatch.setattr(replay.subprocess, "Popen", lambda *a, **kw: object())
     monkeypatch.setattr(replay, "wait_ready", lambda *_: None)
@@ -243,11 +246,18 @@ def replay_report(tmp_path, monkeypatch, results):
     monkeypatch.setattr(replay, "build_stream", lambda *_: np.zeros(480_000, dtype=np.int16))
     monkeypatch.setattr(replay, "_terminate_tree", lambda _: None)
 
-    async def drive(*args):
+    async def drive(port, codes, pcm, students, drain_s, proc, langs, disconnect):
+        assert langs == (config_langs or requested)
         return results
 
     monkeypatch.setattr(replay, "_drive", drive)
     return replay.run_engine_test("fake", args, tmp_path, cfg, source_manifest=tmp_path / "mock")
+
+
+def test_replay_uses_configured_languages_when_cli_omits_them(tmp_path, monkeypatch, lesson):
+    lesson.record_caption(caption(2))
+    report = replay_report(tmp_path, monkeypatch, lesson, config_langs=["en", "vi", "zh"])
+    assert report["langs"] == ["en", "vi", "zh"]
 
 
 @pytest.mark.parametrize("untranslated", [False, True])
