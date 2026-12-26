@@ -161,6 +161,31 @@ def test_translation_fits_context_window_without_losing_target_or_relevant_hint(
             assert recent in prompt
 
 
+def test_prompt_budget_keeps_short_context_and_checks_four_byte_characters(tmp_path):
+    gguf = tmp_path / "model.gguf"
+    gguf.touch()
+    backend = Mock()
+    backend.tokenize.side_effect = lambda data, **kwargs: list(data)
+    backend.create_chat_completion.return_value = {"choices": [{"message": {"content": "OK"}}]}
+    source = "地図です。"
+    hint = ("地図: map",)
+    recent = "この記号に注目。"
+    for glossary in ((), hint):
+        engine = HyMt2Engine(gguf, glossary=glossary)
+        engine._llm = backend
+        for lang, label, history in [
+            ("en", "English", ()),
+            ("zh", "Simplified Chinese", ("🗺" * 480, recent)),
+            ("en", "English", ("🗺", recent)),
+        ]:
+            engine.translate(source, lang, history)
+            args = backend.create_chat_completion.call_args.kwargs
+            prompt = args["messages"][0]["content"]
+            kept = (recent,) if lang == "zh" else history
+            assert prompt == build_prompt(source, label, context=kept, glossary=glossary)
+            assert len(prompt.encode("utf-8")) + args["max_tokens"] + 32 <= 2048
+
+
 def test_process_inference_runner_accepts_positional_context_arg(tmp_path: Path) -> None:
     gguf = tmp_path / "Hy-MT2-1.8B-Q4_K_M.gguf"
     gguf.write_bytes(b"stub")
