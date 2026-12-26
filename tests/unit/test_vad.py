@@ -680,14 +680,38 @@ def test_weak_speech_at_the_tail_or_resuming_before_close_is_kept(pause: int, we
     np.testing.assert_array_equal(closed.pcm[:pcm.size], pcm)
 
 
+@pytest.mark.parametrize("finish", ["silence", "flush"])
+def test_forced_split_does_not_emit_silence_after_the_quietest_frame(finish: str):
+    # 16秒の上限までに無声が7枚。最小音量の後にも無声が2枚残る。
+    levels = [800] * 493 + [180] * 4 + [1, 180, 180]
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession([level / 1000 for level in levels])),
+        frame_ms=32, start_speech_ms=96, max_utterance_s=16, force_silence_ms=1000,
+    )
+    pcm = np.repeat(levels, 512).astype(np.int16)
+    events = feed_all(seg, pcm)
+    if finish == "silence":
+        events.extend(feed_all(seg, np.zeros(25 * 512, dtype=np.int16)))
+    final = seg.flush()
+    if final is not None:
+        events.append(final)
+    segments = [e for e in events if isinstance(e, Segment)]
+    assert [(s.t_start, s.t_end, s.pcm.size) for s in segments] == [(0.0, 15.776, 256000)]
+    assert segments[0].forced
+    assert segments[0].vad_wait_ms == 224
+    np.testing.assert_array_equal(segments[0].pcm, pcm)
+    assert [e.at for e in events if isinstance(e, TurnBoundary)] == ([16.8] if finish == "silence" else [])
+
+
 @pytest.mark.parametrize(
     "prefix",
     [
         [800] * 32 + [0] * 15 + [810] * 2 + [0],
         [800] * 499 + [600, 0],
         [800] * 499 + [0],
+        [800] * 493 + [180] * 4 + [1, 180, 180],
     ],
-    ids=["silence-deadline", "gap-after-limit", "gap-at-limit"],
+    ids=["silence-deadline", "gap-after-limit", "gap-at-limit", "gap-across-cut"],
 )
 @pytest.mark.parametrize("strong", [0, 2])
 def test_weak_continuation_after_a_brief_dip_at_a_split(prefix: list[int], strong: int):
