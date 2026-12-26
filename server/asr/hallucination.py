@@ -68,17 +68,18 @@ def _is_repetition_loop(norm: str) -> bool:
     return False
 
 
-def _has_distinct_short_items(text: str) -> bool:
+def _has_distinct_short_items(text: str, norm: str) -> bool:
     """解答や号令の列挙を、区切りを消した結果だけで反復と判定しない。"""
     items = [part for part in _STRIP_PATTERN.split(text.lower()) if part]
-    if sum(len(item) <= 6 for item in items) < 3:
+    sizes = [len(item) for item in items]
+    if sum(size <= 6 for size in sizes) < 3:
         return False
-    # 「右、左」のように項目の並びごと繰り返すだけならループ判定を残す。
-    for width in range(1, len(items) // 2 + 1):
-        repeats, remainder = divmod(len(items), width)
-        if not remainder and items == items[:width] * repeats:
-            return False
-    return True
+    # 同じ短い語の途中で終わる場合も含め、区切りの揺れだけでは救済しない。
+    # 「ド、ドド、ドドド」のように長さが順に増減する数唱だけは区別する。
+    if any(norm[width:] == norm[:-width] for width in range(1, min(6, len(norm) // 3) + 1)):
+        return all(a < b for a, b in zip(sizes, sizes[1:])) or all(a > b for a, b in zip(sizes, sizes[1:]))
+    # 項目の並び全体が同じ周期の繰り返しなら、一周期ずらしても一致する。
+    return norm not in (norm + norm)[1:-1]
 
 
 def _text_compression_ratio(text: str) -> float | None:
@@ -128,13 +129,13 @@ def hallucination_reason(result: ASRResult, *, audio_s: float | None = None) -> 
     if norm in KNOWN_HALLUCINATIONS:
         return "known_phrase"
     if _is_repetition_loop(norm):
-        if not _has_distinct_short_items(cleaned):
+        if not _has_distinct_short_items(cleaned, norm):
             return "repetition_loop"
     elif (
         (text_ratio := _text_compression_ratio(cleaned)) is not None
         and text_ratio > TEXT_COMPRESSION_RATIO_LIMIT
         and _is_repeated_phrase(norm)
-        and not _has_distinct_short_items(cleaned)
+        and not _has_distinct_short_items(cleaned, norm)
     ):
         return f"text_compression_ratio={text_ratio:.2f}"
     if audio_s is not None and audio_s > 0:
