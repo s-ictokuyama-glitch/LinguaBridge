@@ -23,7 +23,7 @@ from server.mt.cache import (
 from server.mt.glossary import glossary_digest, load_glossary
 from server.mt.hymt_engine import HyMt2Engine, build_prompt, max_tokens_for
 from server.roster import Roster
-from tests.helpers import RecordingSocket
+from tests.helpers import RecordingSocket, wait_for
 
 
 class RecordingContextEngine(TranslationEngine):
@@ -285,6 +285,48 @@ def test_caption_delivery_context_window_replay_and_cache_isolation() -> None:
             assert mt.calls[-2:] == [("三文目です。", "en", ()), ("三文目です。", "zh", ())]
         finally:
             await delivery.stop()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("history_resend", [1, 2, 50])
+def test_evicted_context_cannot_reuse_a_translation_from_the_start_of_the_lesson(history_resend):
+    async def overload(code, _msg):
+        pytest.fail(code)
+
+    async def scenario():
+        config = AppConfig(history_resend=history_resend)
+        roster = Roster()
+        socket = RecordingSocket()
+        student = await roster.add(socket, "student", "zh")
+        mt = RecordingContextEngine()
+        captions = CaptionDelivery(roster, config, mt, overload)
+        texts = ["１番ははしです。", "えーと、川を渡る橋の話です。", "1番ははしです。"]
+        texts.extend(f"次は{i}番です。" for i in range(2, history_resend + 1))
+        captions.start()
+        try:
+            for i, text in enumerate(texts):
+                utterance = captions.history.append(t_start=i, t_end=i + 1, text_ja=text, asr_ms=10)
+                await captions.publish(utterance, closed_at=0.0)
+                await captions.drain(timeout=5)
+                if i == 0:
+                    captions.set_language(student, "en")
+                    await captions.drain(timeout=5)
+
+            assert captions.history.history_from == 3
+            captions.set_language(student, "zh")
+            await captions.drain(timeout=5)
+            await wait_for(socket, "caption", lang="zh", seq=len(texts))
+            restored = [
+                m for m in socket.sent if m["type"] == "caption" and m["lang"] == "zh"
+            ]
+            assert [m["seq"] for m in restored] == [1, *range(3, len(texts) + 1)]
+            assert restored[1]["text"] == f"[zh|ctx=2] {texts[2]}"
+            for lang in ("en", "zh"):
+                assert (texts[2], lang, (texts[0], "川を渡る橋の話です。")) in mt.calls
+        finally:
+            await captions.stop()
+            await roster.aclose()
 
     asyncio.run(scenario())
 
