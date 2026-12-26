@@ -238,6 +238,66 @@ async def test_replaced_teacher_join_cannot_resume_after_current_teacher_leaves(
             await asyncio.gather(pending_join, return_exceptions=True)
 
 
+@pytest.mark.parametrize("closing", [False, True])
+@run_async
+async def test_teacher_arrives_while_previous_audio_is_flushing(tmp_path, closing):
+    config = make_ws_test_config()
+    config.recording.out_dir = str(tmp_path)
+    async with classroom(config) as lesson:
+        _, student = await join(lesson)
+        old_teacher, _ = await join(lesson, role="teacher")
+        await lesson.control("start")
+        lesson.set_recording(True)
+        first_id = lesson.lesson_id
+        await speak(lesson)
+        await wait_for(student, "caption", seq=1)
+
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        release_later_pause = asyncio.Event()
+        arriving = asyncio.Event()
+        flush = lesson.pipeline.flush_audio
+
+        async def gated_flush():
+            if entered.is_set():
+                await release_later_pause.wait()
+            else:
+                entered.set()
+                await release.wait()
+            await flush()
+
+        async def replace_teacher():
+            arriving.set()
+            await join(lesson, role="teacher")
+            if closing:
+                await lesson.control("pause")
+
+        lesson.pipeline.flush_audio = gated_flush
+        leaving = asyncio.create_task(
+            lesson.control("end") if closing else lesson.leave(old_teacher)
+        )
+        await asyncio.wait_for(entered.wait(), 2)
+        replacement = asyncio.create_task(replace_teacher())
+        await arriving.wait()
+        release.set()
+        try:
+            await asyncio.wait_for(leaving, 3)
+        finally:
+            release_later_pause.set()
+        await asyncio.wait_for(replacement, 3)
+
+        if closing:
+            await lesson.control("start")
+        assert lesson.state == "live" and not lesson.auto_paused
+        assert (lesson.lesson_id != first_id) == closing
+        await speak(lesson, 2000)
+        await lesson.pipeline.drain(timeout=3)
+        await lesson.control("end")
+    assert saved_entries(tmp_path) == ([[1], [1]] if closing else [[1, 2]])
+    distinct = [[FakeASREngine.PHRASES[key]] for key in (1000, 2000)]
+    assert saved_texts(tmp_path) == (sorted(distinct) if closing else [distinct[0] + distinct[1]])
+
+
 @run_async
 async def test_teacher_last_wins_and_old_leave_cannot_pause():
     async with classroom() as lesson:
