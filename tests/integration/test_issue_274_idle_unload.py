@@ -51,6 +51,42 @@ def _wait_until(predicate, *, timeout_s: float = 10.0) -> None:
     raise AssertionError("condition not met within timeout")
 
 
+@pytest.mark.parametrize("route", ["switch", "join"])
+def test_ended_lesson_unloads_again_after_translating_missing_history(route):
+    config = make_ws_test_config()
+    config.asr.engine = "fake"
+    config.mt.engine = "fake"
+    config.limits.idle_unload_s = 0.25
+    app = create_app(config, Publication(config.server), join_code=JOIN_CODE, teacher_code=TEACHER_CODE)
+    runner = app.state.pipeline.captions._mt_runner
+    with (
+        TestClient(app) as client,
+        client.websocket_connect("/ws") as teacher,
+        client.websocket_connect("/ws") as student,
+    ):
+        _wait_until(lambda: app.state.pipeline.ready)
+        join_teacher(teacher)
+        join_student(student, "en")
+        start_session(teacher)
+        wait_for(student, proto.SessionStateMsg, state="live")
+        send_utterance(teacher, key=1000)
+        assert wait_for(student, proto.Caption).text == f"[en] {PHRASE_1000}"
+        teacher.send_json({"type": "control", "action": "end"})
+        wait_for(student, proto.SessionStateMsg, state="ended")
+        _wait_until(lambda: not runner.has_live_process)
+        with client.websocket_connect("/ws") as returning:
+            if route == "switch":
+                student.send_json({"type": "set_lang", "lang": "zh"})
+                screen = student
+            else:
+                returning.send_json({
+                    "type": "join", "role": "student", "code": JOIN_CODE, "lang": "zh", "last_seq": 0,
+                })
+                screen = returning
+            assert wait_for(screen, proto.Caption).text == f"[zh] {PHRASE_1000}"
+            _wait_until(lambda: not runner.has_live_process, timeout_s=5.0)
+
+
 def test_idle_unload_releases_subprocess_rss_and_reprepares_for_next_3lang_lesson():
     config = make_ws_test_config()
     config.asr.engine = "fake"
