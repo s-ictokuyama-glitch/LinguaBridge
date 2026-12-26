@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -129,6 +130,19 @@ class TestEngineAgnosticHallucinationFilter:
     )
     def test_distinct_items_survive_even_if_removing_pauses_creates_a_loop(self, text: str):
         assert hallucination_reason(ASRResult(text=text), audio_s=4.0) is None
+
+    @pytest.mark.parametrize("beat", ["ド", "タン", "右左"])
+    @pytest.mark.parametrize("separator", ["、", "。", " ", "・"])
+    def test_all_four_beat_orders_pass_but_looping_the_whole_drill_does_not(self, beat, separator):
+        for order in permutations(range(1, 5)):
+            drill = separator.join(beat * count for count in order) + "。"
+            assert hallucination_reason(ASRResult(text=drill), audio_s=4.0) is None, order
+            assert hallucination_reason(ASRResult(text=drill * 3), audio_s=12.0) == "repetition_loop", order
+
+    @pytest.mark.parametrize("digit", list("二三四五六七八九"))
+    def test_answer_lists_can_differ_even_with_only_two_item_lengths(self, digit):
+        answers = "十二、十、二十、二、十二、十、二、十二。".replace("二", digit)
+        assert hallucination_reason(ASRResult(text=answers), audio_s=4.0) is None
 
     @pytest.mark.parametrize("text", [
         "はい、" * 6, "左、右、" * 8, "ド、" * 12, "ド、ドド、" * 7,

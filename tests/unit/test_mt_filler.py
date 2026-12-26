@@ -112,6 +112,33 @@ def test_preserves_content_words(text: str) -> None:
     assert strip_fillers_for_mt(text) == text
 
 
+@pytest.mark.parametrize("word", ["えー", "まあ", "えーと", "うーん", "あのー"])
+@pytest.mark.parametrize("separator", ["、", "，", ",", "、 ", "・"])
+def test_reading_a_word_in_any_position_preserves_it(word: str, separator: str) -> None:
+    for position in range(3):
+        items = ["あら", "おや"]
+        items.insert(position, word)
+        words = separator.join(items)
+        for prefix in ("", "例は、", "次の例です。"):
+            for suffix in ("。", "は感動詞です。", "が答えです。", "の三語です。", "を読みます。"):
+                spoken = prefix + words + suffix
+                assert strip_fillers_for_mt(spoken) == spoken
+        quoted = f"『{words}』を読みます。"
+        assert strip_fillers_for_mt("えっと、" + quoted) == quoted
+
+
+@pytest.mark.parametrize("word", ["アレ", "ソレ", "ドレ", "コレラ", "アソコ", "コチラ", "ドッチ", "アイツ"])
+def test_reading_katakana_demonstratives_preserves_both_words(word: str) -> None:
+    spoken = f"あの、{word}を一語ずつひらがなで書きなさい。"
+    assert strip_fillers_for_mt(spoken) == spoken
+
+
+@pytest.mark.parametrize("noun", ["アプリ", "ドリル", "ココア", "ソフト", "ノート"])
+def test_katakana_nouns_still_allow_a_leading_hesitation(noun: str) -> None:
+    instruction = f"{noun}を見てください。"
+    assert strip_fillers_for_mt("あの、" + instruction) == instruction
+
+
 @pytest.mark.parametrize(
     "text",
     [
