@@ -439,7 +439,8 @@ test("initial connection error, manual/online/visibility reconnect, and disconne
   assert.equal(h.sockets.length, beforeOnline + 1);
   const ws3 = h.sockets.at(-1);
   ws3.emit("open");
-  assert.equal(ws3.sent[0].last_seq, 1);
+  // まだ中国語の字幕は1件も受信していない。英語の1番で復元を飛ばさない。
+  assert.equal(ws3.sent[0].last_seq, 0);
 
   // 7. Blocker 3 regression: switching language while WebSocket is CONNECTING sends last_seq=0 on open
   h.run('handleMessage({ type: "joined", seq_head: 1, history_from: 1, languages: [], session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1" })');
@@ -460,3 +461,60 @@ test("initial connection error, manual/online/visibility reconnect, and disconne
     lesson_id: "l1",
   });
 });
+
+for (const timing of ["online", "offline", "fallback"]) {
+  test(`再接続は選択言語で訳を取得済みの範囲だけを飛ばす (${timing})`, async () => {
+    const h = makeHarness({ withRaf: false });
+    await h.run("init()");
+    h.run('state.lang = "en"; state.code = "1234"; connect(null)');
+    const join = (seq, floor = 1) => h.run(`handleMessage({
+      type: "joined", seq_head: ${seq}, history_from: ${floor}, languages: [],
+      session_state: "live", recording: false, speaking: false, inference_state: "ready", lesson_id: "l1"
+    })`);
+    const caption = (seq, lang, untranslated = false) => h.run(`handleMessage(${JSON.stringify({
+      type: "caption", seq, lang, ja: "原文" + seq,
+      text: (untranslated ? "原文" : lang) + seq, untranslated, delay_ms: 10,
+    })})`);
+    const texts = () => h.getEl("cards").children
+      .filter((node) => node.classList.contains("card")).map((node) => node.querySelector(".text").textContent);
+    const reconnect = () => {
+      h.emitWin("online");
+      const socket = h.sockets.at(-1);
+      socket.emit("open");
+      return socket.sent[0];
+    };
+    const first = h.sockets.at(-1);
+    first.emit("open");
+    join(0);
+    for (let i = 1; i <= 4; i++) caption(i, "en");
+    if (timing === "offline") first.emit("close");
+    h.getEl("lang-select").value = "zh";
+    h.getEl("lang-select").dispatch("change");
+    if (timing === "offline") {
+      assert.equal(reconnect().last_seq, 0);
+      join(4);
+    }
+    caption(1, "zh");
+    if (timing === "fallback") caption(2, "zh", true);
+    caption(3, "zh");
+    caption(4, "en");
+    h.sockets.at(-1).emit("close");
+    const request = reconnect();
+    assert.equal(request.lang, "zh");
+    assert.equal(request.last_seq, 1);
+    assert.deepEqual(texts(), ["zh1", "原文2", "zh3", "原文4"]);
+    join(4);
+    for (let i = request.last_seq + 1; i <= 4; i++) caption(i, "zh");
+    assert.deepEqual(texts(), ["zh1", "zh2", "zh3", "zh4"]);
+    h.sockets.at(-1).emit("close");
+    assert.equal(reconnect().last_seq, 4);
+    join(4, 3);
+    caption(5, "zh", true);
+    caption(6, "zh");
+    h.sockets.at(-1).emit("close");
+    assert.equal(reconnect().last_seq, 4);
+    join(6, 6);
+    h.sockets.at(-1).emit("close");
+    assert.equal(reconnect().last_seq, 6);
+  });
+}
