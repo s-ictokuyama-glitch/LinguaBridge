@@ -11,6 +11,8 @@ const LAYOUTS = [
   { gains: [1], expectedGain: 1 },
   { gains: [1, -1], expectedGain: 1 },
   { gains: [1, 0, -1], expectedGain: 2 / 3 },
+  { gains: [0.5, 0.5, -1], expectedGain: 2 / 3 },
+  { gains: [-1, 0.5, 0.5], expectedGain: -2 / 3 },
   { gains: [0, 1, 0, -1], expectedGain: 1 / 2 },
 ];
 
