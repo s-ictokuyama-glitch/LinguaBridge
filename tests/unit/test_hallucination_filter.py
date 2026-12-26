@@ -103,6 +103,16 @@ class TestEngineAgnosticHallucinationFilter:
         assert hallucination_reason(ASRResult(text=text), audio_s=14.0) is None
         assert "chars_per_second" in (hallucination_reason(ASRResult(text=text), audio_s=0.4) or "")
 
+    @pytest.mark.parametrize(
+        "sentence",
+        ["ここが東経{degrees}度ではありません。", "東経{degrees}度では世界標準時より{hours}時間進んでいます。"],
+    )
+    def test_numbered_list_after_an_introduction_passes(self, sentence: str):
+        text = "次を見ましょう。" + "".join(
+            sentence.format(degrees=15 * i, hours=i) for i in range(1, 7)
+        )
+        assert hallucination_reason(ASRResult(text=text), audio_s=16.0) is None
+
     @pytest.mark.parametrize("phrase", ["ここが東経15度です。", "ここが東経15度です。ここが東経30度です。"])
     def test_repeating_the_same_numbers_is_still_a_loop(self, phrase: str):
         assert hallucination_reason(ASRResult(text=phrase * 6), audio_s=14.0) is not None
