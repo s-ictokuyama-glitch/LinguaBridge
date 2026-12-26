@@ -425,6 +425,14 @@ async def ending_case(parent, action, lang):
             else:
                 await lesson.set_lang(client, target)
                 await settle(lambda: mt.pending, pipeline)
+                if action in ("rejoin", "rejoin_before_leave"):
+                    old = client
+                    if action == "rejoin":
+                        await lesson.leave(old)
+                    client = await pipeline.roster.add(socket, "student", target)
+                    await pipeline.captions.replay_history(client, 0)
+                    if action == "rejoin_before_leave":
+                        await lesson.leave(old)
                 await room.control("end")
                 if action == "cancel":
                     await lesson.leave(client)
@@ -457,6 +465,12 @@ async def ending_case(parent, action, lang):
 
 def mutation_check(parent):
     mutations = {
+        "forget_switch_on_rejoin": (
+            "through = self._switch_through.get(client.lang, 0)",
+            "through = 0",
+            "ending",
+            "ending_translations",
+        ),
         "skip_recorded_switch": (
             "await self.pipeline.captions.finish_recorded_switches(self._recorder.is_recorded)",
             "pass",
@@ -511,7 +525,11 @@ def mutation_check(parent):
         with tempfile.TemporaryDirectory(dir=parent) as directory:
             scratch = Path(directory)
             shutil.copytree(args.source_root / "server", scratch / "server", ignore=shutil.ignore_patterns("__pycache__"))
-            module = {"skip_late_append": "recorder.py", "skip_publication_rollback": "recording_files.py"}
+            module = {
+                "skip_late_append": "recorder.py",
+                "skip_publication_rollback": "recording_files.py",
+                "forget_switch_on_rejoin": "caption_delivery.py",
+            }
             product = scratch / "server" / module.get(name, "lesson.py")
             source = product.read_text(encoding="utf-8")
             if source.count(before) != 1:
@@ -535,7 +553,8 @@ async def explore(parent):
     failures = []
     counts = Counter()
     if args.suite in ("all", "ending"):
-        for action, lang in itertools.product(("switch", "cancel", "shutdown"), ("en", "zh")):
+        actions = ("switch", "rejoin", "rejoin_before_leave", "cancel", "shutdown")
+        for action, lang in itertools.product(actions, ("en", "zh")):
             result = await asyncio.wait_for(ending_case(parent, action, lang), 10)
             counts["ending"] += 1
             if result:
