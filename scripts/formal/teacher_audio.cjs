@@ -188,7 +188,7 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
   const state = () => vm.runInContext("state", sandbox);
   if (!state().joined) throw new Error("teacher did not join");
 
-  function pump(samples, signal, invertedStereo = false) {
+  function pump(samples, signal, gains = [1]) {
     const channel = new Float32Array(128);
     const zero = new Float32Array(128);
     for (let position = 0; position < samples; position += 128) {
@@ -202,7 +202,7 @@ async function page(sourceRoot, writeFrame = () => {}, deliver = (message) => me
             source.stream.getAudioTracks().some((track) => track.readyState === "live"));
           const input = live ? channel : zero;
           const block = length === 128 ? input : input.subarray(0, length);
-          const channels = invertedStereo ? [block, block.map((sample) => -sample)] : [block];
+          const channels = gains.map((gain) => gain === 1 ? block : block.map((sample) => gain * sample));
           node.active = node.processor.process([channels]);
         }
       }

@@ -7,6 +7,12 @@ const TARGET = 16000;
 const PACKET = 1600;
 const RATES = [8000, 16000, 22050, 32000, 44100, 48000, 88200, 96000];
 const OFFSETS = [-2, -1, 0, 1, 2];
+const LAYOUTS = [
+  { gains: [1], expectedGain: 1 },
+  { gains: [1, -1], expectedGain: 1 },
+  { gains: [1, 0, -1], expectedGain: 2 / 3 },
+  { gains: [0, 1, 0, -1], expectedGain: 1 / 2 },
+];
 
 // One reproducible Float32 signal with changing slopes, both signs and clipped peaks.
 function microphone(i) {
@@ -49,17 +55,17 @@ function firSpec(rate) {
   return spec;
 }
 
-function expectedSample(k, rate) {
+function expectedSample(k, rate, signal) {
   // Locate the kth output on the original input clock using integer arithmetic.
   let value;
   if (rate === TARGET) {
-    value = microphone(k);
+    value = signal(k);
   } else if (rate < TARGET) {
     const numerator = k * rate;
     const left = Math.floor(numerator / TARGET);
     const rightWeight = numerator % TARGET;
-    value = (microphone(left) * (TARGET - rightWeight) +
-             microphone(left + 1) * rightWeight) / TARGET;
+    value = (signal(left) * (TARGET - rightWeight) +
+             signal(left + 1) * rightWeight) / TARGET;
   } else {
     const { taps, table } = firSpec(rate);
     const numerator = k * rate;
@@ -71,7 +77,7 @@ function expectedSample(k, rate) {
     let acc = 0;
     for (let t = 0; t < taps; t++) {
       const idx = start + t;
-      if (idx >= 0) acc += microphone(idx) * table[rowOffset + t];
+      if (idx >= 0) acc += signal(idx) * table[rowOffset + t];
     }
     value = acc;
   }
@@ -90,12 +96,13 @@ function packetCount(samples, rate) {
   return Math.floor(available / PACKET);
 }
 
-async function checkCase(root, rate, first, second, invertedStereo) {
+async function checkCase(root, rate, first, second, { gains, expectedGain }) {
+  const mixed = (i) => Math.fround(microphone(i) * expectedGain);
   let received = 0;
   let consumed = 0;
   let violation;
   function fail(property, expected, actual, outputSample) {
-    violation ??= { property, rate, invertedStereo, offsets: [first, second], inputSamples: consumed,
+    violation ??= { property, rate, gains, offsets: [first, second], inputSamples: consumed,
       outputSample, expected, actual };
   }
   const teacher = await page(root, (bytes) => {
@@ -105,7 +112,7 @@ async function checkCase(root, rate, first, second, invertedStereo) {
       for (let i = 0; i < PACKET; i++) {
         const k = received * PACKET + i;
         const actual = bytes.readInt16LE(2 * i);
-        const expected = expectedSample(k, rate);
+        const expected = expectedSample(k, rate, mixed);
         if (Math.abs(actual - expected) > 1) {
           fail("pcm_sample", expected, actual, k);
           break;
@@ -121,7 +128,7 @@ async function checkCase(root, rate, first, second, invertedStereo) {
     while (consumed < end && !violation) {
       const start = consumed;
       consumed = Math.min(end, start + 128);
-      teacher.pump(consumed - start, (i) => microphone(start + i), invertedStereo);
+      teacher.pump(consumed - start, (i) => microphone(start + i), gains);
       const due = packetCount(consumed, rate);
       if (received !== due) fail("packet_count", due, received, Math.min(due, received) * PACKET);
     }
@@ -137,8 +144,8 @@ async function bounded(root, only) {
     for (const first of OFFSETS) {
       for (const second of OFFSETS) {
         if (only && (rate !== only[0] || first !== only[1] || second !== only[2])) continue;
-        for (const invertedStereo of [false, true]) {
-          const violation = await checkCase(root, rate, first, second, invertedStereo);
+        for (const layout of LAYOUTS) {
+          const violation = await checkCase(root, rate, first, second, layout);
           if (violation) {
             failed++;
             firstViolation ??= violation;

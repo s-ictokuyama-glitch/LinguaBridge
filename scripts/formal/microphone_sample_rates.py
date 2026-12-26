@@ -133,6 +133,8 @@ def mutation_check(directory):
         (16000, "wait_for_next_sample", "while (k < total)", "while (k + 1 < total)", "packet_count"),
         (48000, "cancel_stereo", "return sumPower < differencePower * 0.01 ? -1 : 1;",
          "return 1;", "pcm_sample"),
+        (16000, "cancel_multichannel", "sum += this.polarities[c] * ch[i];",
+         "sum += ch[i];", "pcm_sample"),
         (44100, "round_ratio", "const rate = this.sampleRate;",
          "const rate = Math.round(this.sampleRate / TARGET_RATE) * TARGET_RATE;", "packet_count"),
         (44100, "discard_fraction", "const phase = Math.round(frac * PHASES);", "const phase = 0;", "pcm_sample"),
