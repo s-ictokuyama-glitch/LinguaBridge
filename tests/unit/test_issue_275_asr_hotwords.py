@@ -282,6 +282,46 @@ def test_hotwords_promote_target_over_homophone_and_preserve_non_hotword_speech(
     assert general_geo._text(general_geo._decode_with_hotwords(encoded, general_geo._context_graph)) == "井上"
 
 
+@pytest.mark.parametrize(
+    ("term", "gap", "suffix", "expected"),
+    [
+        ("公転面", 1.0, "転を", "好転を"),
+        ("公転面", 1.0, "転", "好転"),
+        ("公転面積", 1.0, "転面を", "好転面を"),
+        ("公転面", 5.0, "転面を", "公転面を"),
+    ],
+)
+def test_only_completed_hotword_can_displace_acoustic_winner(term, gap, suffix, expected):
+    pieces = ["<unk>", "好", "公", "転", "面", "積", "を"]
+    pid = {piece: i for i, piece in enumerate(pieces)}
+    table = {(0, len(pieces)): {pid["好"]: 0.0, pid["公"]: -gap}}
+    previous = "好公"
+    for frame, char in enumerate(suffix, start=1):
+        for prev in previous:
+            table[frame, pid[prev]] = {pid[char]: 0.0}
+        previous = char
+    encoded = np.arange(len(suffix) + 1, dtype=np.float32).reshape(-1, 1)
+
+    plain = _make_synthetic_decoder(pieces, table)
+    assert plain._text(plain._decode(encoded)) == "好" + suffix
+    biased = _make_synthetic_decoder(pieces, table, hotwords=[HotwordEntry(term)])
+    assert biased._context_graph is not None
+    assert biased._text(biased._decode_with_hotwords(encoded, biased._context_graph)) == expected
+
+
+def test_competing_prefixes_do_not_crowd_out_general_speech():
+    pieces = ["<unk>", "校", "公", "高", "光", "長", "転", "度", "線"]
+    table = {(0, len(pieces)): {1: 0.0, 2: -1.0, 3: -1.5, 4: -2.0}}
+    for prev in (1, 2, 3, 4):
+        table[1, prev] = {5: 0.0}
+    decoder = _make_synthetic_decoder(
+        pieces, table, hotwords=[HotwordEntry(word) for word in ("公転", "高度", "光線")]
+    )
+    encoded = np.arange(2, dtype=np.float32).reshape(-1, 1)
+    assert decoder._context_graph is not None
+    assert decoder._text(decoder._decode_with_hotwords(encoded, decoder._context_graph)) == "校長"
+
+
 def test_hotwords_silence_guard_does_not_hallucinate_on_confident_blank():
     pieces = _sample_pieces()
     pid = {p: i for i, p in enumerate(pieces)}
