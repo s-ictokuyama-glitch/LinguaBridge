@@ -266,6 +266,13 @@ class Lesson:
 
     async def join(self, socket: ClientSocket, current: Client | None,
                    msg: proto.JoinMessage, client_ip: str) -> Client | None:
+        # 音声確定中の古い live を見せると、交代先の一時停止が次時限の操作になる。
+        # 旧接続の切断や応答の送信中は遷移を妨げない。
+        if msg.role == "teacher":
+            async with self._transition_lock:
+                session_state = self.state
+        else:
+            session_state = self.state
         if self._shutdown_task is not None:
             return current
         reason: proto.JoinRejectReason | None = None
@@ -316,7 +323,7 @@ class Lesson:
             initial=proto.Joined(
                 seq_head=self.pipeline.captions.history.seq_head,
                 history_from=self.pipeline.captions.history.history_from,
-                languages=self._config.languages, session_state=self.state,
+                languages=self._config.languages, session_state=session_state,
                 recording=self.recording, speaking=self.pipeline.speaking,
                 inference_state=(
                     "repreparing" if getattr(self.pipeline, "repreparing", False) else "ready"
