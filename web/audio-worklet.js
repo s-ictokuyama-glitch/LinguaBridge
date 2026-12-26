@@ -62,6 +62,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.groups = new Int8Array(32);
     this.partners = new Int8Array(32);
     this.correlations = new Float64Array(32 * 32);
+    this.lostFrames = new Float64Array(32 * 32);
+    this.lastSamples = new Float32Array(32);
     this.correlationWindow = sampleRate * 0.04;
     this.checkAfter = 0;
     this.channelCount = 0;
@@ -210,6 +212,32 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.linkChannels(inverted, b, -1, channels.length);
   }
 
+  // 逆相ペアに小さな別入力が重なると、相関係数ではその入力を区別できない。
+  // ペアの和に残った信号が第三の入力と一致する場合だけ、同じ組に含める。
+  linkResidual(channels, c, j, power, offset, end) {
+    const norms = this.channelNorms;
+    const stronger = this.recentPower[c] > this.recentPower[j] ? c : j;
+    for (let k = 0; k < channels.length; k++) {
+      if (k === c || k === j || !norms[k] || channels[k].length < end) continue;
+      if (Math.abs(power - norms[k] ** 2) > power / 8) continue;
+      let dot = 0;
+      for (let i = offset; i < end; i++) dot += (channels[c][i] + channels[j][i]) * channels[k][i];
+      if (dot * dot > 0.98 * power * norms[k] ** 2) {
+        this.linkChannels(stronger, k, Math.sign(dot), channels.length);
+      }
+    }
+  }
+
+  // 入力の切替で境界の段差が区間内の最大変化の2倍を超えたら、前の極性を引き継がない。
+  hasDiscontinuity(channel, offset, end, last) {
+    if (end - offset < 2) return false;
+    const halfJump = Math.abs(channel[offset] - last) / 2;
+    for (let i = offset + 1; i < end; i++) {
+      if (Math.abs(channel[i] - channel[i - 1]) >= halfJump) return false;
+    }
+    return true;
+  }
+
   alignChannels(channels, offset, count) {
     const norms = this.channelNorms;
     const size = channels.length;
@@ -217,21 +245,36 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const history = this.correlations;
     const weight = Math.min(1, count / this.correlationWindow);
     let opposing = false;
+    let changed = 0;
+    const minimum = this.sampleRate * 0.004;
     for (let c = 0; c < size; c++) {
       const channel = channels[c];
       partners[c] = -1;
+      const end = channel ? Math.min(channel.length, offset + count) : offset;
+      if (this.recentPower[c] && norms[c] && this.hasDiscontinuity(channel, offset, end, this.lastSamples[c])) {
+        changed |= 1 << c;
+        this.recentPower[c] = 0;
+      }
+      if (norms[c]) this.lastSamples[c] = channel[end - 1];
       this.recentPower[c] = norms[c] ? this.recentPower[c] * (1 - weight) + norms[c] ** 2 * weight / count : 0;
       for (let j = 0; j < c; j++) {
         const previous = channels[j];
         const index = c * 32 + j;
-        if (!norms[c] || !norms[j] || channel.length !== previous.length) {
+        const comparable = norms[c] && norms[j] && channel.length === previous.length;
+        if (!comparable || (changed & ((1 << c) | (1 << j)))) {
           history[index] = 0;
-          continue;
+          this.lostFrames[index] = 0;
+          if (!comparable) continue;
         }
-        const end = Math.min(channel.length, offset + count);
         let dot = 0;
         for (let i = offset; i < end; i++) dot += channel[i] * previous[i];
         const correlation = dot / (norms[c] * norms[j]);
+        // 和で失われる電力は -2 * dot。ステレオ同様、消失率の二乗で継続時間を重み付けする。
+        const power = norms[c] ** 2 + norms[j] ** 2;
+        const loss = dot < 0 ? -2 * dot / power : 0;
+        const prior = this.lostFrames[index];
+        const frames = loss > 0 ? prior + count * loss * loss : 0;
+        this.lostFrames[index] = correlation < -0.9 ? 0 : frames;
         const average = history[index] + (dot / count - history[index]) * weight;
         // ほぼ同じ波形の間は即時に判定できる。別の声に戻った後まで反転を残さない。
         history[index] = Math.abs(correlation) > 0.98 ? 0 : average;
@@ -239,12 +282,20 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         const threshold = Math.max(0.07 * norms[c] * norms[j], 0.45 * Math.min(norms[c], norms[j]) ** 2);
         if (Math.abs(correlation) > 0.9) {
           this.linkChannels(c, j, Math.sign(correlation), size);
+        } else if (prior > 0 && frames >= minimum) {
+          this.linkChannels(c, j, -1, size);
         } else if (Math.abs(average) * count > threshold) {
           this.linkChannels(c, j, Math.sign(average), size);
         }
+        // 判定に必要な量に近づいたら、定期検査から毎回の検査へ戻す。
+        if (frames >= minimum * weight) opposing = true;
         if (correlation >= -0.5) continue;
         opposing = true;
-        if (correlation < -0.9) continue;
+        if (correlation < -0.9) {
+          const residual = power + 2 * dot;
+          if (residual > 0) this.linkResidual(channels, c, j, residual, offset, end);
+          continue;
+        }
         if (partners[c] >= 0) this.linkSum(channels, c, j, partners[c], offset, end);
         if (partners[j] >= 0) this.linkSum(channels, j, c, partners[j], offset, end);
         partners[c] = j;
@@ -331,6 +382,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     if (chCount !== this.channelCount) {
       this.channelCount = chCount;
       this.correlations.fill(0);
+      this.lostFrames.fill(0);
       this.recentPower.fill(0);
       this.checkAfter = 0;
     }
