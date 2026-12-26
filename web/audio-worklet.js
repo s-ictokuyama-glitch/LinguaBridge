@@ -97,7 +97,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     let k = this.outSampleIndex;
 
     if (this.mode === "direct") {
-      while (k + 1 < total) {
+      while (k < total) {
         this.emitSample(ring[k & RING_MASK]);
         k++;
       }
