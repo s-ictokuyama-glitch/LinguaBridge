@@ -749,6 +749,23 @@ def test_short_syllables_after_the_limit_survive_subthreshold_gaps(gap, pre_roll
     assert seg.flush() is None
 
 
+def test_short_onset_separates_silent_runs_after_a_forced_split():
+    prefix = [800] * 485 + [180] * 14 + [0]
+    tail = [810, 810, 0] + [400] * 32
+    levels = prefix + tail
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession([level / 1000 for level in levels])),
+        frame_ms=32, start_speech_ms=96, max_utterance_s=16, pre_roll_ms=0,
+    )
+    pcm = np.repeat(levels, 512).astype(np.int16)
+    first, = feed_all(seg, pcm)
+    assert first.forced
+    last = seg.flush()
+    assert last is not None, f"分割後の{len(tail)}フレームが欠落した"
+    np.testing.assert_array_equal(last.pcm, pcm[len(prefix) * 512:])
+    assert last.t_end == pytest.approx(len(levels) * 0.032)
+
+
 def test_unrelated_short_sounds_do_not_open_a_new_segment():
     seg = VoiceSegmenter(EnergyVAD(300), start_speech_ms=300, max_utterance_s=16)
     noise = np.repeat([1000, 1000, 0] * 4, 1600).astype(np.int16)
