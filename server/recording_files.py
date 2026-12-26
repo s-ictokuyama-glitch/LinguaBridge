@@ -130,7 +130,6 @@ def _link_or_copy(source: Path, destination: Path, created: Callable[[Path], Non
 
 class RecordingFiles:
     def __init__(self) -> None:
-        self._last_line_end = 0
         self._owned: dict[Path, os.stat_result] = {}
         self._unused_files: dict[Path, os.stat_result] = {}
         self._unused_dirs: dict[Path, os.stat_result] = {}
@@ -150,36 +149,43 @@ class RecordingFiles:
     def _created(self, path: Path) -> None:
         self._unused_files[path] = path.lstat()
 
+    @staticmethod
+    def _needs_line_break(path: Path, expected: os.stat_result, actual: os.stat_result) -> bool:
+        if not actual.st_size or (
+            actual.st_size == expected.st_size and actual.st_mtime_ns == expected.st_mtime_ns
+        ):
+            return False
+        # 中断や外部の書き込みで末尾が変わったときだけ読む。
+        try:
+            with path.open("rb") as stream:
+                _check_identity(path, actual, os.fstat(stream.fileno()))
+                stream.seek(-1, os.SEEK_END)
+                return stream.read(1) != b"\n"
+        except PermissionError:
+            # 書き込みだけ許可されていても、前の断片とは行を分ける。
+            return True
+
     def append_line(self, path: Path, line: bytes) -> None:
         expected = self._owned.get(path)
         flags = os.O_APPEND
         if expected is None:
             flags |= os.O_CREAT | os.O_EXCL
-        try:
-            fd = os.open(path, flags | os.O_RDWR, 0o666)
-            mode = "a+b"
-        except PermissionError:
-            fd = os.open(path, flags | os.O_WRONLY, 0o666)
-            mode = "ab"
-        with os.fdopen(fd, mode) as stream:
+        fd = os.open(path, flags | os.O_WRONLY, 0o666)
+        with os.fdopen(fd, "ab") as stream:
             actual = os.fstat(fd)
             if expected is None:
                 self._owned[path] = actual
             else:
                 _check_identity(path, expected, actual)
             _check_inherited_encryption(self._owned[path.parent], path)
-            size = actual.st_size
-            if size and stream.readable():
-                stream.seek(-1, os.SEEK_END)
-                missing_break = stream.read(1) != b"\n"
-            else:
-                # 書き込み専用では、前回の成功位置から末尾が動いた場合だけ行を区切る。
-                missing_break = size != 0 and size != self._last_line_end
-            if missing_break:
+            if expected is not None and self._needs_line_break(path, expected, actual):
                 line = b"\n" + line
             stream.write(line + os.linesep.encode("ascii"))
             stream.flush()
-            self._last_line_end = stream.tell()
+        # Windows では書き込み用ハンドルを閉じた時点で更新時刻が確定する。
+        updated = path.lstat()
+        _check_identity(path, actual, updated)
+        self._owned[path] = updated
 
     def _cleanup(self) -> None:
         for paths, remove in ((self._unused_files, Path.unlink), (self._unused_dirs, Path.rmdir)):
@@ -294,8 +300,6 @@ class RecordingFiles:
                 del self._unused_files[stage]
             for name, identity in attempted.items():
                 self._owned[directory / name] = identity
-                if name == "transcript.jsonl":
-                    self._last_line_end = identity.st_size
         except BaseException as error:
             if attempted:
                 self._recovery = previous, attempted
