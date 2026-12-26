@@ -628,6 +628,39 @@ def test_complete_manifest_records_arguments_times_and_all_hashes(tmp_path) -> N
     recheck_validation_witness(validated.validation_witness)
 
 
+def test_silero_evidence_tracks_the_bundled_model_without_whisper(tmp_path, monkeypatch):
+    root, audio = make_root(tmp_path)
+    model = root / "server/audio/assets/silero_vad_v6.onnx"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"bundled Silero fixture")
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    packages = evidence.metadata.distributions()
+    onnx = _NamedFixtureDistribution(tmp_path / "site-packages", "onnxruntime")
+    monkeypatch.setattr(evidence.metadata, "distributions", lambda: [*packages, onnx])
+    run = root / "runs" / "fresh-soak"
+    config = prepare_config(root, run)
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("engine: energy", "engine: silero"),
+        encoding="utf-8",
+    )
+
+    manifest = begin_performance_run(
+        run, kind="soak", arguments=soak_args(root, audio), effective_configs=[config],
+        root=root, started_at="2026-09-07T00:30:00+09:00",
+    )
+    report, sealed = seal_run(root, run, manifest)
+    key = model.relative_to(root).as_posix()
+    assert key in sealed["continuous_lock"]["files"]
+    assert sealed["runtime_asset_hashes"][key] == hashlib.sha256(model.read_bytes()).hexdigest()
+    assert "onnxruntime" in sealed["runtime"]["distributions"]
+    assert "faster-whisper" not in sealed["runtime"]["distributions"]
+    validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+    model.write_bytes(b"changed Silero fixture")
+    with pytest.raises(PerformanceEvidenceError, match="資産"):
+        validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+
 def test_validator_rejects_source_or_report_changed_after_run(tmp_path) -> None:
     root, audio = make_root(tmp_path)
     run = root / "runs" / "fresh-soak"
