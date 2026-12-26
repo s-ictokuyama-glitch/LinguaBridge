@@ -203,13 +203,20 @@ class CaptionDelivery:
 
     async def finish_recorded_switches(self, recorded: Callable[[int], bool]) -> None:
         """授業終了時点で記録対象の発話を含む、明示的な言語変更だけを待つ。"""
-        for client_id, refresh in self._history_refreshes.items():
-            through = self._switch_through[refresh.lang]
-            for utterance in reversed(refresh.utterances):
-                if utterance.seq <= through and recorded(utterance.seq):
-                    self._recording_switches[client_id] = utterance.seq
-                    break
-        if self._recording_switches:
+        if not self._history_refreshes:
+            return
+        # 対象の言語と発話番号は終了時に固定する。旧接続の離脱で待ちが解けても、
+        # その間に同じ未着訳を引き継いだ再接続先が残っていれば確定を待つ。
+        switch_through = self._switch_through.copy()
+        while self._history_refreshes:
+            for client_id, refresh in self._history_refreshes.items():
+                through = switch_through.get(refresh.lang, 0)
+                for utterance in reversed(refresh.utterances):
+                    if utterance.seq <= through and recorded(utterance.seq):
+                        self._recording_switches[client_id] = utterance.seq
+                        break
+            if not self._recording_switches:
+                return
             self._switches_finished.clear()
             try:
                 await self._switches_finished.wait()
