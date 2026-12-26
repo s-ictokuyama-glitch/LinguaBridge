@@ -632,6 +632,94 @@ async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path
         assert chinese["text"] in saved.with_name("transcript.zh.md").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
+@pytest.mark.parametrize("route", ["rejoin", "congestion", "already_busy", "ordinary", "late"])
+@run_async
+async def test_end_records_only_switches_requested_before_live_drain(
+    tmp_path, monkeypatch, source, target, route,
+):
+    from threading import Event
+
+    config = recording_config(tmp_path)
+    congested = route in ("congestion", "already_busy")
+    requested = congested or route == "rejoin"
+    if congested:
+        config.limits.mt_replay_watermark = 1
+    live, release_live, replay, release_replay = (Event() for _ in range(4))
+    async with classroom(config) as lesson:
+        client, student = await join(lesson, lang=source)
+        _, teacher = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await speak(lesson)
+        first = await wait_for(student, "caption", seq=1, lang=source)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+
+        def hold_translations(text, lang):
+            if lang == source and text != first["ja"]:
+                live.set()
+                assert release_live.wait(10)
+            if lang == target and text == first["ja"]:
+                replay.set()
+                assert release_replay.wait(10)
+            return translate(text, lang)
+
+        monkeypatch.setattr(mt, "translate", hold_translations)
+        try:
+            await speak(lesson, 2000)
+            assert await asyncio.to_thread(live.wait, 3)
+            if congested:
+                client, student = await join(lesson, lang=source, last_seq=0)
+                if route == "congestion":
+                    await lesson.set_lang(client, target)
+                await speak(lesson, 3000)
+                await wait_for(teacher, "asr_final", seq=3)
+                if route == "already_busy":
+                    for lang in (target, source, target):
+                        await lesson.set_lang(client, lang)
+            else:
+                if route == "rejoin":
+                    await lesson.set_lang(client, target)
+                await lesson.leave(client)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(lesson, "_recording_wait_s", 0.2)
+                await lesson.control("end")
+                assert (await wait_for(teacher, "error"))["code"] == "recording_pending"
+            if not congested:
+                client, student = await join(
+                    lesson, lang=source if route == "late" else target, last_seq=0,
+                )
+                if route == "late":
+                    await lesson.set_lang(client, target)
+            release_live.set()
+            assert await asyncio.to_thread(replay.wait, 3)
+            if requested:
+                with monkeypatch.context() as patch:
+                    patch.setattr(lesson, "_recording_wait_s", 0.2)
+                    await lesson.control("end")
+                release_replay.set()
+                switched = await wait_for(student, "caption", seq=1, lang=target)
+                assert not switched["untranslated"]
+            await asyncio.wait_for(lesson.control("start"), 3)
+            assert lesson.state == "live"
+        finally:
+            release_live.set()
+            release_replay.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    rows = [json.loads(line) for line in saved.read_text(encoding="utf-8").splitlines()]
+    assert [row["seq"] for row in rows] == ([1, 2, 3] if congested else [1, 2])
+    translations = rows[0]["translations"]
+    assert translations[source]["text"] == first["text"]
+    if requested:
+        assert set(translations) == {source, target}
+        assert translations[target]["text"] == switched["text"]
+        assert switched["text"] in saved.with_name(f"transcript.{target}.md").read_text(encoding="utf-8")
+    else:
+        assert set(translations) == {source}
+
+
 def saved_entries(tmp_path):
     import json
     return sorted(
