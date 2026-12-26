@@ -711,11 +711,13 @@ def test_weak_continuation_after_a_brief_dip_at_a_split(prefix: list[int], stron
 @pytest.mark.parametrize(
     "prefix", ["H" * 10 + "ZZZZHHZ", "H" * 159 + "Z"], ids=["silence-deadline", "gap-at-limit"],
 )
-def test_short_syllables_across_a_split_keep_their_audio_and_end_time(prefix: str):
+@pytest.mark.parametrize("pre_roll_ms", [0, 240])
+def test_short_syllables_across_a_split_keep_their_audio_and_end_time(prefix: str, pre_roll_ms: int):
     frames = prefix + "HHZ" * 10
     pcm = np.repeat([1000 if c == "H" else 0 for c in frames + "Z" * 11], 1600).astype(np.int16)
     seg = VoiceSegmenter(
         EnergyVAD(300), start_speech_ms=300, max_utterance_s=16, force_silence_ms=1000,
+        pre_roll_ms=pre_roll_ms,
     )
     events = feed_all(seg, pcm)
     segments = [event for event in events if isinstance(event, Segment)]
@@ -731,7 +733,9 @@ def test_unrelated_short_sounds_do_not_open_a_new_segment():
     assert seg.flush() is None
 
 
-@pytest.mark.parametrize("prefix", [[800] * 32 + [0] * 15 + [800] * 2, [800] * 499])
+@pytest.mark.parametrize(
+    "prefix", [[800] * 32 + [0] * 15 + [800] * 2, [800] * 499], ids=["silence-deadline", "gap-at-limit"],
+)
 def test_noise_after_a_split_does_not_count_as_a_fresh_onset(prefix: list[int]):
     levels = prefix + [0] + [800, 0] * 4 + [0] * 32 + [400] * 5
     seg = VoiceSegmenter(
@@ -740,6 +744,14 @@ def test_noise_after_a_split_does_not_count_as_a_fresh_onset(prefix: list[int]):
     )
     events = feed_all(seg, np.repeat(levels, 512).astype(np.int16))
     assert [type(event) for event in events] == [Segment, TurnBoundary]
+    assert seg.flush() is None
+
+
+def test_alternating_single_frames_after_a_forced_split_do_not_open_a_segment():
+    seg = VoiceSegmenter(EnergyVAD(300), start_speech_ms=200, max_utterance_s=16)
+    frames = [1000] * 159 + [0] + [1000, 0] * 10 + [0] * 5
+    events = feed_all(seg, np.repeat(frames, 1600).astype(np.int16))
+    assert [event.t_end for event in events] == [15.9]
     assert seg.flush() is None
 
 
