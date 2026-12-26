@@ -799,6 +799,37 @@ def test_append_recovers_next_line_after_interrupted_record(tmp_path, tail, tran
     assert restored[-1]["translations"]["en"]["text"] == ("Second." if translation else "Third.")
 
 
+def test_live_append_only_requests_write_access_while_tail_is_unchanged(tmp_path, monkeypatch):
+    rec = SessionRecorder(tmp_path, ["en"])
+    opens = []
+    original = os.open
+
+    def observe(path, flags, *args, **kwargs):
+        if Path(path).name == "transcript.jsonl":
+            opens.append(flags)
+        return original(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "open", observe)
+        for i in range(1, 9):
+            path = rec.append_utterance(make_utterance(i, f"発話{i}。", {"en": str(i)}))
+
+    assert [entry["seq"] for entry in load_jsonl_entries(path)] == list(range(1, 9))
+    assert opens and all(flags & os.O_WRONLY for flags in opens)
+
+
+def test_changed_tail_at_same_size_is_separated_from_the_next_line(tmp_path):
+    rec = SessionRecorder(tmp_path, ["en"])
+    path = rec.append_utterance(make_utterance(1, "一。", {}))
+    info = path.stat()
+    with path.open("r+b") as stream:
+        stream.seek(-1, os.SEEK_END)
+        stream.write(b" ")
+    os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns + 3_000_000_000))
+    rec.append_utterance(make_utterance(2, "二。", {}))
+    assert [entry["seq"] for entry in load_jsonl_entries(path)] == [1, 2]
+
+
 def test_live_append_with_write_only_access(tmp_path):
     rec = SessionRecorder(tmp_path, ["en"])
     path = rec.append_utterance(make_utterance(1, "一。", {}))
