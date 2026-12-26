@@ -480,12 +480,11 @@ class CaptionDelivery:
         translation = Translation(
             lang=lang, text=cached, engine=self._mt_engine_name, mt_ms=0
         )
-        utterance.translations[lang] = translation
-        self._notify_translation(utterance, lang)
         return translation
 
     async def _translate(
-        self, utterance: Utterance, lang: str, *, expected_epoch: int | None = None
+        self, utterance: Utterance, lang: str, *, expected_epoch: int | None = None,
+        replay: bool = False,
     ) -> Translation | None:
         epoch = self._lesson_epoch if expected_epoch is None else expected_epoch
         if epoch != self._lesson_epoch:
@@ -558,8 +557,16 @@ class CaptionDelivery:
             self._mt_cache.put(
                 self._cache_key(mt_text, lang, context, context_hash=context_hash), text
             )
-            utterance.translations[lang] = translation
-            self._notify_translation(utterance, lang)
+        # 確定中の通常の履歴閲覧は配信だけに使い、記録と共有する発話を更新しない。
+        # 先に切り替えた生徒が再参加したときは、その訳を保存に含める。
+        if replay and self._ending_recorded is not None:
+            requested = utterance.interrupted_switches[lang] > 0 or any(
+                c.lang == lang and utterance.seq in c.switch_seqs for c in self.roster.students()
+            )
+            if not requested:
+                return translation
+        utterance.translations[lang] = translation
+        self._notify_translation(utterance, lang)
         return translation
 
     async def _process_mt_job(self, job: MTJob) -> None:
@@ -572,7 +579,9 @@ class CaptionDelivery:
             if job.lesson_epoch != self._lesson_epoch:
                 return
             attempted.add(lang)
-            translation = await self._translate(job.utterance, lang, expected_epoch=job.lesson_epoch)
+            translation = await self._translate(
+                job.utterance, lang, expected_epoch=job.lesson_epoch, replay=live is None,
+            )
             if job.lesson_epoch != self._lesson_epoch:
                 return
             delay_ms = 0 if live is None else max(0, int((time.monotonic() - job.closed_at) * 1000))
@@ -605,7 +614,7 @@ class CaptionDelivery:
                 selected = client.lang
                 if client.caption_languages.get(job.utterance.seq) == selected:
                     continue
-                translated = job.utterance.translations.get(selected)
+                translated = translation if selected == lang else job.utterance.translations.get(selected)
                 if translated is not None:
                     if selected not in captions:
                         captions[selected] = encode_payload(
@@ -723,7 +732,7 @@ class CaptionDelivery:
         utterance = refresh.utterances[0]
         required = utterance.seq in refresh.required_seqs
         if client.caption_languages.get(utterance.seq) != refresh.lang:
-            translation = await self._translate(utterance, refresh.lang, expected_epoch=epoch)
+            translation = await self._translate(utterance, refresh.lang, expected_epoch=epoch, replay=True)
             if epoch != self._lesson_epoch or self._history_refreshes.get(client_id) is not refresh:
                 return
             if not self.roster.contains(client):
