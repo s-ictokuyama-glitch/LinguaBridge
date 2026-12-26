@@ -62,6 +62,7 @@ class Lesson:
         self._recording_executor_finalizer = weakref.finalize(self, executor.shutdown, wait=False)
         self._recording_task: asyncio.Task[Path | None] | None = None
         self._shutdown_task: asyncio.Task[None] | None = None
+        self._transition_lock = asyncio.Lock()
         self._control_version = 0
         pipeline.on_utterance = self._record_utterance
         pipeline.on_translation = self._record_translation
@@ -123,20 +124,28 @@ class Lesson:
             self.pipeline.cancel_idle_unload()
         self._control_version += 1
         version = self._control_version
-        self.auto_paused = False
         states: dict[str, proto.SessionState] = {
             "start": "live", "pause": "paused", "end": "ended"
         }
         try:
-            if self.state == "ended" and action != "end":
-                await self._finalize_lesson()
-                if self._shutdown_task is not None or version != self._control_version:
+            async with self._transition_lock:
+                if self._shutdown_task is not None:
                     return None
-                self._recorder = self._new_recorder()
-                self._recording_task = None
-                await self.pipeline.reset_lesson()
-                self.lesson_id = uuid.uuid4().hex[:12]
-            await self._transition(states[action])
+                self.auto_paused = False
+                restarting = self.state == "ended" and action != "end"
+                if not restarting:
+                    await self._transition(states[action])
+            if restarting:
+                # 記録の完了待ちは交代後の先生と共有し、最後の操作だけで時限を進める。
+                await self._finalize_lesson()
+                async with self._transition_lock:
+                    if self._shutdown_task is not None or version != self._control_version:
+                        return None
+                    self._recorder = self._new_recorder()
+                    self._recording_task = None
+                    await self.pipeline.reset_lesson()
+                    self.lesson_id = uuid.uuid4().hex[:12]
+                    await self._transition(states[action])
             if action == "end" and self._needs_recording_save():
                 return await self._finalize_lesson()
         except TimeoutError:
@@ -209,8 +218,9 @@ class Lesson:
     async def _shutdown(self) -> None:
         self.pipeline.cancel_idle_unload()
         try:
-            if self.state != "ended":
-                await self._transition("ended")
+            async with self._transition_lock:
+                if self.state != "ended":
+                    await self._transition("ended")
             if self._needs_recording_save():
                 with contextlib.suppress(TimeoutError, RecordingSaveError):
                     await self._finalize_lesson()
@@ -223,8 +233,9 @@ class Lesson:
             self._recording_executor_finalizer.detach()
 
     async def _auto_pause_if_teacher_missing(self) -> None:
-        if (self._shutdown_task is None
-                and self.roster.teacher() is None and self.state == "live"):
+        async with self._transition_lock:
+            if self._shutdown_task is not None or self.roster.teacher() is not None or self.state != "live":
+                return
             self.auto_paused = True
             await self._transition("paused")
 
@@ -319,12 +330,13 @@ class Lesson:
                 else msg.last_seq
             )
             await self.pipeline.captions.replay_history(client, replay_from)
-        if (self._shutdown_task is None and msg.role == "teacher"
-                and self.roster.contains(client)):
-            self.pipeline.on_teacher_joined()
-            if self.auto_paused:
-                self.auto_paused = False
-                await self._transition("live")
+        if msg.role == "teacher":
+            async with self._transition_lock:
+                if self._shutdown_task is None and self.roster.contains(client):
+                    self.pipeline.on_teacher_joined()
+                    if self.auto_paused:
+                        self.auto_paused = False
+                        await self._transition("live")
         return client
 
     async def set_lang(self, client: Client, lang: str) -> None:
