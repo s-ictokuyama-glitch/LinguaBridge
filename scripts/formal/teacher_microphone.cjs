@@ -176,6 +176,7 @@ async function page(source, initial) {
     constructor() { super(); this.readyState = Socket.OPEN; }
     send(data) {
       const message = JSON.parse(data);
+      if (message.type === "control" && message.action === "pause") return;
       if (message.type !== "control" || message.action !== "start") {
         throw new Error(`unexpected send: ${data}`);
       }
@@ -185,7 +186,6 @@ async function page(source, initial) {
     }
   }
   const sandbox = {
-    initialSession: initial.session || "paused",
     document: { body: { dataset: {} }, getElementById(id) {
       if (!elements.has(id)) elements.set(id, element());
       return elements.get(id);
@@ -217,23 +217,29 @@ async function page(source, initial) {
   await tick();
   await vm.runInContext("microphone.ensureReady()", sandbox);
   bootstrapping = false;
-  vm.runInContext("state.joined = true; applySessionState(initialSession);", sandbox);
+  const socket = vm.runInContext("state.ws", sandbox);
+  socket.emit("message", { data: JSON.stringify({ type: "joined", session_state: initial.session || "paused",
+    recording: false, inference_state: "ready" }) });
   return { calls, streams, connected, saved, sent, elements,
     async apply(event) {
       if (event.kind === "end") {
         vm.runInContext('applySessionState("ended")', sandbox);
+      } else if (event.kind === "disconnect") {
+        socket.readyState = 3;
+        socket.emit("close", { code: 1006 });
       } else if (event.kind === "unplug") {
         const track = streams[0].getAudioTracks()[0];
         track.stop();
         track.onended();
       } else if (event.kind !== "complete") {
-        const target = elements.get({ start: "start-btn", select: "mic-select", preset: "mic-preset" }[event.kind]);
+        const target = elements.get({ start: "start-btn", pause: "pause-btn",
+          select: "mic-select", preset: "mic-preset" }[event.kind]);
         if (target.disabled) {
           throw new Violation(initial.session ? "choice_controls" : "controls_available", "enabled control", event);
         }
         if (event.kind === "select") target.value = event.device;
         if (event.kind === "preset") target.value = event.preset;
-        target.emit(event.kind === "start" ? "click" : "change");
+        target.emit(event.kind === "start" || event.kind === "pause" ? "click" : "change");
       } else {
         const call = calls[event.call];
         if (!call?.pending) throw new Error(`unknown pending completion ${event.call}`);
@@ -297,8 +303,8 @@ function eventText(event) {
 // python scripts/formal/run.py --name teacher-microphone --run
 // 機器一覧は固定し、各操作の後にマイクロタスクを消化する。抜去は旧トラックの ended のみ。
 // 時限間は保存の可否にかかわらず次の取得と resume が成功すると仮定する。
-// 配信中・一時停止中は取得2件の保留中に終了通知か抜去が最大1回。
-// 実機の音声、devicechange、通信切断は対象外。
+// 取得2件の保留中に終了通知、抜去、切断、一時停止要求のいずれかが最大1回。
+// 一時停止応答と再接続より前に取得が完了する。実機の音声と devicechange は対象外。
 function* choiceTraces() {
   const initial = { live: true, context: "running" };
   const complete = (call, ok) => ({ kind: "complete", call, ok });
@@ -309,12 +315,16 @@ function* choiceTraces() {
       yield { initial: { ...initial, session: "ended", blocked },
         trace: [...choices, { kind: "start" }, complete(0, true), complete(1, true)] };
     }
-    for (const session of ["live", "paused"]) for (const interruption of [null, "end", "unplug"]) {
-      const prefix = interruption ? [...choices, { kind: interruption }] : choices;
-      for (const first of [true, false]) for (const last of [true, false]) {
-        const a = complete(0, first), b = complete(1, last);
-        yield { initial: { ...initial, session }, trace: [...prefix, a, b] };
-        yield { initial: { ...initial, session }, trace: [...prefix, b, a] };
+    for (const session of ["live", "paused"]) {
+      const interruptions = [null, "end", "unplug", "disconnect"];
+      if (session === "live") interruptions.push("pause");
+      for (const interruption of interruptions) {
+        const prefix = interruption ? [...choices, { kind: interruption }] : choices;
+        for (const first of [true, false]) for (const last of [true, false]) {
+          const a = complete(0, first), b = complete(1, last);
+          yield { initial: { ...initial, session }, trace: [...prefix, a, b] };
+          yield { initial: { ...initial, session }, trace: [...prefix, b, a] };
+        }
       }
     }
   }
@@ -326,6 +336,7 @@ async function replayChoices(actual, initial, trace, steps) {
   let selected = previous, committed = previous;
   let connected = between ? [] : ["old"], live = connected;
   let ended = false;
+  let interrupted = false;
   const requests = [];
   const select = actual.elements.get("mic-select");
   const preset = actual.elements.get("mic-preset");
@@ -347,12 +358,14 @@ async function replayChoices(actual, initial, trace, steps) {
       connected = live = [];
     } else if (event.kind === "unplug") {
       live = [];
+    } else if (event.kind === "pause" || event.kind === "disconnect") {
+      interrupted = true;
     } else if (between) {
       live = ["call-0"];
       if (event.call === 0) requests.push("resume");
       else connected = live;
     } else if (!ended && event.call === 1) {
-      if (event.ok) {
+      if (event.ok && !interrupted) {
         committed = selected;
         connected = live = ["call-1"];
       } else selected = committed;
@@ -362,7 +375,12 @@ async function replayChoices(actual, initial, trace, steps) {
     const observed = actual.calls.map(({ kind, device, audio }) => kind === "resume" ? kind :
       { device, noiseSuppression: audio.noiseSuppression, autoGainControl: audio.autoGainControl });
     expect(between ? "next_lesson_input" : "choice_request", wanted, observed);
-    expect("choice_display", selected, [select.value, preset.value]);
+    expect(interrupted ? "interruption_display" : "choice_display", selected, [select.value, preset.value]);
+    if (interrupted && isDeepStrictEqual(selected, committed)) {
+      const notice = actual.elements.get("mic-notice");
+      requireProperty(!notice.hidden && /前のマイク|前の設定/.test(notice.textContent),
+        "interruption_notice", "visible previous input notice", { hidden: notice.hidden, text: notice.textContent });
+    }
     expect("choice_saved", initial.blocked ? previous : committed,
       [actual.saved.get("lb_mic_device_id"), actual.saved.get("lb_mic_preset") || "classroom"]);
     expect("choice_connection", connected, [...actual.connected].map((s) => s.identity));
@@ -469,8 +487,13 @@ const MUTATIONS = [
     from: 'micRequest?.result === null ? micRequest : requestMic("recover", micDeviceId)',
     to: 'requestMic("recover", micDeviceId)' },
   { name: "end_displays_pending_device", property: "choice_display",
-    from: "if (micRequest?.result === null) {\n      micSelect.value = micDeviceId;",
-    to: "if (micRequest?.result === null) {" },
+    from: 'cancelMicRequest("release");', to: 'cancelMicRequest("replace");' },
+  { name: "interruption_displays_pending_choice", property: "interruption_display",
+    from: 'if (reason !== "replace") restorePendingSelection();',
+    to: 'if (reason === "release") restorePendingSelection();' },
+  { name: "interruption_notice_missing", property: "interruption_notice",
+    from: 'if (reason === "interrupt" && micRequest?.result === null && micRequest.intent !== "recover") {',
+    to: "if (false) {" },
 ];
 
 async function mutations(source, baseline) {
@@ -524,7 +547,8 @@ async function main() {
     bounds: { initial_states: 4, selections: 2, starts: 1,
       selection_devices: DEVICES,
       choice_traces: "機器と集音モードを両順で変更。時限間は保存可否の両方で開始成功。" +
-        "配信中・一時停止中は終了通知、旧機器の抜去、介入なしの各場合で取得2件の全成否・完了順",
+        "配信中・一時停止中は終了通知、旧機器の抜去、切断、介入なし、配信中のみ一時停止要求を含め、" +
+        "一時停止応答・再接続前に取得2件の全成否・完了順を調べる",
       completions: "every success/failure order of pending getUserMedia/resume promises" }, bounded };
   if (options.mutation) {
     report.mutations = await mutations(source, bounded);
