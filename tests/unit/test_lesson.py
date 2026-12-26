@@ -651,6 +651,7 @@ async def test_end_records_only_switches_requested_before_live_drain(
         config.languages.append(Language(code="ko", label="한국어"))
     live, release_live, replay, release_replay = (Event() for _ in range(4))
     release_ordinary = Event()
+    history_requests = []
     async with classroom(config) as lesson:
         client, student = await join(lesson, lang=source)
         _, teacher = await join(lesson, role="teacher")
@@ -665,6 +666,7 @@ async def test_end_records_only_switches_requested_before_live_drain(
                 live.set()
                 assert release_live.wait(10)
             if lang in (target, "ko") and text == first["ja"]:
+                history_requests.append(lang)
                 replay.set()
                 release = release_replay if lang == target else release_ordinary
                 assert release.wait(10)
@@ -702,18 +704,16 @@ async def test_end_records_only_switches_requested_before_live_drain(
                     await lesson.set_lang(client, target)
             release_live.set()
             assert await asyncio.to_thread(replay.wait, 3)
+            assert history_requests == [target]
             if requested:
                 with monkeypatch.context() as patch:
                     patch.setattr(lesson, "_recording_wait_s", 0.2)
                     await lesson.control("end")
                 release_replay.set()
-            with monkeypatch.context() as patch:
-                patch.setattr(lesson, "_recording_wait_s", 2)
-                await lesson.control("start")
-            assert lesson.state == "live"
-            if requested:
                 switched = await wait_for(student, "caption", seq=1, lang=target)
                 assert not switched["untranslated"]
+            await asyncio.wait_for(lesson.control("start"), 3)
+            assert lesson.state == "live"
         finally:
             release_live.set()
             release_replay.set()

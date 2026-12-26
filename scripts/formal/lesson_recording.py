@@ -70,8 +70,11 @@ class ControlledExecutor(Executor):
 
 
 class Classroom:
-    def __init__(self, directory, *, asr_executor=None, mt_executor=None, recording_wait_s=30):
+    def __init__(self, directory, *, asr_executor=None, mt_executor=None, recording_wait_s=30,
+                 replay_watermark=None):
         config = AppConfig(vad=VadConfig(engine="energy", threshold=300))
+        if replay_watermark is not None:
+            config.limits.mt_replay_watermark = replay_watermark
         config.recording = RecordingConfig(default_on=True, out_dir=str(directory))
         config.turn.strategy = "simple"
         config.limits.asr_timeout_s = 90
@@ -460,17 +463,89 @@ async def ending_case(parent, action, lang):
             delivered = [[seq, code] for seq, _, code, _ in socket.captions]
             if delivered != expected_keys:
                 return Violation("ending_delivery", room.trace, expected_keys, delivered)
-            path, = room.directory.rglob("transcript.jsonl")
-            expected = sorted(socket.captions)
-            actual = sorted([row["seq"], row["ja"], code, tr["text"]]
-                            for row in load_jsonl_entries(path) for code, tr in row["translations"].items())
-            if actual != expected:
-                return Violation("ending_translations", room.trace, expected, actual)
-            for seq, ja, code, text in expected:
-                for suffix, value in (("ja", ja), (code, text)):
-                    document = path.with_name(f"transcript.{suffix}.md")
-                    if not document.exists() or value not in document.read_text("utf-8"):
-                        return Violation("ending_markdown", room.trace, [[seq, suffix, value]], [])
+            return check_ending_record(room, socket.captions)
+        finally:
+            await room.close()
+
+
+def check_ending_record(room, captions):
+    path, = room.directory.rglob("transcript.jsonl")
+    entries = load_jsonl_entries(path)
+    expected = sorted(captions)
+    actual = sorted([row["seq"], row["ja"], code, tr["text"]]
+                    for row in entries for code, tr in row["translations"].items())
+    if actual != expected:
+        return Violation("ending_translations", room.trace, expected, actual)
+    fields = {"seq", "created_at", "t_start", "t_end", "ja", "asr_ms", "translations"}
+    for row in entries:
+        if set(row) != fields:
+            return Violation("ending_record_fields", room.trace, [sorted(fields)], [sorted(row)])
+    for seq, ja, code, text in expected:
+        for suffix, value in (("ja", ja), (code, text)):
+            document = path.with_name(f"transcript.{suffix}.md")
+            if not document.exists() or value not in document.read_text("utf-8"):
+                return Violation("ending_markdown", room.trace, [[seq, suffix, value]], [])
+
+
+async def live_switch_case(parent, action, lang):
+    """ライブ完了までに接続か待ち行列が替わる。最後に発話1の切替訳だけを解放する。"""
+    busy = action != "rejoin_during_live"
+    target = "zh" if lang == "en" else "en"
+    with tempfile.TemporaryDirectory(dir=parent) as directory:
+        mt = ControlledExecutor()
+        room = Classroom(Path(directory), mt_executor=mt, recording_wait_s=0.05,
+                         replay_watermark=1 if busy else None)
+        lesson, pipeline = room.lesson, room.pipeline
+        pipeline.captions.start()
+        original, switched = Student(), Student()
+        room.trace.extend([action, lang])
+        try:
+            await room.control("start")
+            await pipeline.roster.add(original, "student", lang)
+            if not busy:
+                client = await pipeline.roster.add(Student(), "student", lang)
+            await room.speak()
+            await settle(lambda: mt.pending, pipeline)
+            mt.complete()
+            await settle(lambda: len(original.captions) == 1, pipeline)
+            await room.speak()
+            await settle(lambda: mt.pending, pipeline)
+            if busy:
+                client = await pipeline.roster.add(switched, "student", lang)
+                await pipeline.captions.replay_history(client, 0)
+                if action == "switch_before_congestion":
+                    await lesson.set_lang(client, target)
+                await room.speak()
+                if action == "switch_during_congestion":
+                    await lesson.set_lang(client, target)
+            else:
+                await lesson.set_lang(client, target)
+                await lesson.leave(client)
+            await room.control("end")
+            if not busy:
+                client = await pipeline.roster.add(switched, "student", target)
+                await pipeline.captions.replay_history(client, 0)
+
+            last = 3 if busy else 2
+            for _ in range(2 * (last - 1)):
+                await settle(lambda: mt.pending, pipeline)
+                mt.complete()
+            await settle(lambda: mt.pending, pipeline)
+            await room.control("end")
+            mt.complete()
+            await settle(lambda: len(switched.captions) == last, pipeline)
+            await asyncio.shield(lesson._recording_task)
+            await room.control("start")
+            if lesson.state != "live":
+                return Violation("switch_restart", room.trace, [["live"]], [[lesson.state]])
+            captions = original.captions + switched.captions
+            expected = [[seq, lang] for seq in range(1, last + 1)]
+            expected.extend([seq, target] for seq in range(2, last + 1))
+            expected.append([1, target])
+            delivered = [[seq, code] for seq, _, code, _ in captions]
+            if delivered != expected:
+                return Violation("ending_delivery", room.trace, expected, delivered)
+            return check_ending_record(room, captions)
         finally:
             await room.close()
 
@@ -478,20 +553,32 @@ async def ending_case(parent, action, lang):
 def mutation_check(parent):
     mutations = {
         "forget_rejoin_during_save": (
-            "while self._history_refreshes:",
-            "if self._history_refreshes:",
+            "while self._collect_recorded_switches():",
+            "if self._collect_recorded_switches():",
             "ending",
             "ending_translations",
         ),
         "forget_switch_on_rejoin": (
-            "through = self._switch_through.get(client.lang, 0)",
-            "through = 0",
+            "yield from self._replays.items()",
+            "pass",
+            "ending",
+            "ending_translations",
+        ),
+        "forget_active_replay": (
+            "yield client_id, (utterance,)",
+            "pass",
+            "ending",
+            "ending_translations",
+        ),
+        "forget_busy_switch": (
+            "if before_end:",
+            "if before_end and self._mt_queue.qsize() < self._limits.mt_replay_watermark:",
             "ending",
             "ending_translations",
         ),
         "skip_recorded_switch": (
-            "await self.pipeline.captions.finish_recorded_switches(self._recorder.is_recorded)",
-            "pass",
+            "async with self.pipeline.captions.finish_recorded_switches(self._recorder.is_recorded):",
+            "if True:",
             "ending",
             "ending_translations",
         ),
@@ -548,6 +635,8 @@ def mutation_check(parent):
                 "skip_publication_rollback": "recording_files.py",
                 "forget_switch_on_rejoin": "caption_delivery.py",
                 "forget_rejoin_during_save": "caption_delivery.py",
+                "forget_active_replay": "caption_delivery.py",
+                "forget_busy_switch": "caption_delivery.py",
             }
             product = scratch / "server" / module.get(name, "lesson.py")
             source = product.read_text(encoding="utf-8")
@@ -578,6 +667,12 @@ async def explore(parent):
         )
         for action, lang in itertools.product(actions, ("en", "zh")):
             result = await asyncio.wait_for(ending_case(parent, action, lang), 10)
+            counts["ending"] += 1
+            if result:
+                failures.append(asdict(result))
+        live_actions = ("rejoin_during_live", "switch_before_congestion", "switch_during_congestion")
+        for action, lang in itertools.product(live_actions, ("en", "zh")):
+            result = await asyncio.wait_for(live_switch_case(parent, action, lang), 10)
             counts["ending"] += 1
             if result:
                 failures.append(asdict(result))
