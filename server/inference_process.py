@@ -120,6 +120,7 @@ class _Generation:
     request: asyncio.Task[_Reply] | None = None
     cleanup: asyncio.Task[None] | None = None
     startup_expired: bool = False
+    explicit_warmup: bool = False
 
 
 class ProcessInferenceRunner:
@@ -207,9 +208,9 @@ class ProcessInferenceRunner:
             self._retire(generation)
             return InferenceFailed(error)
 
-    async def _join_recovery(self) -> InferenceFailed | None:
+    async def _join_preparation(self) -> InferenceFailed | None:
         generation = self._generation
-        if not self._repreparing or generation is None:
+        if generation is None or not (self._repreparing or generation.explicit_warmup):
             return None
         startup = generation.startup
         if startup is None or startup.done():
@@ -296,7 +297,7 @@ class ProcessInferenceRunner:
             method, args = self._operation(operation)
             async with deadline:
                 if timeout is None or timeout > 0:
-                    failure = await self._join_recovery()
+                    failure = await self._join_preparation()
                     if failure is not None:
                         return failure
                 if timeout is not None:
@@ -304,6 +305,8 @@ class ProcessInferenceRunner:
                 async with self._gate:
                     generation, recovery_started = await self._get_generation()
                     assert generation.startup is not None
+                    if method == "warmup":
+                        generation.explicit_warmup = True
                     expires = deadline.when()
                     remaining = None
                     if recovery_started is not None and expires is not None and expires > recovery_started:
