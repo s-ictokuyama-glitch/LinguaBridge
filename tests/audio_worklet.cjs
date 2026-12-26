@@ -226,6 +226,51 @@ for (const rate of [16000, 48000]) {
   });
 }
 
+for (const rate of [16000, 44100, 48000]) {
+  const tone = (hz) => Float32Array.from({ length: rate / 5 }, (_, i) =>
+    Math.round(4096 * Math.sin(2 * Math.PI * hz * i / rate)) / 32768);
+  const a = tone(500);
+  const b = tone(1000);
+  const other = tone(1600);
+
+  function expectMix(channels, reference, start = 0) {
+    const expected = convert(rate, reference, [128]);
+    const mixed = convertChannels(rate, channels, [128], { recycle: true });
+    assert.equal(mixed.length, 3200);
+    const mismatch = mixed.findIndex((sample, i) => i >= start && Math.abs(sample - expected[i]) > 1);
+    assert.equal(mismatch, -1,
+      `${channels.length}ch PCM[${mismatch}] = ${mixed[mismatch]}, expected ${expected[mismatch]}`);
+  }
+
+  test(`${rate} Hz retains opposite-polarity speech under common noise`, () => {
+    const noise = a.map((_, i) => Math.imul(i ^ (i >>> 3), 2654435761) < 0 ? -1 / 64 : 1 / 64);
+    const left = a.map((v, i) => v + noise[i]);
+    const right = a.map((v, i) => -v + noise[i]);
+    expectMix([left, right], a);
+    expectMix([right, left], a.map((v) => -v));
+    expectMix([left, right.map((v) => v / 2)], a.map((v, i) => (3 * v + noise[i]) / 4));
+    expectMix([other, left, right], a.map((v, i) => (other[i] + 2 * v) / 3));
+  });
+
+  test(`${rate} Hz preserves sustained reverse polarity with a louder common signal`, () => {
+    const left = a.map((v, i) => v + other[i] / 2);
+    const right = a.map((v, i) => -v + other[i] / 2);
+    expectMix([left, right], a, 1600);
+  });
+
+  test(`${rate} Hz retains both distinct voices when a mic carries their inverted sum`, () => {
+    const inverted = a.map((v, i) => -v - b[i]);
+    const both = inverted.map((v) => -2 * v / 3);
+    expectMix([a, b, inverted], both);
+    expectMix([b, inverted, a], both);
+    expectMix([inverted, a, b], both.map((v) => -v));
+    expectMix([a, b, inverted.map((v) => v * 0.9)], inverted.map((v) => -1.9 * v / 3));
+    expectMix([other, a, inverted, b], inverted.map((v, i) => (other[i] - 2 * v) / 4));
+    expectMix([inverted, a, other, b], inverted.map((v, i) => (other[i] + 2 * v) / 4));
+    expectMix([a, b, other], a.map((v, i) => (v + b[i] + other[i]) / 3));
+  });
+}
+
 test("ordinary stereo keeps both voices and silence", () => {
   const rate = 48000;
   const left = Float32Array.from({ length: rate }, (_, i) =>
@@ -238,6 +283,7 @@ test("ordinary stereo keeps both voices and silence", () => {
 
 test("process() performs zero Float32Array/ArrayBuffer allocations in steady state with recycling", () => {
   let float32Allocations = 0;
+  let float64Allocations = 0;
   let arrayBufferAllocations = 0;
   let tracking = false;
   const transfers = [];
@@ -254,6 +300,12 @@ test("process() performs zero Float32Array/ArrayBuffer allocations in steady sta
       if (tracking) arrayBufferAllocations++;
     }
   }
+  class TrackedFloat64Array extends Float64Array {
+    constructor(...args) {
+      super(...args);
+      if (tracking) float64Allocations++;
+    }
+  }
 
   const { processor, getPostedCount } = instantiate(48000, {
     recycle: true,
@@ -261,6 +313,7 @@ test("process() performs zero Float32Array/ArrayBuffer allocations in steady sta
     trackTransfers: transfers,
     extraGlobals: {
       Float32Array: TrackedFloat32Array,
+      Float64Array: TrackedFloat64Array,
       ArrayBuffer: TrackedArrayBuffer,
     },
   });
@@ -269,7 +322,9 @@ test("process() performs zero Float32Array/ArrayBuffer allocations in steady sta
   for (let i = 0; i < 128; i++) block[i] = 0.3 * Math.sin(2 * Math.PI * 440 * i / 48000);
   const inputs = [[block]];
   const inverted = block.map((sample) => -sample);
-  const layouts = [inputs, [[block, inverted]], [[block, new Float32Array(128), inverted]]];
+  const other = block.map((_, i) => 0.3 * Math.sin(2 * Math.PI * 1000 * i / 48000));
+  const layouts = [inputs, [[block, inverted]], [[block, new Float32Array(128), inverted]],
+    [[block, other, inverted.map((v, i) => v - other[i])]]];
 
   // Warm up 10 chunks, then track 400 steady-state quanta (>10 chunks)
   for (let q = 0; q < 400; q++) processor.process(inputs);
@@ -282,6 +337,7 @@ test("process() performs zero Float32Array/ArrayBuffer allocations in steady sta
 
   assert.ok(getPostedCount() - chunksBefore >= 10, "expected >=10 chunks during tracked window");
   assert.equal(float32Allocations, 0, "process() must not allocate Float32Array");
+  assert.equal(float64Allocations, 0, "process() must not allocate Float64Array");
   assert.equal(arrayBufferAllocations, 0, "process() must recycle ArrayBuffers without allocation");
   for (const entry of transfers) {
     assert.ok(Array.isArray(entry.transfer) && entry.transfer.length === 1);
