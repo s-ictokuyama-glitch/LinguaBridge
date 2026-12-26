@@ -240,7 +240,7 @@ from scripts.performance_evidence import (  # noqa: E402
     recheck_performance_run_state,
     require_qualified_producer_bootstrap,
 )
-from server.config import AppConfig, load_config  # noqa: E402
+from server.config import AppConfig, ServerConfig, load_config  # noqa: E402
 from server.ws_protocol import (  # noqa: E402
     AsrFinal,
     Caption,
@@ -1134,6 +1134,22 @@ async def _drive(
 # ---- サーバー起動 ----
 
 
+def isolated_replay_config(source: AppConfig, port: int, runtime: Path) -> AppConfig:
+    """HTTP だけで試験し、授業用の証明書・秘密鍵・記録に触れない。"""
+    config = source.model_copy(deep=True)
+    # 証跡が空の証明書ディレクトリだけを監視できるよう、ログや記録と分ける。
+    certs = runtime / "certs"
+    certs.mkdir()
+    config.server = ServerConfig(
+        advertise_ip=source.server.advertise_ip,
+        http_port=port,
+        cert_dir=str(certs),
+        auto_cert=False,
+    )
+    config.recording.out_dir = str(runtime / "sessions")
+    return config
+
+
 def write_config(
     engine: str,
     port: int,
@@ -1152,8 +1168,8 @@ def write_config(
     """
     if base_config is None:
         base_config = load_config(ROOT / "config.yaml")
-    base = base_config.model_dump()
-    base["server"]["http_port"] = port
+    runtime = Path(tempfile.mkdtemp(prefix="replay-", dir=dest))
+    base = isolated_replay_config(base_config, port, runtime).model_dump()
     base["mt"]["engine"] = engine
     if asr_engine:
         base["asr"]["engine"] = asr_engine

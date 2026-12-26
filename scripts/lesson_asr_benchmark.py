@@ -13,6 +13,7 @@ import socket
 import statistics
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from contextlib import ExitStack
 from dataclasses import asdict
@@ -146,13 +147,15 @@ def load_profile(path: Path, stack: ExitStack):
 def serve(profile: Path, port: int) -> None:
     import uvicorn
 
+    from scripts.replay_client import isolated_replay_config
     from server.main import create_app
     from server.publication import Publication
 
     logging.basicConfig(level=logging.INFO)
     with ExitStack() as stack:
-        config, engine = load_profile(profile, stack)
-        config.server.http_port = port
+        source, engine = load_profile(profile, stack)
+        runtime = stack.enter_context(tempfile.TemporaryDirectory(prefix="lesson-asr-"))
+        config = isolated_replay_config(source, port, Path(runtime))
         config.mt.cache_size = 0
         config.recording.default_on = False
         publication = Publication(config.server)
