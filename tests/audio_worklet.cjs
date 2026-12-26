@@ -170,6 +170,25 @@ test("multi-channel mixdown averages all channels so ch1-only stereo audio is ne
     `dual-mono RMS ${dualMonoRms} should match mono RMS ${monoRms}`);
 });
 
+for (const frequency of [12000, 18000]) {
+  test(`a loud ${frequency} Hz component cannot set the polarity of stereo speech`, () => {
+    const rate = 48000;
+    const voice = Float32Array.from({ length: rate / 5 }, (_, i) =>
+      0.125 * Math.sin(2 * Math.PI * 375 * i / rate));
+    const expected = convert(rate, voice, [128]);
+    for (const gain of [0.75, 1 / 32]) {
+      const high = voice.map((_, i) => gain * Math.sin(2 * Math.PI * frequency * i / rate));
+      const left = voice.map((v, i) => v + high[i]);
+      for (const sign of [1, -1]) {
+        const right = voice.map((v, i) => sign * (v - high[i]));
+        const mixed = convertChannels(rate, [left, right], [128]);
+        assert.equal(mixed.length, 3200);
+        assert.equal(mixed.findIndex((v, i) => Math.abs(v - expected[i]) > 1), -1);
+      }
+    }
+  });
+}
+
 for (const gain of [-1, -0.98]) {
   test(`opposite-polarity stereo preserves speech with right gain ${gain}`, () => {
     const rate = 48000;
