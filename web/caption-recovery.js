@@ -4,6 +4,7 @@ class CaptionRecovery {
   #lastSeq = 0;
   #expiredThrough = 0;
   #captions = [];
+  #savedTranslations = new Map();
 
   get lastSeq() {
     return this.#lastSeq;
@@ -21,6 +22,7 @@ class CaptionRecovery {
     this.#lastSeq = 0;
     this.#expiredThrough = 0;
     this.#captions = [];
+    this.#savedTranslations.clear();
   }
 
   applyHistoryFloor(historyFrom) {
@@ -32,12 +34,16 @@ class CaptionRecovery {
     }
   }
 
+  forLanguage(caption, lang) {
+    if (caption.lang === lang) return caption;
+    return this.#savedTranslations.get(lang)?.get(caption.seq);
+  }
+
   resumeAfter(selectedLang) {
-    // 通し番号が揃っていても、別言語のカードと原文代替は翻訳を取り直す。
     let seq = this.#expiredThrough;
     for (let i = this.#insertionIndex(seq + 1); i < this.#captions.length; i++) {
-      const card = this.#captions[i];
-      if (card.seq !== seq + 1 || card.lang !== selectedLang || card.untranslated) break;
+      const card = this.forLanguage(this.#captions[i], selectedLang);
+      if (!card || card.seq !== seq + 1 || card.untranslated) break;
       seq = card.seq;
     }
     return seq;
@@ -49,8 +55,12 @@ class CaptionRecovery {
     const index = this.#insertionIndex(caption.seq);
     const existing = this.#captions[index];
     if (existing?.seq === caption.seq) {
-      if (existing.lang === caption.lang && (!existing.untranslated || caption.untranslated)) {
-        return null;
+      const current = this.forLanguage(existing, selectedLang);
+      if (current && (!current.untranslated || caption.untranslated)) return null;
+      // 再送範囲を過ぎても言語を戻せるよう、置き換える前の訳だけを退避する。
+      if (!existing.untranslated) {
+        if (!this.#savedTranslations.has(existing.lang)) this.#savedTranslations.set(existing.lang, new Map());
+        this.#savedTranslations.get(existing.lang).set(existing.seq, existing);
       }
       this.#captions[index] = {
         ...existing,

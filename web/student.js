@@ -931,10 +931,8 @@ function flushCaptionRender(options = {}) {
   const tailRef = tailProgressEl && tailProgressEl.parentNode === el.cards ? tailProgressEl : null;
   let pendingBatch = [];
   for (const caption of visible) {
-    // 選択を戻せるよう受信記録は残し、新しい訳の到着までは原文を表示する。
-    const msg = caption.lang === state.lang
-      ? caption
-      : { ...caption, lang: state.lang, text: caption.ja, untranslated: true };
+    const msg = state.captionRecovery.forLanguage(caption, state.lang)
+      ?? { ...caption, lang: state.lang, text: caption.ja, untranslated: true };
     const existing = state.renderedCards.get(msg.seq);
     if (existing) {
       if (pendingBatch.length > 0) {
