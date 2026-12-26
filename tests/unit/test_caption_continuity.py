@@ -3,6 +3,7 @@
 import asyncio
 import time
 from contextlib import asynccontextmanager
+from functools import partial
 
 import pytest
 
@@ -52,6 +53,8 @@ class GatedMT:
         self.calls = []
 
     async def run(self, operation, *, timeout):
+        if not isinstance(operation, partial):
+            return InferenceSucceeded(operation(), 1)
         lang = operation.args[1]
         self.calls.append(lang)
         if lang == self.hold:
@@ -152,5 +155,34 @@ def test_live_failure_is_reported_once_and_new_connection_can_retry(switch):
         assert next(m for m in socket.sent if m["type"] == "caption")["untranslated"]
         assert captions(retry) == [(1, lang)]
         assert not next(m for m in retry.sent if m["type"] == "caption")["untranslated"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("refresh", [False, True])
+def test_new_lesson_does_not_wait_for_previous_history_or_report_its_timeout(refresh):
+    async def scenario():
+        runner = GatedMT(hold="zh", fail="zh")
+        async with classroom(runner=runner) as (delivery, roster, lesson):
+            teacher = RecordingSocket()
+            await roster.add(teacher, "teacher")
+            append(delivery, 1)
+            if refresh:
+                client, socket = await join(lesson, "en")
+                delivery.set_language(client, "zh")
+            else:
+                client, socket = await join(lesson, "zh", last_seq=0)
+            await asyncio.wait_for(runner.started.wait(), 2)
+            delivery.reset_lesson()
+            delivery.set_language(client, "en")
+            await delivery.publish(append(delivery, 2), closed_at=time.monotonic())
+            try:
+                await delivery.drain_live(timeout=1)
+            finally:
+                runner.release.set()
+
+        assert captions(socket) == [(1, "en")]
+        assert not [m for m in teacher.sent if m.get("code") == "mt_timeout"]
+        assert next(m for m in socket.sent if m["type"] == "caption")["ja"] == "説明2です。"
 
     asyncio.run(scenario())
