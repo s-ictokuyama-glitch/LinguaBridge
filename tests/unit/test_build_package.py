@@ -355,6 +355,44 @@ def test_nllb_active_selects_dependencies(tmp_path):
     assert {m.spec.name for m in selected.models} == {HAAS_PACKAGE_NAME, "nllb", "nllb-tokenizer"}
 
 
+@pytest.mark.parametrize(("settings", "skip", "valid"), [
+    ({}, None, True),
+    ({"asr": {"engine": "sherpa"}, "mt": {"engine": "nllb"}}, "haas-ja-onecompression", True),
+    ({"asr": {"engine": "faster-whisper"}}, "haas-ja-onecompression", True),
+    ({"asr": {"engine": "fake"}}, None, False),
+    ({"mt": {"engine": "fake"}}, None, False),
+    ({"vad": {"engine": "energy"}}, None, False),
+    ({"models": {"dir": "../outside"}}, None, False),
+    ({"mt": {"hy_mt2": {"gguf_path": "../outside/model.gguf"}}}, None, False),
+    ({}, "haas-ja-onecompression", False),
+    ({"mt": {"engine": "nllb"}}, "nllb-tokenizer", False),
+])
+def test_distribution_smoke_requires_selected_bundled_models(tmp_path, monkeypatch, settings, skip, valid):
+    from scripts import qa_package_smoke as smoke
+
+    app = tmp_path / "app"
+    for relative in ("python/python.exe", "server/main.py"):
+        target = app / relative
+        target.parent.mkdir(parents=True)
+        target.touch()
+    config = {"models": {"dir": "models/"}, **settings}
+    (app / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    models = app / config["models"]["dir"]
+    populate(models, skip=skip)
+    (models / "faster-whisper-small" / "config.json").write_text("{}", encoding="utf-8")
+
+    class ServerStarted(Exception):
+        pass
+
+    def launch(*args, **kwargs):
+        raise ServerStarted("配布物のサーバーを起動")
+
+    monkeypatch.setattr(smoke, "_advertise_ip", lambda: "127.0.0.1")
+    monkeypatch.setattr(smoke.subprocess, "Popen", launch)
+    with pytest.raises(ServerStarted if valid else BuildError):
+        smoke.run_smoke(package_dir=tmp_path, stage_current=False, models_dir=None, wav_path=tmp_path / "test.wav")
+
+
 @pytest.mark.parametrize("text", [
     "asr: {engine: fake}", "mt: {engine: fake}",
     "mt: {hy_mt2: {gguf_path: C:/outside.gguf}}",
