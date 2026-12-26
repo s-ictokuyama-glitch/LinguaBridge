@@ -535,11 +535,12 @@ def test_forced_split_without_a_breath_still_respects_the_limit():
     assert sum(np.count_nonzero(s.pcm == 1000) for s in segments) == 5 * SAMPLE_RATE
 
 
-@pytest.mark.parametrize("tail_s", [0.1, 0.2])
-def test_flush_keeps_short_continuation_after_forced_split_without_carry(tail_s: float):
-    seg = VoiceSegmenter(EnergyVAD(threshold=300), max_utterance_s=1, start_speech_ms=300)
+@pytest.mark.parametrize("tail_s,tail_value", [(0.1, 3000), (0.2, 3000), (0.1, 250), (0.5, 250)])
+def test_flush_keeps_continuation_after_forced_split_without_carry(tail_s: float, tail_value: int):
+    vad = EnergyVAD(threshold=300, continue_threshold=200)
+    seg = VoiceSegmenter(vad, max_utterance_s=1, start_speech_ms=300)
     first_pcm = np.concatenate([speech_pcm(2000, 0.9), speech_pcm(1000, 0.1)])
-    tail_pcm = speech_pcm(3000, tail_s)
+    tail_pcm = speech_pcm(tail_value, tail_s)
 
     first, = feed_all(seg, first_pcm)
     assert first.forced
