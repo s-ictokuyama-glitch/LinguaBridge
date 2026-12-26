@@ -284,6 +284,12 @@ for (const rate of [16000, 44100, 48000]) {
     expectMix([a, b, inverseA, inverseB], both);
     expectMix([a, inverseA, inverseA], a);
   });
+
+  test(`${rate} Hz the weaker voice survives even when the inverted sum has smaller peaks`, () => {
+    const weak = tone(1500).map((v) => v / 4);
+    const inverted = a.map((v, i) => -v - weak[i]);
+    expectMix([a, weak, inverted], inverted.map((v) => -2 * v / 3), 1600);
+  });
 }
 
 for (const rate of [16000, 44100, 48000, 88200, 96000]) {
