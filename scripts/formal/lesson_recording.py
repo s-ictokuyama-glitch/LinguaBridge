@@ -587,6 +587,22 @@ async def publication_switch_case(parent, action, lang):
                 mt.complete()
                 if lesson.state != "live":
                     return Violation("ordinary_replay_blocked_start", room.trace, [["live"]], [[lesson.state]])
+            elif action == "two_switches":
+                await settle(lambda: mt.pending, pipeline)
+                peer = await pipeline.roster.add(Student(), "student", lang)
+                await lesson.set_lang(peer, target)
+                await lesson.leave(peer)
+                await lesson.leave(client)
+                first = await pipeline.roster.add(Student(), "student", target)
+                await pipeline.captions.replay_history(first, 0)
+                second = await pipeline.roster.add(socket, "student", target)
+                await pipeline.captions.replay_history(second, 0)
+                await lesson.set_lang(first, lang)
+                if await lesson.control("end") is not None:
+                    return Violation("second_switch_lost", room.trace, [["pending"]], [["saved"]])
+                mt.complete()
+                await settle(lambda: len(socket.captions) == 2, pipeline)
+                await asyncio.shield(lesson._recording_task)
             else:
                 await settle(lambda: mt.pending, pipeline)
                 await lesson.leave(client)
@@ -633,9 +649,15 @@ def mutation_check(parent):
     mutations = {
         "keep_cancelled_switch": (
             "client.switch_seqs.update(u.seq for u in utterances)",
-            "for u in utterances:\n                u.interrupted_switches.add(lang)",
+            "for u in utterances:\n                u.interrupted_switches[lang] += 1",
             "ending",
             "ordinary_replay_blocked_start",
+        ),
+        "merge_interrupted_switches": (
+            "utterance.interrupted_switches[client.lang] += 1",
+            "utterance.interrupted_switches[client.lang] = 1",
+            "ending",
+            "second_switch_lost",
         ),
         "accept_stale_snapshot": (
             "if self._recording_revision == revision:",
@@ -729,6 +751,7 @@ def mutation_check(parent):
             shutil.copytree(args.source_root / "server", scratch / "server", ignore=shutil.ignore_patterns("__pycache__"))
             module = {
                 "keep_cancelled_switch": "caption_delivery.py",
+                "merge_interrupted_switches": "caption_delivery.py",
                 "skip_late_append": "recorder.py",
                 "skip_publication_rollback": "recording_files.py",
                 "forget_switch_on_rejoin": "caption_delivery.py",
@@ -774,7 +797,7 @@ async def explore(parent):
             counts["ending"] += 1
             if result:
                 failures.append(asdict(result))
-        publication_actions = ("reverted", "write_first", "translation_first", "second_rejoin")
+        publication_actions = ("reverted", "write_first", "translation_first", "second_rejoin", "two_switches")
         for action, lang in itertools.product(publication_actions, ("en", "zh")):
             result = await asyncio.wait_for(publication_switch_case(parent, action, lang), 10)
             counts["ending"] += 1
