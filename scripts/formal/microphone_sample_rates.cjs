@@ -80,16 +80,22 @@ function expectedSample(k, rate) {
 }
 
 function samplesForPacket(number, rate) {
-  // Linear interpolation needs the sample on the right of the last output position.
+  if (rate === TARGET) return number * PACKET;
+  // Only the FIR and linear interpolation need the sample to the right.
   return Math.floor((number * PACKET - 1) * rate / TARGET) + 2;
 }
 
-async function checkCase(root, rate, first, second) {
+function packetCount(samples, rate) {
+  const available = rate === TARGET ? samples : Math.ceil((samples - 1) * TARGET / rate);
+  return Math.floor(available / PACKET);
+}
+
+async function checkCase(root, rate, first, second, invertedStereo) {
   let received = 0;
   let consumed = 0;
   let violation;
   function fail(property, expected, actual, outputSample) {
-    violation ??= { property, rate, offsets: [first, second], inputSamples: consumed,
+    violation ??= { property, rate, invertedStereo, offsets: [first, second], inputSamples: consumed,
       outputSample, expected, actual };
   }
   const teacher = await page(root, (bytes) => {
@@ -115,9 +121,8 @@ async function checkCase(root, rate, first, second) {
     while (consumed < end && !violation) {
       const start = consumed;
       consumed = Math.min(end, start + 128);
-      teacher.pump(consumed - start, (i) => microphone(start + i));
-      const available = Math.ceil((consumed - 1) * TARGET / rate);
-      const due = Math.floor(available / PACKET);
+      teacher.pump(consumed - start, (i) => microphone(start + i), invertedStereo);
+      const due = packetCount(consumed, rate);
       if (received !== due) fail("packet_count", due, received, Math.min(due, received) * PACKET);
     }
   }
@@ -132,12 +137,14 @@ async function bounded(root, only) {
     for (const first of OFFSETS) {
       for (const second of OFFSETS) {
         if (only && (rate !== only[0] || first !== only[1] || second !== only[2])) continue;
-        const violation = await checkCase(root, rate, first, second);
-        if (violation) {
-          failed++;
-          firstViolation ??= violation;
+        for (const invertedStereo of [false, true]) {
+          const violation = await checkCase(root, rate, first, second, invertedStereo);
+          if (violation) {
+            failed++;
+            firstViolation ??= violation;
+          }
+          cases++;
         }
-        cases++;
       }
     }
   }
@@ -167,7 +174,7 @@ async function capture(request) {
       const second = Math.floor(i / rate);
       return second % 5 < 4 ? (1001.25 + Math.floor(second / 5)) / 32767 : 0;
     });
-    const expected = Math.floor(Math.ceil((length - 1) * TARGET / rate) / PACKET);
+    const expected = packetCount(length, rate);
     if (expected !== packets) firstViolation ??= { property: "packet_count", expected, actual: packets };
     return { status: firstViolation ? "FAIL" : "PASS", rate, inputSamples: length, packets, firstViolation };
   } finally {
