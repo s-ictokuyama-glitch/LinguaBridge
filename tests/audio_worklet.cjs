@@ -206,6 +206,26 @@ for (const rate of [16000, 44100, 48000]) {
   });
 }
 
+for (const rate of [16000, 48000]) {
+  test(`${rate} Hz preserves a voice when the inverted channel carries the sum of two mics`, () => {
+    const voice = Float32Array.from({ length: rate / 5 }, (_, i) =>
+      0.29 * Math.sin(2 * Math.PI * 523 * i / rate));
+    const inverted = voice.map((x) => -2 * x);
+    const other = voice.map((_, i) => 0.19 * Math.sin(2 * Math.PI * 880 * i / rate));
+    for (const [channels, reference] of [
+      [[voice, voice, inverted], voice.map((x) => 4 * x / 3)],
+      [[inverted, voice, voice], voice.map((x) => -4 * x / 3)],
+      [[other, voice, inverted, voice], voice.map((x, i) => x + other[i] / 4)],
+    ]) {
+      const expected = convert(rate, reference, [128]);
+      const mixed = convertChannels(rate, channels, [128], { recycle: true });
+      assert.equal(mixed.length, 3200);
+      assert.ok(mixed.every((sample, i) => Math.abs(sample - expected[i]) <= 1),
+        `${channels.length} channels: RMS ${rms(mixed)}, expected ${rms(expected)}`);
+    }
+  });
+}
+
 test("ordinary stereo keeps both voices and silence", () => {
   const rate = 48000;
   const left = Float32Array.from({ length: rate }, (_, i) =>
