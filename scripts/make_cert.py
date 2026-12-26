@@ -16,11 +16,9 @@ import datetime
 import ipaddress
 import hashlib
 import json
-import os
 import socket
 import sys
 import tempfile
-import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,10 +26,13 @@ sys.path.insert(0, str(ROOT))
 
 from server.config import ServerConfig, add_layer_arguments, config_cli_args, load_config  # noqa: E402
 from server.certificates import (  # noqa: E402
+    backup_certificate_pair,
     certificate_ready,
     inspect_certificate,
     print_certificate_report,
+    read_certificate_pair,
     sanitize_local_hostname,
+    write_certificate_pair,
 )
 from server.launch_commands import launch_commands  # noqa: E402
 from server.publication import Publication  # noqa: E402
@@ -62,7 +63,9 @@ def build_san(ip: str) -> list:
     return names
 
 
-def generate(cert_path: Path, key_path: Path, *, ip: str | None = None) -> None:
+def generate(
+    cert_path: Path, key_path: Path, *, ip: str | None = None, sources: tuple[Path, Path] | None = None
+) -> None:
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -83,40 +86,18 @@ def generate(cert_path: Path, key_path: Path, *, ip: str | None = None) -> None:
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
         .sign(key, hashes.SHA256())
     )
-    cert_path.parent.mkdir(parents=True, exist_ok=True)
-    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    key_path.write_bytes(
-        key.private_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PrivateFormat.TraditionalOpenSSL,
-            encryption_algorithm=serialization.NoEncryption(),
-        )
+    key_bytes = key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    write_certificate_pair(
+        (cert_path, key_path), [cert.public_bytes(serialization.Encoding.PEM), key_bytes], sources=sources
     )
 
 
-def _read_pair(paths: tuple[Path, Path]) -> list[bytes | None]:
-    values: list[bytes | None] = []
-    for path in paths:
-        try:
-            values.append(path.read_bytes())
-        except FileNotFoundError:
-            values.append(None)
-    return values
-
-
 def _backup_pair(paths: tuple[Path, Path], values: list[bytes | None]) -> Path:
-    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    backup = paths[0].parent / "backups" / f"{stamp}-{uuid.uuid4().hex[:8]}"
-    backup.mkdir(parents=True, mode=0o700)
-    entries = []
-    for name, path, value in zip(("cert.pem", "key.pem"), paths, values):
-        if value is not None:
-            (backup / name).write_bytes(value)
-            (backup / name).chmod(0o600)
-        entries.append({"target": str(path.resolve()),
-                        "sha256": hashlib.sha256(value).hexdigest() if value is not None else None})
-    # 最後に書く。manifest のない途中の退避は復元操作で受け付けない。
-    (backup / "manifest.json").write_text(json.dumps(entries), encoding="utf-8")
+    backup = backup_certificate_pair(paths, values)
     print(f"旧証明書・鍵の退避先: {backup}")
     print(f'復元: 同じ --config と --advertise-ip に --restore "{backup}" を指定')
     return backup
@@ -126,31 +107,12 @@ def _restore_values(backup: Path, paths: tuple[Path, Path]) -> list[bytes | None
     entries = json.loads((backup / "manifest.json").read_text(encoding="utf-8"))
     if not isinstance(entries, list) or len(entries) != 2:
         raise ValueError("退避した一組の記録が不正です")
-    values = _read_pair((backup / "cert.pem", backup / "key.pem"))
+    values = read_certificate_pair((backup / "cert.pem", backup / "key.pem"))
     for entry, path, value in zip(entries, paths, values):
         digest = hashlib.sha256(value).hexdigest() if value is not None else None
         if not isinstance(entry, dict) or "sha256" not in entry or entry.get("target") != str(path.resolve()) or entry["sha256"] != digest:
             raise ValueError("退避した一組の内容または復元先が一致しません")
     return values
-
-
-def _write_pair(paths: tuple[Path, Path], values: list[bytes | None]) -> None:
-    for path, value in zip(paths, values):
-        if value is None:
-            path.unlink(missing_ok=True)
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, filename = tempfile.mkstemp(prefix=".certificate-", dir=path.parent)
-        temporary = Path(filename)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(value)
-                stream.flush()
-                os.fsync(stream.fileno())
-            temporary.chmod(0o600)
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
 
 
 def replace_pair(cert_path: Path, key_path: Path, *, ip: str, restore: Path | None) -> None:
@@ -163,23 +125,25 @@ def replace_pair(cert_path: Path, key_path: Path, *, ip: str, restore: Path | No
     with lock.open("x"):
         pass
     try:
-        original = _read_pair(paths)
+        original = read_certificate_pair(paths)
+        sources = None
         if restore is not None:
             replacement = _restore_values(restore, paths)
+            sources = (restore / "cert.pem", restore / "key.pem")
         else:
             with tempfile.TemporaryDirectory(prefix=".certificate-", dir=cert_path.parent) as directory:
                 staging = Path(directory)
-                generate(staging / "cert.pem", staging / "key.pem", ip=ip)
+                generate(staging / "cert.pem", staging / "key.pem", ip=ip, sources=paths)
                 if not certificate_ready(inspect_certificate(ServerConfig(cert_dir=str(staging)), ip)):
                     raise ValueError("生成した証明書の検証に失敗しました。旧ファイルは変更していません")
-                replacement = _read_pair((staging / "cert.pem", staging / "key.pem"))
+                replacement = read_certificate_pair((staging / "cert.pem", staging / "key.pem"))
         backup = _backup_pair(paths, original)
         _restore_values(backup, paths)  # 退避した一組を読めることを確かめてから置換する。
         try:
-            _write_pair(paths, replacement)
+            write_certificate_pair(paths, replacement, sources=sources)
         except BaseException:
             try:
-                _write_pair(paths, original)
+                write_certificate_pair(paths, original, sources=(backup / "cert.pem", backup / "key.pem"))
             except OSError as exc:
                 raise OSError(f"自動復元できません。サーバーを停止したまま --restore \"{backup}\" を実行してください") from exc
             raise

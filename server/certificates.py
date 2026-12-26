@@ -9,7 +9,7 @@ import os
 import re
 import socket
 import ssl
-import tempfile
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -144,7 +144,7 @@ def certificate_warning(
     return None
 
 
-def _read_existing_pair(paths: tuple[Path, Path]) -> list[bytes | None]:
+def read_certificate_pair(paths: tuple[Path, Path]) -> list[bytes | None]:
     values: list[bytes | None] = []
     for path in paths:
         try:
@@ -154,18 +154,13 @@ def _read_existing_pair(paths: tuple[Path, Path]) -> list[bytes | None]:
     return values
 
 
-def _backup_existing_pair(paths: tuple[Path, Path], values: list[bytes | None]) -> Path | None:
-    if all(value is None for value in values):
-        return None
+def backup_certificate_pair(paths: tuple[Path, Path], values: list[bytes | None]) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup = paths[0].parent / "backups" / f"{stamp}-{uuid.uuid4().hex[:8]}"
     backup.mkdir(parents=True, mode=0o700)
+    write_certificate_pair((backup / "cert.pem", backup / "key.pem"), values, sources=paths)
     entries = []
-    for name, path, value in zip(("cert.pem", "key.pem"), paths, values):
-        if value is not None:
-            target = backup / name
-            target.write_bytes(value)
-            target.chmod(0o600)
+    for path, value in zip(paths, values):
         entries.append({
             "target": str(path.resolve()),
             "sha256": hashlib.sha256(value).hexdigest() if value is not None else None,
@@ -174,23 +169,38 @@ def _backup_existing_pair(paths: tuple[Path, Path], values: list[bytes | None]) 
     return backup
 
 
-def _atomic_write_pair(paths: tuple[Path, Path], values: list[bytes | None]) -> None:
-    for path, value in zip(paths, values):
+def write_certificate_pair(
+    paths: tuple[Path, Path],
+    values: list[bytes | None],
+    *,
+    sources: tuple[Path, Path] | None = None,
+) -> None:
+    """更新時は現用ファイル、退避時や消えた鍵の復元時はコピー元の権限で作成する。"""
+    for path, value, source in zip(paths, values, sources or paths):
         if value is None:
             path.unlink(missing_ok=True)
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, filename = tempfile.mkstemp(prefix=".cert-", dir=path.parent)
-        temporary = Path(filename)
+        temporary = path.parent / f".cert-{uuid.uuid4().hex}"
+        created: list[Path] = []
         try:
-            with os.fdopen(descriptor, "wb") as stream:
+            if sys.platform == "win32":
+                from server.recording_windows import create_protected, supports_file_permissions
+
+                original = path if path.exists() else source
+                if original.exists() and supports_file_permissions(original):
+                    create_protected(original, temporary, created.append)
+            if not created:
+                temporary.touch(mode=0o600, exist_ok=False)
+                created.append(temporary)
+            with temporary.open("wb") as stream:
                 stream.write(value)
                 stream.flush()
                 os.fsync(stream.fileno())
-            temporary.chmod(0o600)
             os.replace(temporary, path)
         finally:
-            temporary.unlink(missing_ok=True)
+            if created:
+                temporary.unlink(missing_ok=True)
 
 
 def ensure_self_signed_certificate(
@@ -240,15 +250,15 @@ def ensure_self_signed_certificate(
     )
 
     paths = (cert_path, key_path)
-    original = _read_existing_pair(paths)
-    backup = _backup_existing_pair(paths, original)
+    original = read_certificate_pair(paths)
+    backup = backup_certificate_pair(paths, original) if any(v is not None for v in original) else None
     try:
-        _atomic_write_pair(paths, [cert_bytes, key_bytes])
+        write_certificate_pair(paths, [cert_bytes, key_bytes])
     except BaseException:
         try:
-            _atomic_write_pair(paths, original)
-        except OSError:
-            pass
+            write_certificate_pair(paths, original)
+        except OSError as exc:
+            raise OSError(f"証明書と鍵を元に戻せません。退避先を確認してください: {backup}") from exc
         raise
 
     updated = inspect_certificate(config, ip, warn_days=warn_days)

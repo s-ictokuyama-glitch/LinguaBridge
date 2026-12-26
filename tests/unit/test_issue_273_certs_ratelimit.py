@@ -114,6 +114,32 @@ def test_certificate_renewal_preserves_individual_key_access(tmp_path, operation
     assert file_access(backup / "key.pem" if check_backup else key) == access
 
 
+def test_renewal_key_install_failure_keeps_previous_pair_and_access(tmp_path, monkeypatch):
+    import os
+
+    config = ServerConfig(cert_dir=str(tmp_path))
+    ensure_self_signed_certificate(config, "192.168.50.10")
+    paths = config.cert_path(), config.key_path()
+    restrict_file(config.key_path())
+    original = [(p.read_bytes(), file_access(p)) for p in paths]
+    replace = os.replace
+    failed = False
+
+    def deny_once(source, target):
+        nonlocal failed
+        if target == config.key_path() and not failed:
+            failed = True
+            raise PermissionError("key unavailable")
+        return replace(source, target)
+
+    monkeypatch.setattr(os, "replace", deny_once)
+    with pytest.raises(PermissionError, match="key unavailable"):
+        ensure_self_signed_certificate(config, "192.168.50.20")
+    assert failed
+    assert [(p.read_bytes(), file_access(p)) for p in paths] == original
+    assert not list(tmp_path.rglob(".cert-*"))
+
+
 def test_inspect_certificate_flags_expiring_soon_and_builds_warning(tmp_path):
     config = ServerConfig(cert_dir=str(tmp_path))
     write_pair(tmp_path, ip="192.168.5.25", days=10, starts=-1)
