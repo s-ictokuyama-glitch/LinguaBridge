@@ -75,6 +75,17 @@ def _text_compression_ratio(text: str) -> float | None:
     return len(utf8) / len(zlib.compress(utf8))
 
 
+def _is_numbered_list(norm: str) -> bool:
+    """同じ文型に毎回異なる数値を入れた列挙は、圧縮率が高くても反復とみなさない。"""
+    numbers = _DIGIT_PATTERN.findall(norm)
+    if len(numbers) < 2 or len(set(numbers)) != len(numbers):
+        return False
+    parts = _DIGIT_PATTERN.split(norm)
+    # 数値と数値の間には、前の文の末尾と次の文の先頭が並ぶ。
+    between = parts[-1] + parts[0]
+    return all(part == between for part in parts[1:-1])
+
+
 def hallucination_reason(result: ASRResult, *, audio_s: float | None = None) -> str | None:
     """破棄すべきなら理由文字列を、配信してよいなら None を返す。"""
     cleaned = sanitize_asr_text(result.text)
@@ -94,7 +105,11 @@ def hallucination_reason(result: ASRResult, *, audio_s: float | None = None) -> 
     if _is_repetition_loop(norm):
         return "repetition_loop"
     text_ratio = _text_compression_ratio(cleaned)
-    if text_ratio is not None and text_ratio > TEXT_COMPRESSION_RATIO_LIMIT:
+    if (
+        text_ratio is not None
+        and text_ratio > TEXT_COMPRESSION_RATIO_LIMIT
+        and not _is_numbered_list(norm)
+    ):
         return f"text_compression_ratio={text_ratio:.2f}"
     if audio_s is not None and audio_s > 0:
         # アラビア数字は発話長に対して文字数が膨らみやすいため除外して文字速度を見る
