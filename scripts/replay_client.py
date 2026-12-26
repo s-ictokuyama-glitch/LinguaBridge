@@ -558,6 +558,8 @@ def _record_teacher_message(msg: ServerMessage, results: Results) -> None:
         results.partials.setdefault(msg.turn_id, []).append(msg.ja)
         results.partial_at.setdefault(msg.turn_id, time.monotonic())
     elif isinstance(msg, AsrFinal):
+        if msg.seq in results.published_seqs:
+            results.errors.append(f"先生の確定発話番号が重複 (seq={msg.seq})")
         if results.first_final_at is None:
             results.first_final_at = time.monotonic()
         results.finals[msg.turn_id] = msg.ja
@@ -746,9 +748,26 @@ def continuous_delivery_summary(results: Results) -> dict[str, dict]:
             "exempt_own_history": sorted(exempt),
             "expected": len(expected),
             "missing_seqs": missing,
+            "unexpected_seqs": sorted(received - results.published_seqs),
             "gaps": len(missing),
         }
     return summary
+
+
+def measurement_errors(results: Results, delivery: dict[str, dict]) -> list[str]:
+    """授業全体で先生の確定発話と各生徒の字幕を照合する。"""
+    errors = results.errors.copy()
+    published = results.published_seqs
+    if not published:
+        errors.append("先生の確定発話が未着")
+    elif min(published) != 1 or max(published) != len(published):
+        errors.append("先生の確定発話番号に欠番がある")
+    for sid, detail in delivery.items():
+        if detail["gaps"]:
+            errors.append(f"生徒 {sid} に字幕が {detail['gaps']} 件未達")
+        if detail["unexpected_seqs"]:
+            errors.append(f"生徒 {sid} が先生の確定発話にない字幕を受信")
+    return errors
 
 
 async def run_student(port: int, code: str, lang: str, results: Results, sid: str) -> None:
@@ -1367,8 +1386,7 @@ def run_engine_test(
     dropped = results.dropped_audio()
     injection_events = injection_event_summary(results)
     continuous_delivery = continuous_delivery_summary(results)
-    # 切断注入下の復元（#35）。注入していない周では student_seqs は埋まるが
-    # 欠落は出ない（切れていないので当然）＝判定に影響しない
+    errors = measurement_errors(results, continuous_delivery)
     restore = restore_gaps(
         results.student_seqs,
         results.student_langs,
@@ -1404,7 +1422,7 @@ def run_engine_test(
         resources=resources,
         dropped=dropped,
         restore=restore,
-        errors=results.errors,
+        errors=errors,
     )
     return {
         "engine": engine,
@@ -1543,7 +1561,7 @@ def run_engine_test(
         "disconnects": results.disconnects,
         "reconnect_failures": results.reconnect_failures,
         "crashes": results.crashes,
-        "errors": results.errors,
+        "errors": errors,
         "ran_seconds": round(results.ran_seconds, 3),
         "total_elapsed_seconds": round(results.ran_seconds, 3),
         "final_stats": results.stats_samples[-1] if results.stats_samples else None,
@@ -1680,7 +1698,7 @@ def build_report(results: list[dict], system: dict) -> str:
     if any(r.get("restore") and r["restore"]["injected_disconnects"] for r in results):
         add("### 切断注入と差分復元（#35）")
         add("")
-        add("| エンジン | 注入した切断 | 復帰 中央値 / 最大 | 配信seq | 復元されなかった | 履歴外（仕様どおり） | 想定外の切断 | 復元失敗 |")
+        add("| エンジン | 注入した切断 | 復帰 中央値 / 最大 | 配信seq | 復元されなかった | 終了時の履歴外 | 想定外の切断 | 復元失敗 |")
         add("|---------|------------|------------------|--------|----------------|------------------|------------|--------|")
         for r in results:
             restore_summary = r.get("restore")
@@ -1701,8 +1719,7 @@ def build_report(results: list[dict], system: dict) -> str:
         add("  （going away＝端末スリープ相当）で切る。**生徒側の再接続実装は触っていない**")
         add("- 「復元されなかった」= 履歴上限（`history_resend`）の**内側**なのに最後まで")
         add("  届かなかった seq。**0 でなければ再接続の差分復元が効いていない**")
-        add("- 「履歴外」= 履歴上限より古いぶんの欠落。`joined.history_from` が「これより前は")
-        add("  恒久欠落」と伝える契約どおりで、**不合格の材料にしない**")
+        add("- 終了時の履歴外も未達を検査する。本人の切断中に発生し、再参加時に履歴から外れた発話だけを除く。")
         add("- 「想定外の切断」は注入したぶんを**含まない**。含めると注入するほど不合格に近づく")
         add("- 音声送出が終わった時点で注入を止め、drain の間に最後の復元を完了させている")
         add("")
