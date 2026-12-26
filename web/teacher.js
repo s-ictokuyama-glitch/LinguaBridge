@@ -34,6 +34,7 @@ const state = {
   ws: null,
   joined: false,
   acceptedTeacherCode: null,
+  teacherSession: null,
   localTeacherCode: null,
   sessionState: "idle",
   recordingSaveError: null,
@@ -432,13 +433,26 @@ function applyRecording(on) {
   el.recordToggle.checked = on; // サーバーの状態を正とする
 }
 
-function connect(code) {
+function teacherReplaced() {
+  state.acceptedTeacherCode = null;
+  state.teacherSession = null;
+  microphone.release();
+  clearPartial();
+  const message = "別のタブ・端末で先生ページが接続されたため、この接続は終了しました。";
+  setPageState("disconnected", message);
+  el.pageError.textContent = message;
+  el.pageError.hidden = false;
+}
+
+function connect(code, teacherSession = null) {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
   state.ws = ws;
   ws.addEventListener("open", () => {
     if (state.ws !== ws) return;
-    ws.send(JSON.stringify({ type: "join", role: "teacher", code }));
+    const join = { type: "join", role: "teacher", code };
+    if (teacherSession) join.teacher_session = teacherSession;
+    ws.send(JSON.stringify(join));
   });
   ws.addEventListener("message", (ev) => {
     if (state.ws !== ws) return;
@@ -457,14 +471,7 @@ function connect(code) {
     setButtons();
     if (ev.code === 4000) {
       // 後勝ち接続に置き換えられた（E-08）。再接続すると互いにキックし合うので止まる
-      state.acceptedTeacherCode = null;
-      microphone.release();
-      clearPartial();
-      const replacedMessage =
-        "別のタブ・端末で先生ページが接続されたため、この接続は終了しました。";
-      setPageState("disconnected", replacedMessage);
-      el.pageError.textContent = replacedMessage;
-      el.pageError.hidden = false;
+      teacherReplaced();
       return;
     }
     if (!state.acceptedTeacherCode) {
@@ -472,7 +479,9 @@ function connect(code) {
       return;
     }
     setPageState("disconnected", "サーバーとの接続が切れました。再接続中…");
-    setTimeout(() => connect(state.acceptedTeacherCode), 2000);
+    setTimeout(() => {
+      if (!state.ws && state.acceptedTeacherCode) connect(state.acceptedTeacherCode, state.teacherSession);
+    }, 2000);
   });
 }
 
@@ -480,6 +489,7 @@ function handleMessage(msg, ws, code) {
   switch (msg.type) {
     case "joined":
       state.acceptedTeacherCode = code;
+      state.teacherSession = msg.teacher_session || null;
       state.joined = true;
       el.teacherCode.value = "";
       el.teacherJoinForm.hidden = true;
@@ -506,8 +516,14 @@ function handleMessage(msg, ws, code) {
     case "join_rejected":
       if (state.acceptedTeacherCode) setPageState("disconnected");
       state.acceptedTeacherCode = null;
+      state.teacherSession = null;
       state.ws = null;
       ws.close();
+      if (msg.reason === "replaced") {
+        teacherReplaced();
+        break;
+      }
+      microphone.release();
       showTeacherJoinForm(msg.reason === "rate_limited"
         ? "参加を一時的に制限しています。しばらく待ってからやり直してください。"
         : "先生コードが違います。サーバーPCの起動案内を確認してください。");

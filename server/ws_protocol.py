@@ -21,7 +21,7 @@ class ProtocolError(Exception):
 SessionState = Literal["idle", "live", "paused", "ended"]
 InferenceState = Literal["ready", "repreparing"]
 # "full" は生徒の同時接続上限に達したとき（#25 A-4 / limits.max_students）
-JoinRejectReason = Literal["bad_code", "bad_lang", "rate_limited", "full"]
+JoinRejectReason = Literal["bad_code", "bad_lang", "rate_limited", "full", "replaced"]
 ErrorCode = Literal[
     "bad_lang", "too_large", "bad_message", "not_joined", "mic_silent",
     "audio_dropped", "asr_timeout", "mt_backlog", "mt_timeout",
@@ -39,6 +39,7 @@ class JoinMessage(BaseModel):
     lang: str | None = None  # 生徒のみ
     last_seq: int | None = None  # 再接続時のみ（F-11）
     lesson_id: str | None = None  # 再接続時の時限整合用（#267）
+    teacher_session: str | None = None  # 先生画面の自動再接続だけが前回の値を返す
 
 
 class SetLangMessage(BaseModel):
@@ -90,6 +91,7 @@ class Joined(BaseModel):
     lesson_id: str = ""
     join_code: str | None = None
     join_url: str | None = None
+    teacher_session: str | None = None
 
 
 class RecordingState(BaseModel):

@@ -53,6 +53,7 @@ class Lesson:
         self._join_url_provider = join_url_provider
         self.state: proto.SessionState = "idle"
         self.lesson_id = uuid.uuid4().hex[:12]
+        self._teacher_session: str | None = None
         self.auto_paused = False
         self.recording = config.recording.default_on
         self._recording_wait_s = recording_wait_s
@@ -269,7 +270,10 @@ class Lesson:
             reason = "bad_code"
         else:
             self._limiter.record_success(client_ip, role=msg.role)
-            if msg.role == "student" and msg.lang not in self._config.language_codes:
+            if (msg.role == "teacher" and msg.teacher_session is not None
+                    and msg.teacher_session != self._teacher_session):
+                reason = "replaced"
+            elif msg.role == "student" and msg.lang not in self._config.language_codes:
                 reason = "bad_lang"
             elif (msg.role == "student"
                   and not (current is not None and self.roster.contains(current)
@@ -295,6 +299,11 @@ class Lesson:
             if msg.role == "teacher" and self._join_url_provider is not None
             else None
         )
+        # 明示的な参加は後勝ち。応答を失った自動再接続は同じ値で再試行できる。
+        if msg.role == "teacher" and msg.teacher_session is None:
+            self._teacher_session = uuid.uuid4().hex
+        elif was_teacher and msg.role != "teacher":
+            self._teacher_session = None
         client = await self.roster.add(
             socket, msg.role, msg.lang, current=current,
             initial=proto.Joined(
@@ -309,11 +318,13 @@ class Lesson:
                 recording_save_error=self._failed_recording_message(),
                 join_code=teacher_join_code,
                 join_url=teacher_join_url,
+                teacher_session=self._teacher_session if msg.role == "teacher" else None,
             ).model_dump(
                 exclude={
                     "languages": {"__all__": {"prompt_name"}},
                     **(
-                        {"recording_save_error": True, "join_code": True, "join_url": True}
+                        {"recording_save_error": True, "join_code": True, "join_url": True,
+                         "teacher_session": True}
                         if msg.role == "student"
                         else {}
                     ),
