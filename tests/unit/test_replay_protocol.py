@@ -310,6 +310,49 @@ def test_replay_checks_student_sequences_against_teacher_finals(
     assert report["errors"]
 
 
+@pytest.mark.parametrize("case", ["lost", "before_audio", "stale", "thinned"])
+def test_replay_requires_cumulative_stats_after_audio(tmp_path, monkeypatch, lesson, case):
+    lesson.record_caption(caption(2))
+    if case == "lost":
+        lesson.stats_samples.clear()
+    elif case == "before_audio":
+        joining = Results()
+        asyncio.run(drain_teacher(Socket([STATS]), joining))
+        lesson.stats_samples = joining.stats_samples
+    elif case == "stale":
+        lesson.stats_samples = lesson.stats_samples[:4]
+    else:
+        lesson.stats_samples = [lesson.stats_samples[-1]]
+
+    report = replay_report(tmp_path, monkeypatch, lesson)
+
+    assert report["verdict"]["passed"] is (case == "thinned")
+    if case != "thinned":
+        assert report["errors"]
+
+
+@pytest.mark.parametrize("code", ["audio_dropped", "asr_timeout", "mt_timeout", "mic_silent"])
+def test_replay_counts_loss_notices_even_with_zero_final_counters(
+    tmp_path, monkeypatch, lesson, code,
+):
+    lesson.record_caption(caption(2))
+    asyncio.run(drain_teacher(Socket([{"type": "error", "code": code, "message": "notice"}]), lesson))
+    report = replay_report(tmp_path, monkeypatch, lesson)
+    assert report["verdict"]["passed"] is (code == "mic_silent")
+
+
+def test_replay_does_not_erase_observed_loss_when_counters_reset(tmp_path, monkeypatch, lesson):
+    lesson.record_caption(caption(2))
+    lesson.stats_samples[1].update(
+        asr_dropped_segments=1, asr_dropped_seconds=0.7, audio_frames_rejected=2,
+    )
+    report = replay_report(tmp_path, monkeypatch, lesson)
+    assert not report["verdict"]["passed"]
+    assert report["dropped"]["segments"] == 1
+    assert report["dropped"]["seconds"] == 0.7
+    assert report["dropped"]["frames_rejected"] == 2
+
+
 def receive_captions(monkeypatch, results, *messages, sid="s1", seq_head=0):
     results.stop.clear()
     joined = {**JOINED, "seq_head": seq_head}
