@@ -248,6 +248,41 @@ def test_default_hotwords_ship_with_the_code(tmp_path):
     assert (tmp_path / "app" / hotwords).is_file()
 
 
+@pytest.mark.parametrize("field", ["asr.haas_onnx.hotwords_file", "mt.glossary_file"])
+@pytest.mark.parametrize("source", ["external", "missing", "traversal"])
+def test_enabled_dictionary_must_ship_with_code(tmp_path, field, source):
+    populate(tmp_path)
+    external = tmp_path / "outside.txt"
+    external.write_text("地形図\n", encoding="utf-8")
+    path = {
+        "external": str(external),
+        "missing": "server/asr/hotwords/not-present.txt",
+        "traversal": "server/../config.yaml",
+    }[source]
+    override = tmp_path / "override.yaml"
+    section = {"asr": {"haas_onnx": {"hotwords_file": path}}} if field.startswith("asr.") else {
+        "mt": {"glossary_file": path}
+    }
+    override.write_text(yaml.safe_dump(section), encoding="utf-8")
+    with pytest.raises(BuildError, match=field):
+        plan(tmp_path, override=override)
+
+
+def test_active_haas_and_mt_dictionaries_are_available_in_the_extracted_app(tmp_path):
+    populate(tmp_path)
+    path = "server/asr/hotwords/geography.txt"
+    override = tmp_path / "override.yaml"
+    override.write_text(yaml.safe_dump({
+        "asr": {"haas_onnx": {"hotwords_file": path}}, "mt": {"glossary_file": path},
+    }), encoding="utf-8")
+    config = yaml.safe_load(plan(tmp_path, override=override).config_yaml)
+    app = tmp_path / "app"
+    copy_code(app, tmp_path)
+    for value in (config["asr"]["haas_onnx"]["hotwords_file"], config["mt"]["glossary_file"]):
+        assert (app / value).resolve().is_relative_to(app)
+        assert (app / value).read_bytes() == (ROOT / path).read_bytes()
+
+
 def test_include_nllb_adds_tokenizer(tmp_path):
     populate(tmp_path)
     selected = plan(tmp_path, include=("nllb",))
