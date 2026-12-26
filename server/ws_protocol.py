@@ -203,6 +203,7 @@ class Stats(BaseModel):
     asr_active_seconds: float = 0.0  # いま ASR が処理しているセグメントの長さ
     median_asr_ms: int = 0  # 確定 Segment 1件あたりの ASR 推論時間（partial は含めない）
     mt_queue_depth: int = 0  # 共通MTキューで待つライブ翻訳の件数。接続ごとの履歴復元待ちは除く
+    live_pending: bool = False  # 処理中を含む ASR・ライブ翻訳の未完了。履歴の再送は含まない
     median_mt_ms: int = 0  # **実際に推論した**翻訳1件あたりの時間（キャッシュヒットは除く）
     # 発話をまたぐ翻訳キャッシュ（#26 B-4）。hit_rate は 0..1（参照0回なら 0.0）。
     # いずれも既定値つき＝既存クライアントは無視できる

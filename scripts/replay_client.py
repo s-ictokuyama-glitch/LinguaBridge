@@ -246,10 +246,12 @@ from server.ws_protocol import (  # noqa: E402
     AsrFinal,
     Caption,
     ErrorMsg,
+    InferenceStatus,
     Joined,
     JoinRejected,
     ProtocolError,
     ServerMessage,
+    SessionStateMsg,
     Stats,
     TurnPartial,
     parse_server_message,
@@ -386,6 +388,9 @@ class Results:
     injected_at: dict[str, float] = field(default_factory=dict)  # sid -> 注入時刻
     restore_times: list[float] = field(default_factory=list)  # 注入→復帰までの秒数
     stats_samples: list[dict] = field(default_factory=list)  # 先生が受けた stats メッセージ
+    session_ended: bool = False
+    repreparing: bool = False
+    stats_confirm_end: bool = False
     audio_started_at: float | None = None  # 先生が音声送信を始めた時刻（monotonic）
     measurement_seconds: float = 0.0  # 音声送出開始→end送信。drainは含めない
     audio_bytes_planned: int = 0
@@ -557,7 +562,14 @@ def _record_teacher_message(msg: ServerMessage, results: Results) -> None:
             results.first_partial_at = time.monotonic()
         results.partials.setdefault(msg.turn_id, []).append(msg.ja)
         results.partial_at.setdefault(msg.turn_id, time.monotonic())
+    elif isinstance(msg, SessionStateMsg):
+        results.session_ended = msg.state == "ended"
+        results.stats_confirm_end = False
+    elif isinstance(msg, InferenceStatus):
+        results.repreparing = msg.state == "repreparing"
+        results.stats_confirm_end = False
     elif isinstance(msg, AsrFinal):
+        results.stats_confirm_end = False
         if msg.seq in results.published_seqs:
             results.errors.append(f"先生の確定発話番号が重複 (seq={msg.seq})")
         if results.first_final_at is None:
@@ -567,6 +579,7 @@ def _record_teacher_message(msg: ServerMessage, results: Results) -> None:
         results.final_at[msg.turn_id] = time.monotonic()
     elif isinstance(msg, Stats):
         start = results.audio_started_at
+        results.stats_confirm_end = results.session_ended and not results.repreparing
         results.stats_samples.append(
             {
                 "at_s": time.monotonic() - start if start is not None else None,
@@ -574,6 +587,9 @@ def _record_teacher_message(msg: ServerMessage, results: Results) -> None:
                 "langs": msg.langs,
                 "queue_depth": msg.queue_depth,
                 "audio_queue_seconds": msg.audio_queue_seconds,
+                "asr_wait_seconds": msg.asr_wait_seconds,
+                "asr_active_seconds": msg.asr_active_seconds,
+                "live_pending": msg.live_pending,
                 "median_delay_ms": msg.median_delay_ms,
                 "mt_queue_depth": msg.mt_queue_depth,
                 "overloaded": msg.overloaded,
@@ -760,6 +776,16 @@ def measurement_errors(results: Results, delivery: dict[str, dict]) -> list[str]
     errors = results.errors.copy()
     if not results.stats_after_audio:
         errors.append("音声送信終了後の統計が未着で、音声破棄の累計を確認できない")
+    elif not results.stats_confirm_end:
+        errors.append("授業終了・再準備完了・最後の発話確定を反映した統計が未着")
+    else:
+        last = results.stats_samples[-1]
+        pending = {key: last[key] for key in (
+            "queue_depth", "audio_queue_seconds", "asr_wait_seconds", "asr_active_seconds",
+            "mt_queue_depth", "live_pending",
+        ) if last[key]}
+        if pending:
+            errors.append(f"終了後の最終統計に未完了の認識・翻訳が残った: {pending}")
     for code in ("audio_dropped", "asr_timeout", "mt_timeout"):
         if results.notices.get(code):
             errors.append(f"先生が {code} の通知を受信")
@@ -1525,6 +1551,7 @@ def run_engine_test(
             "stats_measurement_last_at_s": stats_coverage["measurement_last_at_s"],
             "stats_last_at_s": stats_coverage["last_at_s"],
             "stats_after_audio": results.stats_after_audio,
+            "stats_confirm_end": results.stats_confirm_end,
             "stats_max_gap_s": stats_coverage["max_gap_s"],
         },
         "dropped": {**dropped.__dict__, "notices": results.notices},

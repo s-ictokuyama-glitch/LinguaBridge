@@ -695,6 +695,7 @@ class Pipeline:
             asr_active_seconds=round(self.asr_active_seconds, 2),
             median_asr_ms=self._asr_ms_samples.median_ms(),
             mt_queue_depth=self.captions.queue_depth,
+            live_pending=not self._asr_backlog.is_idle or self.captions.live_pending,
             median_mt_ms=captions.median_mt_ms,
             mt_cache_hit_rate=round(cache.hit_rate, 3),
             mt_cache_hits=cache.hits,

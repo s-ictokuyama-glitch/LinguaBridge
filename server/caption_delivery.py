@@ -238,6 +238,10 @@ class CaptionDelivery:
     def queue_depth(self) -> int:
         return self._mt_queue.qsize()
 
+    @property
+    def live_pending(self) -> bool:
+        return not self._live_idle.is_set()
+
     def reset_latency(self) -> None:
         self._delay_samples.clear()
         self._mt_ms_samples.clear()
