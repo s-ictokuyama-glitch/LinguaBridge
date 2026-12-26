@@ -618,6 +618,38 @@ def test_silero_hysteresis_opens_above_start_and_continues_above_continue_thresh
     assert closed[0].t_end == pytest.approx(4 * 0.032)
 
 
+@pytest.mark.parametrize("noise", [[0.4], [0.8, 0.8]])
+def test_noise_during_an_open_segment_does_not_restart_the_silence_wait(noise: list[float]):
+    probs = [0.8] * 3 + [0.0] * 11 + noise + [0.0] * 21
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession(probs)), frame_ms=32, start_speech_ms=96,
+        min_silence_ms=500, force_silence_ms=1000,
+    )
+    frame = np.zeros(512, dtype=np.int16)
+    seg.feed(np.tile(frame, 3 + 11 + len(noise)))
+    assert seg.feed(np.tile(frame, 4)) == []
+    events = seg.feed(frame)  # 物音の前後で無音が合計16フレームになる
+    assert [type(e) for e in events] == [Segment]
+    assert events[0].t_end == pytest.approx(3 * 0.032)
+    assert seg.feed(np.tile(frame, 15)) == []
+    assert [type(e) for e in seg.feed(frame)] == [TurnBoundary]
+
+
+@pytest.mark.parametrize("pause,weak", [(0, 1), (15, 3)])
+def test_weak_speech_at_the_tail_or_resuming_before_close_is_kept(pause: int, weak: int):
+    probs = [0.8] * 3 + [0.0] * pause + [0.4] * weak
+    seg = VoiceSegmenter(
+        SileroVAD(session=_FixedProbSession(probs)), frame_ms=32, start_speech_ms=96,
+    )
+    pcm = np.repeat([int(p * 1000) for p in probs], 512).astype(np.int16)
+    seg.feed(pcm)
+    assert seg.feed(np.zeros(15 * 512, dtype=np.int16)) == []
+    closed, = seg.feed(np.zeros(512, dtype=np.int16))
+    assert isinstance(closed, Segment)
+    assert closed.t_end == pytest.approx(len(probs) * 0.032)
+    np.testing.assert_array_equal(closed.pcm[:pcm.size], pcm)
+
+
 def test_vad_config_validates_continue_threshold():
     assert VadConfig(engine="energy", threshold=300).continue_threshold is None
     assert VadConfig(engine="silero", threshold=0.5, continue_threshold=0.35).continue_threshold == 0.35
