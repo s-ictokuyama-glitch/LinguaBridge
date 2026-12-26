@@ -356,6 +356,23 @@ for (const rate of [16000, 44100, 48000]) {
   }
 }
 
+test("independent microphones after a source change do not inherit sustained opposition", () => {
+  const rate = 44100;
+  const cut = Math.floor(rate / 4 / 128) * 128;
+  const tone = (hz) => Float32Array.from({ length: rate / 2 }, (_, i) =>
+    Math.round(4096 * Math.sin(2 * Math.PI * hz * i / rate)) / 32768);
+  const a = tone(437);
+  const b = tone(610);
+  const other = tone(1790);
+  const left = a.map((v, i) => i < cut ? v + b[i] / 2 : v);
+  const right = b.map((v, i) => i < cut ? -a[i] + v / 2 : v);
+  const mean = a.map((v, i) => (v + (i < cut ? v : b[i]) + other[i]) / 3);
+  const mixed = convertChannels(rate, [left, right, other], [128]);
+  const expected = convert(rate, mean, [128]);
+  assert.equal(mixed.length, 8000);
+  assert.equal(mixed.findIndex((v, i) => i >= 1600 && Math.abs(v - expected[i]) > 1), -1);
+});
+
 for (const rate of [16000, 44100, 48000, 88200, 96000]) {
   test(`${rate} Hz ordinary stereo keeps both voices and silence`, () => {
     const left = Float32Array.from({ length: rate }, (_, i) =>
