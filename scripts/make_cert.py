@@ -138,7 +138,6 @@ def replace_pair(cert_path: Path, key_path: Path, *, ip: str, restore: Path | No
                     raise ValueError("生成した証明書の検証に失敗しました。旧ファイルは変更していません")
                 replacement = read_certificate_pair((staging / "cert.pem", staging / "key.pem"))
         backup = _backup_pair(paths, original)
-        _restore_values(backup, paths)  # 退避した一組を読めることを確かめてから置換する。
         try:
             write_certificate_pair(paths, replacement, sources=sources)
         except BaseException:

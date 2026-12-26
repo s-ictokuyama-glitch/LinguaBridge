@@ -11,6 +11,7 @@ import socket
 import ssl
 import sys
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -158,14 +159,27 @@ def backup_certificate_pair(paths: tuple[Path, Path], values: list[bytes | None]
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup = paths[0].parent / "backups" / f"{stamp}-{uuid.uuid4().hex[:8]}"
     backup.mkdir(parents=True, mode=0o700)
-    write_certificate_pair((backup / "cert.pem", backup / "key.pem"), values, sources=paths)
     entries = []
-    for path, value in zip(paths, values):
-        entries.append({
-            "target": str(path.resolve()),
-            "sha256": hashlib.sha256(value).hexdigest() if value is not None else None,
-        })
-    (backup / "manifest.json").write_text(json.dumps(entries), encoding="utf-8")
+    with ExitStack() as cleanup:
+        for name, path, value in zip(("cert.pem", "key.pem"), paths, values):
+            if value is not None:
+                _write_new_file(backup / name, value, path, cleanup, verify=True)
+            entries.append({
+                "target": str(path.resolve()),
+                "sha256": hashlib.sha256(value).hexdigest() if value is not None else None,
+            })
+        # 一組を同期して内容を照合した後に、復元に必要な目録を確定する。
+        manifest = json.dumps(entries)
+        record = backup / "manifest.json"
+        with record.open("x+", encoding="utf-8") as stream:
+            cleanup.callback(record.unlink, missing_ok=True)
+            stream.write(manifest)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.seek(0)
+            if stream.read() != manifest:
+                raise OSError("証明書と鍵の退避記録を確認できません")
+        cleanup.pop_all()
     return backup
 
 
@@ -176,31 +190,49 @@ def write_certificate_pair(
     sources: tuple[Path, Path] | None = None,
 ) -> None:
     """更新時は現用ファイル、退避時や消えた鍵の復元時はコピー元の権限で作成する。"""
-    for path, value, source in zip(paths, values, sources or paths):
-        if value is None:
-            path.unlink(missing_ok=True)
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.parent / f".cert-{uuid.uuid4().hex}"
-        created: list[Path] = []
-        try:
-            if sys.platform == "win32":
-                from server.recording_windows import create_protected, supports_file_permissions
+    with ExitStack() as cleanup:
+        staged: list[Path | None] = []
+        for path, value, source in zip(paths, values, sources or paths):
+            if value is None:
+                staged.append(None)
+                continue
+            if not path.parent.is_dir():
+                path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.parent / f".cert-{uuid.uuid4().hex}"
+            _write_new_file(temporary, value, path if path.exists() else source, cleanup)
+            staged.append(temporary)
+        for path, temporary in zip(paths, staged):
+            if temporary is None:
+                path.unlink(missing_ok=True)
+            else:
+                os.replace(temporary, path)
+        cleanup.pop_all()
 
-                original = path if path.exists() else source
-                if original.exists() and supports_file_permissions(original):
-                    create_protected(original, temporary, created.append)
-            if not created:
-                temporary.touch(mode=0o600, exist_ok=False)
-                created.append(temporary)
-            with temporary.open("wb") as stream:
-                stream.write(value)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, path)
-        finally:
-            if created:
-                temporary.unlink(missing_ok=True)
+
+def _write_new_file(
+    destination: Path, value: bytes, source: Path, cleanup: ExitStack, *, verify: bool = False,
+) -> None:
+    def created(stage: Path) -> None:
+        cleanup.callback(stage.unlink, missing_ok=True)
+
+    protected = False
+    if sys.platform == "win32":
+        from server.recording_windows import create_protected, supports_file_permissions
+
+        if source.exists() and supports_file_permissions(source):
+            create_protected(source, destination, created)
+            protected = True
+    if not protected:
+        destination.touch(mode=0o600, exist_ok=False)
+        created(destination)
+    with destination.open("r+b" if verify else "wb") as stream:
+        stream.write(value)
+        stream.flush()
+        os.fsync(stream.fileno())
+        if verify:
+            stream.seek(0)
+            if stream.read() != value:
+                raise OSError("退避した証明書と鍵の組が元の内容と一致しません")
 
 
 def ensure_self_signed_certificate(
