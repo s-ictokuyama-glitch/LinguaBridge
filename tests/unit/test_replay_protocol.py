@@ -262,6 +262,27 @@ def test_replay_uses_configured_languages_when_cli_omits_them(tmp_path, monkeypa
     assert report["langs"] == ["en", "vi", "zh"]
 
 
+@pytest.mark.parametrize("requested", [None, ["zh"], ["vi", "zh", "en"], ["zh", "ko"]])
+def test_replay_language_selection_keeps_the_lessons_translation_prompt(tmp_path, requested):
+    from server.config import Language, load_config
+    from server.mt.languages import resolve_hymt_lang_labels
+
+    source = replay.AppConfig(languages=[
+        Language(code="en", label="英語"),
+        Language(code="zh", label="繁體中文", prompt_name="Traditional Chinese"),
+        Language(code="vi", label="ベトナム語"),
+    ])
+    before = source.model_dump()
+    path = replay.write_config("hy-mt2", 21512, tmp_path, langs=requested, base_config=source)
+    effective = load_config(path)
+    assert effective.language_codes == (requested or source.language_codes)
+    assert resolve_hymt_lang_labels(effective.languages)["zh"] == "Traditional Chinese"
+    expected = {item.code: item for item in source.languages}
+    for lang in effective.languages:
+        assert lang == expected.get(lang.code, Language(code=lang.code, label=lang.code))
+    assert source.model_dump() == before
+
+
 @pytest.mark.parametrize("observed", [False, True])
 def test_markdown_distinguishes_measured_values_from_missing_data(tmp_path, monkeypatch, lesson, observed):
     lesson.record_caption(caption(2))
