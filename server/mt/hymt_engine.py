@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +35,8 @@ logger = logging.getLogger("server.mt")
 TOP_P = 0.6
 TOP_K = 20
 REPEAT_PENALTY = 1.05
+CONTEXT_TOKENS = 2048
+CHAT_TEMPLATE_TOKENS = 32  # GGUFの単一userメッセージを囲む制御トークンの予約枠
 
 # 出力上限の算出（#26 B-7）。翻訳の出力長は入力長にほぼ比例するので、
 # 「入力トークン数 × 係数 + 余白」で頭を押さえる。ASR が壊れた入力を出したときの
@@ -190,7 +193,7 @@ class HyMt2Engine(TranslationEngine):
     def _load_llama(self, llama_cls: Any, *, gpu_layers: int) -> Any:
         return llama_cls(
             model_path=str(self._gguf_path),
-            n_ctx=2048,
+            n_ctx=CONTEXT_TOKENS,
             n_threads=self._threads,
             n_threads_batch=self._threads_batch,
             n_batch=self._n_batch,
@@ -255,6 +258,35 @@ class HyMt2Engine(TranslationEngine):
             logger.debug("トークン数の取得に失敗。文字数で代用します", exc_info=True)
             return len(text_ja)
 
+    def _fit_prompt(self, text: str, label: str, context: tuple[str, ...], output: int) -> str:
+        budget = CONTEXT_TOKENS - CHAT_TEMPLATE_TOKENS - output
+
+        def fits(prompt: str) -> bool:
+            # 通常の短い入力はUTF-8のバイト数で上限内と分かり、再トークン化が不要。
+            return len(prompt.encode("utf-8")) <= budget or self._count_input_tokens(prompt) <= budget
+
+        prompt = build_prompt(text, label, context=context, glossary=self._glossary)
+        if fits(prompt):
+            return prompt
+
+        original_count = len(context)
+        glossary = tuple(
+            entry for entry in self._glossary
+            if re.split(r"[:：=\t ]", entry, maxsplit=1)[0] in text
+        )
+        while True:
+            prompt = build_prompt(text, label, context=context, glossary=glossary)
+            if fits(prompt) or not (context or glossary):
+                logger.warning(
+                    "翻訳の入力上限に合わせて用語ヒント%d件と過去発話%d件を省略しました",
+                    len(self._glossary) - len(glossary), original_count - len(context),
+                )
+                return prompt
+            if context:
+                context = context[1:]
+            else:
+                glossary = glossary[:len(glossary) // 2]
+
     def translate(
         self,
         text_ja: str,
@@ -266,14 +298,15 @@ class HyMt2Engine(TranslationEngine):
             raise ValueError(f"翻訳モデルが未対応の言語: {target_lang}")
         if self._llm is None:  # 通常は起動時 warmup 済み。直接利用時の保険
             self.warmup()
-        prompt = build_prompt(text_ja, label, context=context, glossary=self._glossary)
+        output = max_tokens_for(self._count_input_tokens(text_ja), self._max_tokens_cap)
+        prompt = self._fit_prompt(text_ja, label, context, output)
         response = self._llm.create_chat_completion(
             messages=[{"role": "user", "content": prompt}],
             temperature=self._temperature,
             top_p=TOP_P,
             top_k=TOP_K,
             repeat_penalty=REPEAT_PENALTY,
-            max_tokens=max_tokens_for(self._count_input_tokens(text_ja), self._max_tokens_cap),
+            max_tokens=output,
         )
         return str(response["choices"][0]["message"]["content"]).strip()
 
