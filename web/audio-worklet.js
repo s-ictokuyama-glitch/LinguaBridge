@@ -40,19 +40,6 @@ function buildPolyphaseSincTable(ratio) {
   return { taps, table };
 }
 
-function stereoPolarity(left, right) {
-  let sumPower = 0;
-  let differencePower = 0;
-  for (let i = 0; i < left.length; i++) {
-    const sum = left[i] + right[i];
-    const difference = left[i] - right[i];
-    sumPower += sum * sum;
-    differencePower += difference * difference;
-  }
-  // 左右の和が差より20dB以上小さい量子だけ、右の極性を反転して相殺を防ぐ。
-  return sumPower < differencePower * 0.01 ? -1 : 1;
-}
-
 class PCM16Downsampler extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -68,8 +55,10 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.firTable = null;
     }
     this.ring = new Float32Array(RING_SIZE);
+    this.opposedFrames = null;
     this.polarities = new Array(32);
     this.channelNorms = new Array(32);
+    this.recentPower = new Float64Array(32);
     this.mix = new Float64Array(RING_SIZE);
     this.writeIndex = 0;
     this.totalInput = 0;
@@ -156,17 +145,131 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.outSampleIndex = k;
   }
 
-  updateChannelPolarities(channels) {
+  stereoPolarity(left, right) {
+    let leftPower = 0;
+    let rightPower = 0;
+    let cross = 0;
+    for (let i = 0; i < left.length; i++) {
+      leftPower += left[i] * left[i];
+      rightPower += right[i] * right[i];
+      cross += left[i] * right[i];
+    }
+    if (!leftPower || !rightPower) {
+      this.opposedFrames = null;
+      return 1;
+    }
+    if (cross >= 0) {
+      this.opposedFrames = 0;
+      return 1;
+    }
+    // 共通音があっても、逆相が続けば反転する。偶然の弱い負相関を除くため、
+    // 相関係数の二乗で重み付けし、完全な逆相の4ms分を目安にする。
+    const confidence = cross * cross / (leftPower * rightPower);
+    const minimum = this.sampleRate * 0.004;
+    if (this.opposedFrames === null && confidence > 0.81) this.opposedFrames = minimum;
+    this.opposedFrames = (this.opposedFrames ?? 0) + confidence * left.length;
+    return confidence > 0.98 || this.opposedFrames >= minimum ? -1 : 1;
+  }
+
+  alignCancelledGroup(channels, offset, count, totalPower, peakPower) {
+    const mix = this.mix;
     const norms = this.channelNorms;
+    let mixPower = 0;
+    for (let i = 0; i < count; i++) mixPower += mix[i] * mix[i];
+    // 和がほぼ無音か、独立した1入力だけが残る場合を調べる。
+    if (mixPower >= peakPower + (totalPower - peakPower) / 8) return;
+    let separate = -1;
+    let residual = mixPower;
+    for (let c = 0; c < channels.length && residual > 0; c++) {
+      if (!norms[c]) continue;
+      const ch = channels[c];
+      if (ch.length < offset + count) return;
+      let power = 0;
+      for (let i = 0; i < count; i++) {
+        const difference = mix[i] - ch[offset + i];
+        power += difference * difference;
+        if (power >= residual) break;
+      }
+      if (power < residual) {
+        residual = power;
+        separate = c;
+      }
+    }
+    if (separate >= 0) totalPower -= norms[separate] ** 2;
+    if (residual >= totalPower / 8) return;
+
+    // A, B, -(A+B) のうち、直近の電力が最も大きい入力を反転和とみなす。
+    // 発音直後の短い量子だけでは電力が偏るので、初回はピークで比べる。
+    // 対象音の先頭チャンネルが反転和なら、残りの入力の極性を変える。
+    let first = -1;
+    let strongest = -1;
+    let strongestPower = 0;
+    for (let c = 0; c < channels.length; c++) {
+      if (c === separate || !norms[c]) continue;
+      if (first < 0) first = c;
+      let power = this.recentPower[c];
+      if (!power) {
+        const ch = channels[c];
+        for (let i = offset; i < offset + count; i++) {
+          const squared = ch[i] * ch[i];
+          if (squared > power) power = squared;
+        }
+        power *= count;
+      } else {
+        power += norms[c] ** 2;
+      }
+      if (power > strongestPower) {
+        strongestPower = power;
+        strongest = c;
+      }
+    }
+    for (let c = 0; c < channels.length; c++) {
+      const reverse = first === strongest ? c !== strongest : c === strongest;
+      this.polarities[c] = c !== separate && norms[c] && reverse ? -1 : 1;
+    }
+  }
+
+  mixChannels(channels, offset, count) {
+    const mix = this.mix;
+    const norms = this.channelNorms;
+    let totalPower = 0;
+    let peakPower = 0;
+    mix.fill(0, 0, count);
     for (let c = 0; c < channels.length; c++) {
       const channel = channels[c];
+      const limit = channel ? Math.min(count, channel.length - offset) : 0;
       this.polarities[c] = 1;
       let power = 0;
-      if (channel) {
-        for (let i = 0; i < channel.length; i++) power += channel[i] * channel[i];
+      for (let i = 0; i < limit; i++) {
+        const value = channel[offset + i];
+        power += value * value;
+        mix[i] += value;
       }
       norms[c] = Math.sqrt(power);
-      if (!power) continue;
+      totalPower += power;
+      if (power > peakPower) peakPower = power;
+    }
+    // 複数の逆相ペアが同時に消えるときは、ペアごとに極性をそろえる。
+    if (this.alignPairs(channels, offset, count) < 2) {
+      this.alignCancelledGroup(channels, offset, count, totalPower, peakPower);
+    }
+    for (let c = 0; c < channels.length; c++) {
+      this.recentPower[c] = norms[c] ? this.recentPower[c] * 0.95 + norms[c] ** 2 : 0;
+      if (this.polarities[c] === 1) continue;
+      const ch = channels[c];
+      const available = Math.min(count, ch.length - offset);
+      for (let i = 0; i < available; i++) mix[i] -= 2 * ch[offset + i];
+    }
+  }
+
+  alignPairs(channels, offset, count) {
+    let matches = 0;
+    const norms = this.channelNorms;
+    for (let c = 1; c < channels.length; c++) {
+      if (!norms[c]) continue;
+      const channel = channels[c];
+      const end = Math.min(channel.length, offset + count);
+      const power = norms[c] ** 2;
       // 入力のゲインをそろえた場合の和と差の電力の合計は 4 * power。
       // 和が差の 1% 未満になる可能性がなくなった時点で、そのペアの走査を打ち切る。
       const limit = 4 * power / 101;
@@ -175,17 +278,19 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         if (!norms[j] || previous.length !== channel.length) continue;
         const gain = norms[c] / norms[j];
         let sumPower = 0;
-        for (let i = 0; i < channel.length; i++) {
+        for (let i = offset; i < end; i++) {
           const sum = channel[i] + gain * previous[i];
           sumPower += sum * sum;
           if (sumPower >= limit) break;
         }
         if (sumPower < limit) {
           this.polarities[c] = -this.polarities[j];
+          matches++;
           break;
         }
       }
     }
+    return matches;
   }
 
   process(inputs) {
@@ -201,8 +306,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const frames = ch0.length;
     const chCount = channels.length;
     const right = chCount === 2 && channels[1]?.length === frames ? channels[1] : null;
-    const polarity = right ? stereoPolarity(ch0, right) : 1;
-    if (chCount > 1 && !right) this.updateChannelPolarities(channels);
+    const polarity = right ? this.stereoPolarity(ch0, right) : 1;
+    if (!right) this.opposedFrames = null;
     const maxBatch = RING_SIZE - this.taps;
     const ring = this.ring;
 
@@ -223,14 +328,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       } else {
         const invCount = 1 / chCount;
         const mix = this.mix;
-        for (let i = 0; i < count; i++) mix[i] = ch0[offset + i];
-        for (let c = 1; c < chCount; c++) {
-          const ch = channels[c];
-          if (!ch) continue;
-          const available = Math.min(count, ch.length - offset);
-          const sign = this.polarities[c];
-          for (let i = 0; i < available; i++) mix[i] += sign * ch[offset + i];
-        }
+        this.mixChannels(channels, offset, count);
         for (let i = 0; i < count; i++) {
           ring[this.writeIndex] = mix[i] * invCount;
           this.writeIndex = (this.writeIndex + 1) & RING_MASK;
