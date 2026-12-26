@@ -830,6 +830,35 @@ function captureWithoutReplies(ws) {
   return frames;
 }
 
+for (const [bufferedAmount, dropped] of [[32000, false], [32001, true]]) {
+  test(`ninth chunk arrives before the drain timer with ${bufferedAmount} bytes buffered`, async () => {
+    const h = await createTeacherHarness();
+    await h.click("start-btn");
+    const [ws] = h.sockets;
+    const frames = captureWithoutReplies(ws);
+    ws.bufferedAmount = 35200;
+    h.emitPcm(1);
+    const toggle = h.elements.get("record-toggle");
+    toggle.checked = true;
+    await toggle.emit("change");
+    for (let marker = 2; marker <= 8; marker++) h.emitPcm(marker);
+
+    ws.bufferedAmount = bufferedAmount;
+    h.emitPcm(9);
+    const recording = { type: "recording", on: true };
+    const sent = dropped ? [recording] : [1, recording];
+    assert.deepEqual(frames, sent);
+    assert.equal(h.elements.get("mic-notice").hidden, !dropped);
+
+    await h.click("pause-btn");
+    ws.bufferedAmount = 0;
+    h.runDrainTimers();
+    assert.deepEqual(frames, [...sent, 2, 3, 4, 5, 6, 7, 8, 9, { type: "control", action: "pause" }]);
+    assert.equal(h.worklets.at(-1).recycled.length, 9);
+    assert.equal(h.elements.get("mic-notice").hidden, true);
+  });
+}
+
 for (const action of ["pause", "end"]) {
   test(`${action} sends queued audio before an immediate server reply`, async () => {
     const h = await createTeacherHarness();
