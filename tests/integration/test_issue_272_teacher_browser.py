@@ -81,6 +81,52 @@ def _run_on_loop(loop: asyncio.AbstractEventLoop, coro):
     return asyncio.run_coroutine_threadsafe(coro, loop).result(timeout=10.0)
 
 
+def test_lost_close_code_still_releases_the_old_microphone_after_handover():
+    playwright_sync = pytest.importorskip("playwright.sync_api")
+    with live_teacher_server() as (base_url, _, _), playwright_sync.sync_playwright() as pw:
+        browser = _launch_browser(pw)
+        try:
+            first = browser.new_page()
+            first.add_init_script("""
+                window.replies = [];
+                navigator.mediaDevices.getUserMedia = async () => {
+                    window.audio = new AudioContext();
+                    window.mic = audio.createMediaStreamDestination().stream;
+                    return mic;
+                };
+                window.WebSocket = class extends WebSocket {
+                    constructor(...args) {
+                        super(...args);
+                        super.addEventListener("message", e => {
+                            const {type} = JSON.parse(e.data);
+                            if (type === "joined" || type === "join_rejected") replies.push(type);
+                        });
+                    }
+                    addEventListener(event, callback, options) {
+                        if (event !== "close") return super.addEventListener(event, callback, options);
+                        // Wi-Fiが途切れて旧ページには交代通知が届かない。
+                        return super.addEventListener(event, e => callback(e.code === 4000
+                            ? new CloseEvent("close", {code: 1006}) : e), options);
+                    }
+                };
+            """)
+            first.goto(f"{base_url}/teacher")
+            first.locator("#start-btn").click(timeout=5000)
+            first.wait_for_function("state.sessionState === 'live'", timeout=5000)
+            current = browser.new_page()
+            current.goto(f"{base_url}/teacher")
+            current.wait_for_function("state.joined && state.sessionState === 'live'", timeout=5000)
+            first.wait_for_function("replies.length > 1", timeout=7000)
+            assert first.evaluate("replies") == ["joined", "join_rejected"]
+            first.wait_for_function("mic.getAudioTracks()[0].readyState === 'ended'", timeout=3000)
+            assert "別のタブ・端末" in first.locator("#page-error").inner_text()
+            assert current.evaluate("state.joined")
+            current.locator("#pause-btn").click(timeout=5000)
+            current.wait_for_function("state.sessionState === 'paused'", timeout=5000)
+        finally:
+            browser.close()
+
+
 def test_teacher_browser_end_confirm_preview_alerts_scroll_meter_tablet_and_safari15() -> None:
     playwright_sync = pytest.importorskip("playwright.sync_api")
 
