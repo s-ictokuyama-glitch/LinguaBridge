@@ -146,7 +146,7 @@ MUTATIONS = (
     ("suspended_context_never_resumed", "resume_suspended", "capture_liveness", "web/teacher.js",
      "await audioCtx.resume();", "void 0;"),
     ("ended_track_never_reacquired", "resume_ended", "capture_liveness", "web/teacher.js",
-     'request = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");', 'request = null;'),
+     'request = requestMic("recover", micDeviceId);', 'request = null;'),
     ("audio_sent_while_paused", "paused", "inactive_quiet", "web/teacher.js",
      'state.sessionState === "live" &&', 'true &&'),
     ("wrong_pcm_packet_size", "initial", "pcm_framing", "web/audio-worklet.js",
