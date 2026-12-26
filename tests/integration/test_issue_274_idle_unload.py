@@ -7,6 +7,7 @@ import os
 import time
 
 import psutil
+import pytest
 
 from server import ws_protocol as proto
 from server.asr.fake_engine import FakeASREngine
@@ -157,7 +158,8 @@ def _build_asr(unavailable):
     return FakeASREngine()
 
 
-def test_failed_reprepare_stays_unavailable_and_reports_lost_speech_until_recovery(tmp_path, monkeypatch):
+@pytest.mark.parametrize("resume", [False, True])
+def test_failed_reprepare_stays_unavailable_and_reports_lost_speech_until_recovery(tmp_path, monkeypatch, resume):
     unavailable = tmp_path / "unavailable"
     monkeypatch.setattr("server.engines.asr_engine_factory", lambda *_: partial(_build_asr, unavailable))
     config = make_ws_test_config()
@@ -199,9 +201,15 @@ def test_failed_reprepare_stays_unavailable_and_reports_lost_speech_until_recove
         client.portal.call(pipeline.drain, 5)
         assert client.get("/ready").status_code == 503
         unavailable.unlink()
-        send_utterance(teacher, key=2000)
         teacher_messages = []
         student_messages = []
+        if resume:
+            teacher.send_json({"type": "control", "action": "pause"})
+            wait_for(teacher, proto.SessionStateMsg, state="paused", received=teacher_messages)
+            start_session(teacher)
+            _wait_until(lambda: pipeline._reprepare_task is None)
+            assert client.get("/ready").status_code == 200
+        send_utterance(teacher, key=2000)
         wait_for(teacher, proto.AsrFinal, received=teacher_messages)
         caption = wait_for(student, proto.Caption, received=student_messages)
         assert (caption.seq, caption.text) == (1, f"[en] {PHRASE_2000}")
