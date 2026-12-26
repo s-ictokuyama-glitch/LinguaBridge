@@ -64,6 +64,8 @@ async function createTeacherHarness({
   stored = {},
   rejectSampleRateOption = false,
   getUserMediaImpl = null,
+  resumeContext = async () => {},
+  addModule = async () => {},
 } = {}) {
   const elements = new Map();
   const storage = new Map(Object.entries(stored));
@@ -116,11 +118,13 @@ async function createTeacherHarness({
       this.onstatechange = null;
       this.closed = false;
       this.resumeCalls = 0;
-      this.audioWorklet = { addModule: async () => {} };
+      this.audioWorklet = { addModule };
       contexts.push(this);
     }
     async resume() {
       this.resumeCalls++;
+      await resumeContext();
+      if (this.closed) return;
       this.state = "running";
       this.onstatechange?.();
     }
@@ -166,6 +170,10 @@ async function createTeacherHarness({
       this.sentBinary = [];
       this.sentControl = [];
       sockets.push(this);
+    }
+    close() {
+      this.readyState = 3;
+      return this.emit("close", { code: 1000 });
     }
     send(data) {
       if (typeof data === "string") {
@@ -395,6 +403,113 @@ test("pause retains mic/AudioContext while end releases both, and restart after 
   assert.equal(h.sockets[0].sentBinary[2][0], 1500);
 });
 
+async function pendingStart(phase) {
+  const gate = Promise.withResolvers();
+  let waiting = false;
+  const waitOnce = () => {
+    if (waiting) return;
+    waiting = true;
+    return gate.promise;
+  };
+  const h = await createTeacherHarness({
+    stored: { lb_mic_device_id: "usb-1" },
+    getUserMediaImpl: async (constraints, Stream) => {
+      if (phase === "permission") await waitOnce();
+      return new Stream(constraints);
+    },
+    resumeContext: phase === "resume" ? waitOnce : undefined,
+    addModule: phase === "worklet" ? waitOnce : undefined,
+  });
+  const start = h.click("start-btn");
+  await h.flushMicrotasks();
+  assert.ok(waiting, `expected to reach ${phase}`);
+  return { h, gate, start };
+}
+
+for (const phase of ["permission", "resume", "worklet"]) {
+  for (const event of ["replaced", "ended"]) {
+    test(`${event} during ${phase} stops capture immediately and ignores late completion`, async () => {
+      const { h, gate, start } = await pendingStart(phase);
+      const [ws] = h.sockets;
+      if (event === "replaced") await ws.emit("close", { code: 4000 });
+      else await ws.emit("message", { data: JSON.stringify({ type: "session", state: "ended" }) });
+
+      assert.deepEqual(h.streams.map((stream) => stream.track.readyState),
+        phase === "permission" ? [] : ["ended"], "must stop tracks before initialization finishes");
+      assert.ok(h.contexts.every((ctx) => ctx.closed), "must close contexts before initialization finishes");
+      gate.resolve();
+      await start;
+      await h.flushMicrotasks();
+
+      assert.deepEqual(h.streams.map((stream) => stream.track.readyState), ["ended"]);
+      assert.ok(h.contexts.every((ctx) => ctx.closed));
+      assert.deepEqual(ws.sentControl.map((msg) => msg.type), ["join"]);
+      assert.equal(ws.sentBinary.length, 0);
+    });
+  }
+}
+
+for (const phase of ["resume", "worklet"]) {
+  test(`failed ${phase} releases the microphone and allows a fresh start`, async () => {
+    const { h, gate, start } = await pendingStart(phase);
+    gate.reject(new Error("initialization failed"));
+    await start;
+    assert.equal(h.streams[0].track.readyState, "ended");
+    assert.equal(h.contexts[0].closed, true);
+    assert.match(h.elements.get("mic-status").textContent, /initialization failed/);
+    assert.deepEqual(h.sockets[0].sentControl.map((msg) => msg.type), ["join"]);
+
+    await h.click("start-btn");
+    h.emitPcm(4000);
+    assert.equal(h.sockets[0].sentBinary[0][0], 4000);
+  });
+}
+
+test("an old permission grant cannot replace the microphone of the next lesson", async () => {
+  const { h, gate, start } = await pendingStart("permission");
+  const [ws] = h.sockets;
+  await ws.emit("message", { data: JSON.stringify({ type: "session", state: "ended" }) });
+  await h.click("start-btn");
+  gate.resolve();
+  await start;
+  await h.flushMicrotasks();
+
+  assert.deepEqual(h.streams.map((stream) => stream.track.readyState), ["live", "ended"]);
+  assert.deepEqual(ws.sentControl.map((msg) => msg.action).filter(Boolean), ["start"]);
+  h.emitPcm(5000);
+  assert.equal(ws.sentBinary[0][0], 5000);
+});
+
+test("replaced teacher never falls back to a different microphone after permission failure", async () => {
+  const { h, gate, start } = await pendingStart("permission");
+  await h.sockets[0].emit("close", { code: 4000 });
+  gate.reject(new Error("USB microphone removed"));
+  await start;
+  await h.flushMicrotasks();
+  assert.equal(h.gumConstraints.length, 1);
+  assert.equal(h.streams.length, 0);
+});
+
+test("ending a paused lesson during AudioContext resume cannot reopen the microphone", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+  await h.click("pause-btn");
+  const gate = Promise.withResolvers();
+  const [ctx] = h.contexts;
+  ctx.state = "suspended";
+  ctx.resume = () => gate.promise;
+  const resume = h.click("start-btn");
+  await h.flushMicrotasks();
+  await h.click("end-btn");
+  await h.click("end-confirm-btn");
+  const nextStartDisabled = h.elements.get("start-btn").disabled;
+  gate.resolve();
+  await resume;
+  assert.equal(h.gumConstraints.length, 1);
+  assert.equal(nextStartDisabled, false, "the next lesson can start without waiting for the previous context");
+  assert.deepEqual(h.streams.map((stream) => stream.track.readyState), ["ended"]);
+});
+
 test("live anomalies (onended, onmute, onstatechange, visibilitychange) warn immediately and auto-recover", async () => {
   let failRecover = false;
   const h = await createTeacherHarness({
@@ -465,6 +580,59 @@ test("visibilitychange triggers auto-recovery immediately when audioCtx is suspe
   assert.equal(ctx.state, "running");
 });
 
+test("a lost microphone does not trigger a new capture while disconnected", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+  await h.sockets[0].emit("close", { code: 1006 });
+  const { track } = h.streams[0];
+  track.readyState = "ended";
+  track.onended?.();
+  await h.setVisibility("visible");
+  await h.flushMicrotasks();
+  assert.equal(h.gumConstraints.length, 1);
+});
+
+for (const outcome of ["grant", "failure"]) {
+  test(`disconnect cancels auto-recovery before a late ${outcome}`, async () => {
+    const gate = Promise.withResolvers();
+    let recovering = false;
+    const h = await createTeacherHarness({
+      stored: { lb_mic_device_id: "usb-1" },
+      getUserMediaImpl: async (constraints, Stream) => {
+        if (recovering && constraints.audio.deviceId) await gate.promise;
+        return new Stream(constraints);
+      },
+    });
+    await h.click("start-btn");
+    recovering = true;
+    const { track } = h.streams[0];
+    track.readyState = "ended";
+    track.onended();
+    assert.equal(h.gumConstraints.length, 2);
+    await h.sockets[0].emit("close", { code: 1006 });
+    if (outcome === "grant") gate.resolve();
+    else gate.reject(new Error("USB microphone removed"));
+    await h.flushMicrotasks();
+    assert.equal(h.gumConstraints.length, 2, "do not open the default microphone");
+    assert.deepEqual(h.streams.map((stream) => stream.track.readyState),
+      outcome === "grant" ? ["ended", "ended"] : ["ended"]);
+  });
+}
+
+test("rejected rejoin releases the microphone retained across a transient disconnect", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+  await h.sockets[0].emit("close", { code: 1006 });
+  assert.equal(h.streams[0].track.readyState, "live");
+  h.timers.find((timer) => timer.delay === 2000).fn();
+  const next = h.sockets[1];
+  next.send = () => {};
+  await next.emit("open");
+  await next.emit("message", { data: JSON.stringify({ type: "join_rejected", reason: "bad_code" }) });
+  assert.equal(h.streams[0].track.readyState, "ended");
+  assert.equal(h.contexts[0].closed, true);
+});
+
 test("bounded WebSocket send queue drops oldest chunks on high bufferedAmount and drains cleanly", async () => {
   const h = await createTeacherHarness();
   await h.click("start-btn");
@@ -493,6 +661,98 @@ test("bounded WebSocket send queue drops oldest chunks on high bufferedAmount an
   );
   assert.equal(worklet.recycled.length, 12);
   assert.equal(notice.hidden, true);
+});
+
+function captureWithoutReplies(ws) {
+  const frames = [];
+  ws.send = (data) => {
+    if (typeof data === "string") {
+      frames.push(JSON.parse(data));
+    } else {
+      frames.push(new Int16Array(data)[0]);
+      ws.bufferedAmount += data.byteLength;
+    }
+  };
+  return frames;
+}
+
+for (const action of ["pause", "end"]) {
+  test(`${action} sends queued audio before an immediate server reply`, async () => {
+    const h = await createTeacherHarness();
+    await h.click("start-btn");
+    const [ws] = h.sockets;
+    ws.bufferedAmount = 64000;
+    h.emitPcm(1111);
+    h.emitPcm(2222);
+    ws.bufferedAmount = 0;
+    await h.click(`${action}-btn`);
+    if (action === "end") await h.click("end-confirm-btn");
+    h.runDrainTimers();
+    assert.deepEqual(ws.sentBinary.map((chunk) => chunk[0]), [1111, 2222]);
+    assert.deepEqual(ws.sentControl.at(-1), { type: "control", action });
+  });
+
+  test(`${action} respects backpressure and blocks later audio while awaiting acknowledgement`, async () => {
+    const h = await createTeacherHarness();
+    await h.click("start-btn");
+    const [ws] = h.sockets;
+    const frames = captureWithoutReplies(ws);
+    ws.bufferedAmount = 64000;
+    h.emitPcm(1111);
+    h.emitPcm(2222);
+    await h.click(`${action}-btn`);
+    if (action === "end") await h.click("end-confirm-btn");
+    h.emitPcm(3333);
+    assert.deepEqual(frames, []);
+    assert.equal(h.streams[0].track.readyState, action === "end" ? "ended" : "live");
+
+    ws.bufferedAmount = 30000;
+    h.runDrainTimers();
+    assert.deepEqual(frames, [1111]);
+    ws.bufferedAmount = 0;
+    h.runDrainTimers();
+    h.emitPcm(4444);
+    assert.deepEqual(frames, [1111, 2222, { type: "control", action }]);
+  });
+}
+
+for (const on of [true, false]) {
+  test(`recording ${on ? "on" : "off"} stays between the preceding and following audio`, async () => {
+    const h = await createTeacherHarness();
+    await h.click("start-btn");
+    const [ws] = h.sockets;
+    await ws.emit("message", { data: JSON.stringify({ type: "recording", on: !on }) });
+    const frames = captureWithoutReplies(ws);
+    ws.bufferedAmount = 64000;
+    for (let marker = 1; marker <= 8; marker++) h.emitPcm(marker);
+    const toggle = h.elements.get("record-toggle");
+    toggle.checked = on;
+    await toggle.emit("change");
+    h.emitPcm(9);
+    ws.bufferedAmount = 0;
+    h.runDrainTimers();
+    assert.deepEqual(frames, [2, 3, 4, 5, 6, 7, 8, { type: "recording", on }, 9]);
+  });
+}
+
+test("a queued stop and its audio belong only to the original socket", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+  const [ws] = h.sockets;
+  const frames = captureWithoutReplies(ws);
+  ws.bufferedAmount = 64000;
+  h.emitPcm(1111);
+  await h.click("pause-btn");
+  await ws.emit("close", { code: 1006 });
+  h.timers.find((timer) => timer.delay === 2000).fn();
+  const next = h.sockets[1];
+  await next.emit("open");
+  h.runDrainTimers();
+  assert.deepEqual(frames, []);
+  assert.deepEqual(next.sentControl.map((msg) => msg.type), ["join"]);
+  await h.click("start-btn");
+  h.emitPcm(2222);
+  assert.deepEqual(next.sentBinary.map((data) => data[0]), [2222]);
 });
 
 test("manual resume and lesson end clear failed auto-recovery notice and congestion preserves mute notice", async () => {
