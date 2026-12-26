@@ -377,6 +377,44 @@ for (const action of ["unplug", "end"]) {
   });
 }
 
+for (const interruption of ["pause pending", "disconnected"]) {
+  for (const [id, value] of [["mic-select", "usb-1"], ["mic-preset", "lavalier"]]) {
+    test(`cancelled ${id} restores the active input and warns while ${interruption}`, async () => {
+      const gate = Promise.withResolvers();
+      const h = await createTeacherHarness({
+        getUserMediaImpl: async (constraints, Stream) => {
+          if (h.streams.length) await gate.promise;
+          return new Stream(constraints);
+        },
+      });
+      await h.click("start-btn");
+      const choice = h.elements.get(id);
+      choice.value = value;
+      const pending = choice.emit("change");
+      assert.equal(h.gumConstraints.length, 2);
+      if (interruption === "pause pending") {
+        const frames = captureWithoutReplies(h.sockets[0]);
+        await h.click("pause-btn");
+        assert.deepEqual(frames, [{ type: "control", action: "pause" }]);
+      } else {
+        await h.sockets[0].close();
+      }
+      gate.resolve();
+      await pending;
+      await h.flushMicrotasks();
+
+      assert.deepEqual(h.streams.map((s) => s.track.readyState), ["live", "ended"]);
+      assert.equal(h.elements.get("mic-select").value, "");
+      assert.equal(h.elements.get("mic-preset").value, "classroom");
+      assert.equal(h.storage.get("lb_mic_device_id"), "");
+      assert.equal(h.storage.get("lb_mic_preset"), "classroom");
+      const notice = h.elements.get("mic-notice");
+      assert.equal(notice.hidden, false);
+      assert.match(notice.textContent, /前のマイク/);
+    });
+  }
+}
+
 for (const paused of [false, true]) {
   for (const deviceFirst of [false, true]) {
     for (const fail of [false, true]) {
