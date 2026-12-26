@@ -503,7 +503,8 @@ class Pipeline:
                 if isinstance(event, TurnBoundary)
                 else turn.vad_wait_ms
             )
-            await self._publish_turn(turn, closed_at=event.closed_at, vad_wait_ms=vad_wait_ms)
+            closed_at = event.closed_at if isinstance(event, TurnBoundary) else turn.closed_at
+            await self._publish_turn(turn, closed_at=closed_at, vad_wait_ms=vad_wait_ms)
 
     async def _process_interim(self, interim: InterimSegment) -> None:
         """発話の途中の音声を ASR にかけ、partial を**先生にだけ**送る（#29）。
@@ -543,10 +544,10 @@ class Pipeline:
         self.partials_sent += 1
         await self.send_to_teacher(proto.TurnPartial(turn_id=turn_id, revision=revision, ja=preview_text))
 
-    async def _flush_pending_on_gap(self, closed_at: float) -> None:
+    async def _flush_pending_on_gap(self) -> None:
         turn = self._assembler.flush()
         if turn is not None:
-            await self._publish_turn(turn, closed_at=closed_at)
+            await self._publish_turn(turn, closed_at=turn.closed_at)
 
     async def _process_segment(self, segment: Segment) -> None:
         # 呼んだ時点で数える（#32）。タイムアウトしても幻覚で捨てても推論費用は
@@ -561,12 +562,12 @@ class Pipeline:
                 "ASRが %.0f 秒で返らないため、この発話の処理を打ち切ります",
                 self._limits.asr_timeout_s,
             )
-            await self._flush_pending_on_gap(segment.closed_at)
+            await self._flush_pending_on_gap()
             await self._notify_overload("asr_timeout", "音声認識が応答しません。処理を1件飛ばしました")
             return
         if isinstance(outcome, InferenceFailed):
             logger.error("ASR failed; utterance dropped", exc_info=outcome.error)
-            await self._flush_pending_on_gap(segment.closed_at)
+            await self._flush_pending_on_gap()
             return
         result = outcome.value
         asr_ms = outcome.elapsed_ms
@@ -606,8 +607,8 @@ class Pipeline:
     ) -> None:
         """確定した Turn を seq採番 → 履歴 → 先生へ asr_final → 翻訳ジョブ展開。
 
-        `closed_at` は delay_ms の起点。Turn を確定させた最後の出来事の時刻を使う
-        （連結された Turn では最後の Segment、TurnBoundary ならその観測時刻）。
+        `closed_at` は対象の音声を確定した時刻。無音境界の観測時刻を使う場合は
+        発話末尾からその境界までの待機時間を合わせて渡す。
         """
         if not turn.text.strip():
             return  # 空文字だけの Turn は字幕にしない
