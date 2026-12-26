@@ -170,6 +170,29 @@ test("multi-channel mixdown averages all channels so ch1-only stereo audio is ne
     `dual-mono RMS ${dualMonoRms} should match mono RMS ${monoRms}`);
 });
 
+for (const gain of [-1, -0.98]) {
+  test(`opposite-polarity stereo preserves speech with right gain ${gain}`, () => {
+    const rate = 48000;
+    const left = Float32Array.from({ length: rate }, (_, i) =>
+      0.47 * Math.sin(2 * Math.PI * 610 * i / rate));
+    const right = left.map((sample) => gain * sample);
+    const mono = convert(rate, left, [128]);
+    const mixed = convertChannels(rate, [left, right], [128]);
+    const ratio = rms(mixed) / rms(mono);
+    assert.ok(ratio > 0.95 && ratio <= 1.01, `stereo/mono RMS ratio ${ratio}`);
+  });
+}
+
+test("ordinary stereo keeps both voices and silence", () => {
+  const rate = 48000;
+  const left = Float32Array.from({ length: rate }, (_, i) =>
+    i < rate / 2 ? 0.5 * Math.sin(2 * Math.PI * 437 * i / rate) : 0);
+  const right = left.map((_, i) =>
+    i < rate / 2 ? 0.4 * Math.sin(2 * Math.PI * 610 * i / rate) : 0);
+  const mono = left.map((sample, i) => (sample + right[i]) / 2);
+  assert.deepEqual(convertChannels(rate, [left, right], [128]), convert(rate, mono, [128]));
+});
+
 test("process() performs zero Float32Array/ArrayBuffer allocations in steady state with recycling", () => {
   let float32Allocations = 0;
   let arrayBufferAllocations = 0;
@@ -202,13 +225,14 @@ test("process() performs zero Float32Array/ArrayBuffer allocations in steady sta
   const block = new Float32Array(128);
   for (let i = 0; i < 128; i++) block[i] = 0.3 * Math.sin(2 * Math.PI * 440 * i / 48000);
   const inputs = [[block]];
+  const stereo = [[block, block.map((sample) => -sample)]];
 
   // Warm up 10 chunks, then track 400 steady-state quanta (>10 chunks)
   for (let q = 0; q < 400; q++) processor.process(inputs);
   const chunksBefore = getPostedCount();
   tracking = true;
   for (let q = 0; q < 400; q++) {
-    assert.equal(processor.process(inputs), true);
+    assert.equal(processor.process(q % 2 ? inputs : stereo), true);
   }
   tracking = false;
 
