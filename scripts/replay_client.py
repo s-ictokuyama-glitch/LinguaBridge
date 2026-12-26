@@ -353,6 +353,7 @@ class Results:
     measurement_started: asyncio.Event = field(default_factory=asyncio.Event)
     measurement_done: asyncio.Event = field(default_factory=asyncio.Event)
     captions: dict[tuple[int, str], int] = field(default_factory=dict)  # (seq,lang)->delay_ms
+    untranslated_by_lang: Counter[str] = field(default_factory=Counter)  # 生徒の未訳受信件数
     # 遅延ドリフト（#32）用の (配信開始から発話確定までの経過秒, delay_ms)。
     # 受信時刻を使うと、終盤のバックログほど drain 扱いで消えるため確定時刻へ戻す。
     lat_samples: list[tuple[float, int]] = field(default_factory=list)
@@ -496,6 +497,12 @@ class Results:
         )
 
     def record_caption(self, msg: dict) -> None:
+        if msg.get("untranslated"):
+            lang = msg["lang"]
+            self.untranslated_by_lang[lang] += 1
+            if self.untranslated_by_lang[lang] == 1:
+                self.errors.append(f"未訳の字幕を受信 ({lang})")
+            return
         if self.first_caption_at is None and msg["delay_ms"] > 0:
             self.first_caption_at = time.monotonic()  # 復元再送(delay_ms=0)は初回に数えない
         key = (msg["seq"], msg["lang"])
@@ -1382,6 +1389,7 @@ def run_engine_test(
         resources=resources,
         dropped=dropped,
         restore=restore,
+        errors=results.errors,
     )
     return {
         "engine": engine,
@@ -1399,6 +1407,7 @@ def run_engine_test(
         "mt_cache_size": getattr(args, "mt_cache_size", None),
         "langs": getattr(args, "langs", None) or ["en", "zh"],
         "captions": len(results.captions),
+        "untranslated_by_lang": dict(results.untranslated_by_lang),
         "latency": lat.__dict__ if lat else None,
         "memory": mem.__dict__ if mem else None,
         # 以下は #24 のベースライン用の観測値（合否判定には使わない）
@@ -1560,18 +1569,22 @@ def build_report(results: list[dict], system: dict) -> str:
     add("")
     add("## 結果")
     add("")
-    add("| エンジン | 判定 | caption数 | 遅延中央値 | 遅延p95 | 遅延最大 | ピークRSS | メモリ増分 | 切断 | 復元失敗 | クラッシュ |")
-    add("|---------|------|----------|----------|--------|--------|----------|----------|------|---------|----------|")
+    add("| エンジン | 判定 | 翻訳字幕数 | 未訳受信数 | 遅延中央値 | 遅延p95 | 遅延最大 | ピークRSS | メモリ増分 | 切断 | 復元失敗 | クラッシュ |")
+    add("|---------|------|----------|----------|----------|--------|--------|----------|----------|------|---------|----------|")
     for r in results:
         lat = r["latency"]
         mem = r["memory"]
         verdict = "✅ 合格" if r["verdict"]["passed"] else "❌ 不合格"
+        untranslated = r.get("untranslated_by_lang")
         add(
             f"| {r['engine']} | {verdict} | {r['captions']} | "
+            f"{sum(untranslated.values()) if untranslated is not None else '-'} | "
             f"{lat['median_s'] if lat else '-'}s | {lat['p95_s'] if lat else '-'}s | {lat['max_s'] if lat else '-'}s | "
             f"{mem['peak_mb'] if mem else '-'}MB | {('+' + str(mem['increase_mb']) + 'MB') if mem else '-'} | "
             f"{r['disconnects']} | {r['reconnect_failures']} | {r['crashes']} |"
         )
+    add("")
+    add("翻訳字幕数は発話番号と言語ごとに1件、未訳受信数は生徒が受け取った原文の代替表示ごとに1件です。")
     add("")
     add("## 観測値（#24 ベースライン。合否判定には使わない）")
     add("")
