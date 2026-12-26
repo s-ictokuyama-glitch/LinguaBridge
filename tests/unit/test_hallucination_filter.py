@@ -139,6 +139,17 @@ class TestEngineAgnosticHallucinationFilter:
             assert hallucination_reason(ASRResult(text=drill), audio_s=4.0) is None, order
             assert hallucination_reason(ASRResult(text=drill * 3), audio_s=12.0) == "repetition_loop", order
 
+    @pytest.mark.parametrize("a, b", [("A", "B"), ("Ａ", "Ｂ"), ("x", "y"), ("A", "2")])
+    @pytest.mark.parametrize("separator", ["、", "・", " "])
+    def test_answer_labels_are_compared_as_items_before_rejecting_a_loop(self, a, b, separator):
+        # 血液型などの解答列。区切りを消すと同じ二文字が六回並ぶ。
+        both = a + b
+        text = separator.join((both, a, b, a, b, both, a, b, both)) + "。"
+        assert hallucination_reason(ASRResult(text=text), audio_s=5.0) is None
+        for suffix in ("", both + "。"):
+            loop = text * 2 + suffix
+            assert hallucination_reason(ASRResult(text=loop), audio_s=10.0) == "repetition_loop"
+
     @pytest.mark.parametrize("digit", list("二三四五六七八九"))
     def test_answer_lists_can_differ_even_with_only_two_item_lengths(self, digit):
         answers = "十二、十、二十、二、十二、十、二、十二。".replace("二", digit)
