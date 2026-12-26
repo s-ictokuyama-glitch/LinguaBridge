@@ -316,7 +316,13 @@ MUTATIONS = [
     ("reuse_previous_recorder", "server/lesson.py", "                self._recorder = self._new_recorder()", "                pass", "recording_ownership"),
     ("retain_retry_next_lesson", "web/teacher.js", "    state.recordingSaveError = null;\n  }\n  setPageState(s);", "  }\n  setPageState(s);", "retry_reset"),
     ("allocate_retry_destination", "server/recorder.py", "        if self._session_dir is None:", "        if True:", "saved_destination"),
-    ("overwrite_previous_recording", "server/recorder.py", "session_dir.mkdir(exist_ok=False)", "session_dir.mkdir(exist_ok=True)", "saved_immutable"),
+    # 既存ディレクトリを再利用するだけでは、別時限のファイルへの追記は所有確認で止まる。
+    ("reuse_occupied_directory", "server/recorder.py",
+     "session_dir.mkdir(exist_ok=False)", "session_dir.mkdir(exist_ok=True)", "recording_ownership"),
+    ("overwrite_previous_recording", "server/recorder.py",
+     "                except FileExistsError:",
+     '                except FileExistsError:\n                    (session_dir / "transcript.jsonl").write_bytes(b"")',
+     "saved_immutable"),
     ("mislabel_save_error", "server/lesson.py", 'code="recording_save_failed"', 'code="recording_pending"', "save_error_notified"),
 ]
 
