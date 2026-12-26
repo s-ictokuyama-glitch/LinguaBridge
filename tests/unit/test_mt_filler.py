@@ -40,6 +40,7 @@ class FixedTextASR(FakeASREngine):
         ("あのー、水半球と言います。", "水半球と言います。"),
         ("あのう、少し待ってください。", "少し待ってください。"),
         ("あの、質問はありますか。", "質問はありますか。"),
+        ("あの、地図を見てください。", "地図を見てください。"),
         ("そのー、地球の半分です。", "地球の半分です。"),
         ("まあ、それで構いません。", "それで構いません。"),
         ("うーん、難しいですね。", "難しいですね。"),
@@ -77,6 +78,15 @@ def test_strips_standalone_fillers(raw: str, expected: str) -> None:
         "あの、あいつ、あれ。",
         "あの、これら、それら、あれら。",
         "あの、どれ？",
+        "あの、あれの二語を書いてください。",
+        "あの・あちらを使います。",
+        "あの、どれが問題ですか。",
+        "あの、「あれ」、「あそこ」を読みます。",
+        "あの、あれです。",
+        "あの、こちらでした。",
+        "あの、ある、いわゆる。",
+        "あの、大きな。",
+        "あの、大きなと小さなです。",
         "話し手からも聞き手からも遠いときは、あの。",
         "はい、そうです。",
         "水は液体です。",
@@ -157,19 +167,20 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
     asyncio.run(scenario())
 
 
-def test_different_demonstrative_lists_with_identical_context_keep_distinct_translations(tmp_path):
+@pytest.mark.parametrize("short", ["あれ、あそこ、あちら。", "あれとあそこを書いてください。", "大きな、小さな。"])
+def test_different_lists_with_identical_context_keep_distinct_translations(tmp_path, short):
     intro = ["例を言います。", "遠くのものを指します。"]
-    short = "あれ、あそこ、あちら。"
     full = "あの、" + short
     spoken = [*intro, short, *intro, full]
 
     async def scenario():
         config = AppConfig(vad=VadConfig(engine="energy", threshold=300))
         roster = Roster()
-        student = RecordingSocket()
-        await roster.add(student, "student", "en")
+        students = {lang: RecordingSocket() for lang in ("en", "zh")}
+        for lang, student in students.items():
+            await roster.add(student, "student", lang)
         asr = FixedTextASR("")
-        mt = FakeTranslationEngine(["en"])
+        mt = FakeTranslationEngine(list(students))
         pipeline = Pipeline(roster, config, asr, mt)
         recorder = SessionRecorder(tmp_path, config.language_codes)
         pipeline.on_utterance = recorder.append_utterance
@@ -186,11 +197,12 @@ def test_different_demonstrative_lists_with_identical_context_keep_distinct_tran
         finally:
             await pipeline.stop()
         saved = recorder.write(final=True)
-        captions = [message for message in student.sent if message["type"] == "caption"]
-        assert [message["ja"] for message in captions] == spoken
-        assert [message["text"] for message in captions] == [f"[en] {text}" for text in spoken]
-        assert mt.calls[-1] == (full, "en")
-        assert f"[en] {full}" in (saved / "transcript.en.md").read_text(encoding="utf-8")
+        for lang, student in students.items():
+            captions = [message for message in student.sent if message["type"] == "caption"]
+            assert [message["ja"] for message in captions] == spoken
+            assert [message["text"] for message in captions] == [f"[{lang}] {text}" for text in spoken]
+            assert f"[{lang}] {full}" in (saved / f"transcript.{lang}.md").read_text(encoding="utf-8")
+        assert sorted(mt.calls[-2:]) == [(full, "en"), (full, "zh")]
 
     asyncio.run(scenario())
 
