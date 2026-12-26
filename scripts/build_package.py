@@ -320,6 +320,18 @@ def _relative_path(value: str, field: str) -> PurePosixPath:
     return path
 
 
+def _check_packaged_dictionary(value: str | None, field: str) -> None:
+    if not value:
+        return
+    relative = Path(value)
+    source = ROOT / relative
+    if (not relative.is_relative_to(Path("server")) or ".." in relative.parts
+            or "__pycache__" in relative.parts or relative.suffix.lower() == ".pyc"
+            or not source.resolve().is_relative_to((ROOT / "server").resolve())
+            or not source.is_file()):
+        raise BuildError(f"{field} は server/ 配下の同梱ファイルへの相対パスにしてください: {relative}")
+
+
 def _load_build_config(config_path: Path, override: Path | None) -> AppConfig:
     for path in (config_path, override):
         if path is not None and not path.is_file():
@@ -401,19 +413,16 @@ def _inspect_bundle(
     for name in exclude:
         if name in required:
             raise BuildError(f"{name} は {', '.join(required[name])} が必要としています。除外できません")
+    if config.asr.engine == "haas-onnx":
+        _check_packaged_dictionary(config.asr.haas_onnx.hotwords_file, "asr.haas_onnx.hotwords_file")
+    if config.mt.engine == "hy-mt2":
+        _check_packaged_dictionary(config.mt.glossary_file, "mt.glossary_file")
     if "reazonspeech" in required and config.asr.engine in ("haas-onnx", "sherpa"):
         if config.asr.engine == "haas-onnx":
             model_path = _relative_path(config.asr.sherpa.model, "asr.sherpa.model")
             if model_path.as_posix() != SPECS_BY_NAME["reazonspeech"].subdir:
                 raise BuildError(f"asr.sherpa.model: 登録モデルと一致しないパスです: {model_path}")
-        if config.asr.sherpa.hotwords_file:
-            relative = Path(config.asr.sherpa.hotwords_file)
-            hotwords = ROOT / relative
-            if (not relative.is_relative_to(Path("server")) or ".." in relative.parts
-                    or not hotwords.resolve().is_relative_to((ROOT / "server").resolve())
-                    or not hotwords.is_file()):
-                raise BuildError("asr.sherpa.hotwords_file は server/ 配下の既存ファイルへの"
-                                 f"相対パスにしてください: {relative}")
+        _check_packaged_dictionary(config.asr.sherpa.hotwords_file, "asr.sherpa.hotwords_file")
     models = []
     missing = []
     for name in sorted(required):
