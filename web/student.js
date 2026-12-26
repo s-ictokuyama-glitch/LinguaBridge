@@ -729,7 +729,9 @@ function handleMessage(msg) {
           state.preserveScrollOnNextRender = true;
         }
       }
-      scheduleCaptionRender();
+      // 終了通知より遅れた訳は、次の描画フレームまでに時限が替わっても反映する。
+      if (state.ended) flushCaptionRender();
+      else scheduleCaptionRender();
       break;
     }
     case "session":
