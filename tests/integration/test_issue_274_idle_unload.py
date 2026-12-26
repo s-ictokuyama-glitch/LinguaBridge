@@ -188,7 +188,9 @@ def test_failed_reprepare_stays_unavailable_and_reports_lost_speech_until_recove
             assert wait_for(socket, proto.InferenceStatus).state == "repreparing"
         _wait_until(lambda: not pipeline._asr_runner.has_live_process)
         assert client.get("/ready").status_code == 503
-        assert client.get("/healthz").json()["repreparing"]
+        health = client.get("/healthz")
+        assert health.status_code == 200
+        assert health.json() == {"status": "ok", "ready": False, "repreparing": True}
         with client.websocket_connect("/ws") as late:
             assert join_student(late, "zh").inference_state == "repreparing"
 
@@ -209,6 +211,7 @@ def test_failed_reprepare_stays_unavailable_and_reports_lost_speech_until_recove
         for messages in (teacher_messages, student_messages):
             assert [m.state for m in messages if isinstance(m, proto.InferenceStatus)] == ["ready"]
         assert client.get("/ready").status_code == 200
+        assert client.get("/healthz").json() == {"status": "ok", "ready": True, "repreparing": False}
 
 
 def test_restarting_before_idle_unload_deadline_cancels_timer_and_keeps_processes():
