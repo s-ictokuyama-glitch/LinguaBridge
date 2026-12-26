@@ -201,11 +201,11 @@ def write_certificate_pair(
             temporary = path.parent / f".cert-{uuid.uuid4().hex}"
             _write_new_file(temporary, value, path if path.exists() else source, cleanup)
             staged.append(temporary)
-        for path, temporary in zip(paths, staged):
-            if temporary is None:
+        for path, replacement in zip(paths, staged):
+            if replacement is None:
                 path.unlink(missing_ok=True)
             else:
-                os.replace(temporary, path)
+                os.replace(replacement, path)
         cleanup.pop_all()
 
 
