@@ -144,6 +144,22 @@ class TestEngineAgnosticHallucinationFilter:
         answers = "十二、十、二十、二、十二、十、二、十二。".replace("二", digit)
         assert hallucination_reason(ASRResult(text=answers), audio_s=4.0) is None
 
+    @pytest.mark.parametrize("separator", ["、", "，", "。", "・", " "])
+    @pytest.mark.parametrize(
+        "answers",
+        [
+            ("十二", "十二", "十", "二十", "二", "十二", "十二"),
+            ("十三", "十", "三十", "三", "十三", "十三", "十", "三"),
+        ],
+        ids=["both-ends", "middle"],
+    )
+    def test_adjacent_equal_answers_do_not_make_the_list_a_loop(self, answers, separator):
+        text = separator.join(answers) + "。"
+        assert hallucination_reason(ASRResult(text=text), audio_s=4.0) is None
+        for ending in ("", answers[0] + "。"):
+            loop = text * 2 + ending
+            assert hallucination_reason(ASRResult(text=loop), audio_s=9.0) == "repetition_loop"
+
     @pytest.mark.parametrize(
         ("ending", "reason"),
         [("タン。", "repetition_loop"), ("タン、タンタン。", "repetition_loop"), ("タンタンタンタン。", None)],
