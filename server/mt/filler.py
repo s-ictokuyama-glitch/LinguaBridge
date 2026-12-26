@@ -31,18 +31,29 @@ _FILLER_ALT = "|".join(re.escape(item) for item in FILLERS if item != "あの")
 _CANDIDATE_RE = re.compile(rf"(?:{_FILLER_ALT})(?:{_SEP}+|$)")
 _PUNCT_ONLY_RE = re.compile(r"^[\s、，,。．…・!！?？「」『』（）()]+$")
 
-# 短い仮名語や引用の読み上げを保護する。助詞や「です」「ます」で終わる節は含めない。
-_KANA_WORD = r"[ぁ-ゖァ-ヶー]{1,4}(?<![はがをにでの])(?<!です)(?<!ます)"
+# 短い仮名語、英字、引用の読み上げを保護する。助詞や「です」「ます」で終わる節は含めない。
+_SHORT_KANA = r"[ぁ-ゖァ-ヶー]{1,4}"
+_KANA_WORD = rf"{_SHORT_KANA}(?<![はがをにでの])(?<!です)(?<!ます)"
+_KANJI_RE = re.compile(r"[一-龠々]")
 _QUOTED_WORD = r"[^「」『』、，,。．・\s]{1,4}"
-_ITEM = rf"(?:{_KANA_WORD}|「{_QUOTED_WORD}」|『{_QUOTED_WORD}』)"
-_COMMA = r"\s*[、，,]\s*"
-_WORD_LIST_RE = re.compile(rf"{_ITEM}(?:{_COMMA}{_ITEM})+[。．！!]?")
+_ITEM = rf"(?:{_KANA_WORD}|[A-Za-zＡ-Ｚａ-ｚ]|「{_QUOTED_WORD}」|『{_QUOTED_WORD}』)"
+_LIST_SEP = r"[、，,・\s]+"
+# 区切りまで読めた語を分割し直して「えーと」の末尾を助詞と誤認しない。
+_WORDS = rf"(?:{_ITEM}{_LIST_SEP})++{_ITEM}"
+_WORD_LIST_RE = re.compile(rf"{_WORDS}[。．！!]?")
 
-# 3語以上の列挙は最初の語を削る前に判定する。言い淀みが2つ続く導入は除く。
+# 言い淀みに続く指示や質問は列挙に含めない。語を読む、書く、比べる指示は保護する。
 _QUOTE = r"(?:「[^「」]+」|『[^『』]+』)"
+_INTRO = rf"(?:(?:{_FILLER_ALT}){_LIST_SEP})++"
+_CLAUSE_START = (
+    rf"(?:{_SHORT_KANA}[？?]|[こそあど]の[一-龠々ァ-ヶ]"
+    r"|(?:[こそあど](?:れら?|ちら|っち|う)|[こそど]こ|あそこ)[はがをにで]"
+    r"|(?:きのう|きょう|あした|あす|いま|つぎ|こんど)は"
+    rf"|{_KANA_WORD}[はがをにで](?![読書比並]|発音)[^、，,。．…・\s]*(?:ます|ください|ですか))"
+)
 _EMBEDDED_LIST = (
-    rf"(?:^|[、，,。．])\s*(?!(?:(?:{_FILLER_ALT}){_COMMA}){{2}})"
-    rf"{_ITEM}(?:{_COMMA}{_ITEM}){{2,}}(?=[はがをにでのと。．！？!?]|です|$)"
+    rf"(?:^|[、，,。．\s])\s*(?!{_INTRO}{_CLAUSE_START})"
+    rf"{_WORDS}(?=[はがをにでのと。．！？!?]|です|$)"
 )
 _REMAINING_RE = re.compile(rf"({_EMBEDDED_LIST}|{_QUOTE})|(^|{_SEP}+)(?:{_FILLER_ALT})({_SEP}+|$)")
 
@@ -78,6 +89,9 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     """
     cleaned = text_ja.strip()
     match = _CANDIDATE_RE.search(cleaned)
+    if match and match.start() == 0 and _KANJI_RE.match(cleaned, match.end()):
+        cleaned = cleaned[match.end():]
+        match = _CANDIDATE_RE.search(cleaned)
     if match and _WORD_LIST_RE.fullmatch(cleaned):
         return text_ja
     while match:
