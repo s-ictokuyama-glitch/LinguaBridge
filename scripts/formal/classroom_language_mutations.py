@@ -9,6 +9,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 MUTATIONS = (
+    ("context_capped_by_replay", "caption_history", "EEZ 111 111 asr --history-resend 1", "translation_context",
+     "deque(maxlen=context_utterances)", "deque(maxlen=min(maxlen, context_utterances))"),
     ("fixed_language_order", "caption_delivery", "EZF 111 111 asr", "language_rotation",
      "self._lang_schedule_cursor += 1", "self._lang_schedule_cursor += 0"),
     ("drop_context", "caption_delivery", "EEZ 111 111 asr", "translation_context",
