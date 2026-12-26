@@ -28,15 +28,23 @@ FILLERS: tuple[str, ...] = (
 # 中点は語を並べる記号なので、言い淀みの境界にしない。
 _SEP = r"[、，,。．…\s]"
 _FILLER_ALT = "|".join(re.escape(item) for item in FILLERS if item != "あの")
-_CANDIDATE_RE = re.compile(rf"(?:{_FILLER_ALT})(?={_SEP}|$)")
-_LEADING_RE = re.compile(rf"^(?:(?:{_FILLER_ALT}){_SEP}+)+")
-_REMAINING_RE = re.compile(rf"({_SEP}+)(?:{_FILLER_ALT})({_SEP}+|$)")
+_CANDIDATE_RE = re.compile(rf"(?:{_FILLER_ALT})(?:{_SEP}+|$)")
 _PUNCT_ONLY_RE = re.compile(r"^[\s、，,。．…・!！?？「」『』（）()]+$")
 
 # 短い仮名語や引用の読み上げを保護する。助詞や「です」「ます」で終わる節は含めない。
 _KANA_WORD = r"[ぁ-ゖァ-ヶー]{1,4}(?<![はがをにでの])(?<!です)(?<!ます)"
-_ITEM = rf"(?:{_KANA_WORD}|「[^」]+」|『[^』]+』)"
-_WORD_LIST_RE = re.compile(rf"{_ITEM}(?:\s*[、，,]\s*{_ITEM})+[。．！？!?]?")
+_QUOTED_WORD = r"[^「」『』、，,。．・\s]{1,4}"
+_ITEM = rf"(?:{_KANA_WORD}|「{_QUOTED_WORD}」|『{_QUOTED_WORD}』)"
+_COMMA = r"\s*[、，,]\s*"
+_WORD_LIST_RE = re.compile(rf"{_ITEM}(?:{_COMMA}{_ITEM})+[。．！!]?")
+
+# 説明文では、言い淀み以外の語から始まる3語以上の列挙と、引用の内側を保護する。
+_QUOTE = r"(?:「[^「」]+」|『[^『』]+』)"
+_EMBEDDED_LIST = (
+    rf"(?:^|[、，,。．])(?!(?:{_FILLER_ALT}|あの)+{_COMMA})"
+    rf"{_ITEM}(?:{_COMMA}{_ITEM}){{2,}}(?=[のをと。．]|です|$)"
+)
+_REMAINING_RE = re.compile(rf"({_EMBEDDED_LIST}|{_QUOTE})|({_SEP}+)(?:{_FILLER_ALT})({_SEP}+|$)")
 
 # 「あの」自体を読む列挙・引用と区別できる場合だけ除く。
 # 「質問は…」「地図を…」のように名詞と助詞で始まる一節か、「あの人…」への言い直しに限る。
@@ -47,7 +55,9 @@ _LEADING_ANO_RE = re.compile(
 
 
 def _keep_separator(match: re.Match[str]) -> str:
-    before_sep, after_sep = match.groups()
+    protected, before_sep, after_sep = match.groups()
+    if protected:
+        return protected
     if "。" in before_sep:
         return before_sep
     if "。" in after_sep:
@@ -62,19 +72,21 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     発話の意味・存在を失わないよう原文をそのまま返す。
     """
     cleaned = text_ja.strip()
-    if _CANDIDATE_RE.search(cleaned):
-        if _WORD_LIST_RE.fullmatch(cleaned):
-            return text_ja
-        cleaned = _LEADING_RE.sub("", cleaned)
-        while True:
+    match = _CANDIDATE_RE.search(cleaned)
+    if match and _WORD_LIST_RE.fullmatch(cleaned):
+        return text_ja
+    while match:
+        if match.start() == 0:
+            cleaned = cleaned[match.end():]
+        else:
             updated = _REMAINING_RE.sub(_keep_separator, cleaned)
             if updated == cleaned:
                 break
-            cleaned = updated
-        cleaned = cleaned.strip()
+            cleaned = updated.strip()
+        match = _CANDIDATE_RE.search(cleaned)
 
     if cleaned.startswith("あの"):
         cleaned = _LEADING_ANO_RE.sub("", cleaned)
-    if not cleaned or _PUNCT_ONLY_RE.match(cleaned) or cleaned in FILLERS:
+    if cleaned != text_ja and (not cleaned or _PUNCT_ONLY_RE.match(cleaned) or cleaned in FILLERS):
         return text_ja
     return cleaned
