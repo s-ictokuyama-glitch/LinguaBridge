@@ -1297,9 +1297,10 @@ function flushAudioQueue() {
     clearAudioQueue();
     return;
   }
+  // 終了確定後は新しい音声が増えない。切断でタイマーが消える前に残りと終了指示を渡す。
   while (
     pendingAudioQueue.length > 0 &&
-    (state.ws.bufferedAmount || 0) <= WS_BUFFERED_LIMIT_BYTES
+    (state.stopPending === "end" || (state.ws.bufferedAmount || 0) <= WS_BUFFERED_LIMIT_BYTES)
   ) {
     const chunk = pendingAudioQueue.shift();
     state.ws.send(chunk.buffer);
