@@ -364,6 +364,10 @@ def test_listener_shutdown_flushes_records_and_delivers_before_socket_close(
                         assert await asyncio.to_thread(asr.gate.entered.wait, 2)
                     else:
                         await receive(teacher, "asr_final", seq=1, ja=PHRASE_2000)
+                        await receive(
+                            teacher, "translation_preview", seq=1, lang="en",
+                            text=f"[en] {PHRASE_2000}", untranslated=False,
+                        )
                         await receive(student, "caption", seq=1, ja=PHRASE_2000)
                     for ws in (teacher, student):
                         with pytest.raises(websockets.ConnectionClosed) as closed:
