@@ -16,7 +16,7 @@ from datetime import datetime
 from email.parser import BytesParser
 from email.policy import compat32
 import hashlib
-from importlib import metadata, util
+from importlib import metadata
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -1643,20 +1643,10 @@ def _watch_directory_or_absence(
             return
 
 
-def _silero_model_file(
-    *, read_set: ValidationReadSet | None = None
-) -> Path:
-    spec = util.find_spec("faster_whisper")
-    if spec is None or spec.origin is None:
-        raise PerformanceEvidenceError("Silero VADを提供するfaster-whisperがありません")
-    origin = (
-        _absolute_path(Path(spec.origin))
-        if read_set is not None
-        else Path(spec.origin).resolve()
-    )
-    path = origin.parent / "assets" / "silero_vad_v6.onnx"
+def _runtime_file(path: Path, label: str) -> Path:
+    path = _assert_no_link_components(path, description=label)
     if not path.is_file():
-        raise PerformanceEvidenceError(f"Silero VADモデルがありません: {path}")
+        raise PerformanceEvidenceError(f"{label}がありません: {path}")
     return path
 
 
@@ -1683,8 +1673,10 @@ def _runtime_assets(
         *_MT_DISTRIBUTIONS[mt_engine],
     }
     if config.vad.engine == "silero":
-        files.append(_silero_model_file(read_set=read_set))
-        distributions |= {"faster-whisper", "onnxruntime"}
+        files.append(
+            _runtime_file(root / "server/audio/assets/silero_vad_v6.onnx", "Silero VADモデル")
+        )
+        distributions.add("onnxruntime")
     elif config.vad.engine != "energy":
         raise PerformanceEvidenceError(f"未監査のVADエンジンです: {config.vad.engine}")
 
