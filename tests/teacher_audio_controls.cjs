@@ -403,7 +403,7 @@ test("pause retains mic/AudioContext while end releases both, and restart after 
   assert.equal(h.sockets[0].sentBinary[2][0], 1500);
 });
 
-async function pendingStart(phase) {
+async function pendingStart(phase, { missingDevice = false } = {}) {
   const gate = Promise.withResolvers();
   let waiting = false;
   const waitOnce = () => {
@@ -414,6 +414,7 @@ async function pendingStart(phase) {
   const h = await createTeacherHarness({
     stored: { lb_mic_device_id: "usb-1" },
     getUserMediaImpl: async (constraints, Stream) => {
+      if (missingDevice && constraints.audio.deviceId) throw new Error("USB microphone removed");
       if (phase === "permission") await waitOnce();
       return new Stream(constraints);
     },
@@ -591,6 +592,26 @@ test("a lost microphone does not trigger a new capture while disconnected", asyn
   await h.flushMicrotasks();
   assert.equal(h.gumConstraints.length, 1);
 });
+
+for (const phase of ["permission", "resume", "worklet"]) {
+  test(`disconnect during ${phase} cannot activate the fallback microphone`, async () => {
+    const { h, gate, start } = await pendingStart(phase, { missingDevice: true });
+    assert.deepEqual(h.gumConstraints.map(({ audio }) => audio.deviceId?.exact), ["usb-1", undefined]);
+    await h.sockets[0].emit("close", { code: 1006 });
+    assert.ok(h.streams.every((stream) => stream.track.readyState === "ended"));
+    gate.resolve();
+    await start;
+    await h.flushMicrotasks();
+    assert.deepEqual(h.streams.map((stream) => stream.track.readyState), ["ended"]);
+    assert.ok(h.contexts.every((ctx) => ctx.closed));
+
+    h.timers.find((timer) => timer.delay === 2000).fn();
+    await h.sockets[1].emit("open");
+    await h.click("start-btn");
+    h.emitPcm(3000);
+    assert.equal(h.sockets[1].sentBinary[0][0], 3000);
+  });
+}
 
 for (const outcome of ["grant", "failure"]) {
   test(`disconnect cancels auto-recovery before a late ${outcome}`, async () => {
