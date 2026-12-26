@@ -105,6 +105,17 @@ def test_build_prompt_fixed_glossary_prefix_and_readonly_context() -> None:
     assert "葉の中には葉緑体があります。" in prompt
 
 
+@pytest.mark.parametrize("glossary", [(), ("降水量: precipitation",)])
+def test_prompt_separates_the_previous_explanation_from_a_short_answer(glossary):
+    context = ("年間の降水量を調べました。", "昨年の観測値は1247ミリメートルです。")
+    prompt = build_prompt("ここまで", "English", context=context, glossary=glossary)
+    background, delimiter, instruction = prompt.partition("\n\n---\n\n")
+    assert delimiter and "\n".join(context) in background
+    assert "1247" not in instruction
+    assert instruction.split("\n\n")[-1] == "ここまで"
+    assert "English" in instruction
+
+
 def test_hymt_engine_uses_target_only_token_budget_and_positional_context(tmp_path: Path) -> None:
     gguf = tmp_path / "Hy-MT2-1.8B-Q4_K_M.gguf"
     gguf.write_bytes(b"stub")
