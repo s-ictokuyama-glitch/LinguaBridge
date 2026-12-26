@@ -832,8 +832,8 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
   }
 
   /** 指定デバイスのマイクストリームを取る（グラフには触らない）。 */
-  function getMicStream(deviceId) {
-    const preset = MIC_PRESETS[micPresetKey] || MIC_PRESETS[DEFAULT_MIC_PRESET];
+  function getMicStream(deviceId, presetKey) {
+    const preset = MIC_PRESETS[presetKey] || MIC_PRESETS[DEFAULT_MIC_PRESET];
     const audio = {
       channelCount: 1,
       echoCancellation: preset.echoCancellation,
@@ -925,7 +925,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
         }
         if (targetCtx !== audioCtx || !isLive() || !micReady) return false;
         if (!hasLiveMic()) {
-          const pending = requestMic("recover", micDeviceId);
+          const pending = micRequest?.result === null ? micRequest : requestMic("recover", micDeviceId);
           const outcome = await pending.done;
           if (outcome.status === "superseded") return false;
           if (outcome.status !== "ready") {
@@ -961,7 +961,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
    * 切替で無音の穴を作らない。
    * マイクの切替では `AudioContext` と現在の `AudioWorkletNode` を使い回す。
    */
-  function attachStream(stream, deviceId) {
+  function attachStream(stream, deviceId, presetKey) {
     const source = audioCtx.createMediaStreamSource(stream);
     source.connect(workletNode);
     if (micSource) micSource.disconnect();
@@ -972,6 +972,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
     micSource = source;
     micStream = stream;
     micDeviceId = deviceId;
+    micPresetKey = presetKey;
     trackMuted = false;
     for (const track of stream.getAudioTracks()) {
       track.onended = handleTrackEnded;
@@ -980,6 +981,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
     }
     onReadinessChange();
     storageSet(STORAGE_MIC_DEVICE, deviceId);
+    storageSet(STORAGE_MIC_PRESET, presetKey);
   }
 
   /** select の操作。失敗したら選択を元へ戻し、理由を出す。 */
@@ -992,23 +994,21 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
       return;
     }
     if (wanted === micDeviceId && micRequest?.result !== null) return;
-    await requestMic("select", wanted).done;
+    const preset = micRequest?.result === null ? micRequest.presetKey : micPresetKey;
+    await requestMic("select", wanted, preset).done;
   }
 
   async function onMicPresetChanged() {
-    const previous = micPresetKey;
     const wanted = resolvePresetKey(micPreset.value);
-    if (wanted === previous) return;
-    micPresetKey = wanted;
     micPreset.value = wanted;
-    storageSet(STORAGE_MIC_PRESET, wanted);
-    if (!micReady) return;
-    const outcome = await requestMic("preset", micDeviceId).done;
-    if (outcome.status === "failed") {
-      micPresetKey = previous;
-      micPreset.value = previous;
-      storageSet(STORAGE_MIC_PRESET, previous);
+    if (!micReady) {
+      micPresetKey = wanted;
+      storageSet(STORAGE_MIC_PRESET, wanted);
+      return;
     }
+    if (wanted === micPresetKey && micRequest?.result !== null) return;
+    const device = micRequest?.result === null ? micRequest.deviceId : micDeviceId;
+    await requestMic("preset", device, wanted).done;
   }
 
   function hasLiveMic() {
@@ -1036,7 +1036,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
     micRequest = null;
   }
 
-  function requestMic(intent, deviceId) {
+  function requestMic(intent, deviceId, presetKey = micPresetKey) {
     const requestedWhileConnected = Boolean(session());
     cancelMicRequest();
     // 初期化中だけ、取得条件と表示が食い違わないよう選択を固定する。
@@ -1048,6 +1048,9 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
     }
     let resolve;
     const request = {
+      // 機器とモードを1組で引き継ぎ、接続できた組だけを保存する。
+      deviceId,
+      presetKey,
       result: null,
       done: new Promise((done) => { resolve = done; }),
       settle(result) {
@@ -1067,12 +1070,12 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
       let notice = "";
       try {
         try {
-          stream = await getMicStream(acquiredId);
+          stream = await getMicStream(acquiredId, presetKey);
         } catch (err) {
           if (micRequest !== request) return;
           if (intent !== "recover" || !acquiredId) throw err;
           if (!session()) throw err;
-          stream = await getMicStream("");
+          stream = await getMicStream("", presetKey);
           acquiredId = "";
           notice = "前回選んだマイクを使えませんでした。既定のマイクを使います。";
         }
@@ -1085,7 +1088,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
           await initializeCapture(stream);
           if (micRequest !== request) return;
         }
-        attachStream(stream, acquiredId);
+        attachStream(stream, acquiredId, presetKey);
         if (!micReady) {
           micReady = true;
           resetRecoveryBudget();
@@ -1105,6 +1108,7 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
           stream.getTracks().forEach((track) => track.stop());
         }
         micSelect.value = micDeviceId;
+        if (micPreset) micPreset.value = micPresetKey;
         if (intent === "select") {
           showMicNotice(`このマイクを使えませんでした（${error.name}）。前のマイクのままです。`);
         } else if (intent === "preset") {
@@ -1141,6 +1145,10 @@ function createMicrophone({ micSelect, micPreset, micStatus }, onReadinessChange
 
   function release() {
     if (micReady || micRequest) micStatus.textContent = "マイクを停止しました。";
+    if (micRequest?.result === null) {
+      micSelect.value = micDeviceId;
+      if (micPreset) micPreset.value = micPresetKey;
+    }
     cancelMicRequest();
     micReady = false;
     autoRecoverPromise = null;
