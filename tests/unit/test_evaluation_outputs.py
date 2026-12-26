@@ -73,7 +73,7 @@ def test_smoke_report_cannot_replace_a_test_input(tmp_path, monkeypatch, audio, 
     before = target.read_bytes()
     output = destination(tmp_path, target, link)
     monkeypatch.setattr(sys, "argv", ["smoke", "--package-dir", str(package),
-                                     "--wav", str(audio), "--json", str(output)])
+                                     "--wav", str(audio), "--expected-utterances", "1", "--json", str(output)])
     run = Mock(return_value={"status": "PASS"})
     monkeypatch.setattr(smoke, "run_smoke", run)
     with pytest.raises(SystemExit) as error:
@@ -87,7 +87,8 @@ def test_separate_result_can_be_updated(tmp_path, monkeypatch, audio):
     result = tmp_path / "report.json"
     result.write_bytes(b"old report")
     content = audio.read_bytes()
-    monkeypatch.setattr(sys, "argv", ["smoke", "--stage-current", "--wav", str(audio), "--json", str(result)])
+    monkeypatch.setattr(sys, "argv", ["smoke", "--stage-current", "--wav", str(audio),
+                                      "--expected-utterances", "1", "--json", str(result)])
     monkeypatch.setattr(smoke, "run_smoke", lambda **_: {"status": "PASS"})
     assert smoke.main() == 0
     assert json.loads(result.read_text(encoding="utf-8")) == {"status": "PASS"}

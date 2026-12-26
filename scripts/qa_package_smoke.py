@@ -4,6 +4,9 @@
   # 展開済み配布パッケージを検証:
   python scripts/qa_package_smoke.py --package-dir C:\\LinguaBridge --wav tests/fixtures/ja/03.wav
 
+  # 独自の音声は、認識結果とは独立に決めた確定発話数を指定する。
+  python scripts/qa_package_smoke.py --package-dir C:\\LinguaBridge --wav two.wav --expected-utterances 2
+
   # 現在のコード＋実モデルから一時的なポータブル配置（app/ + data/）を作って検証:
   python scripts/qa_package_smoke.py --stage-current --models-dir "%LOCALAPPDATA%/LinguaBridge/models"
 """
@@ -85,7 +88,7 @@ async def _receive(ws) -> dict:
     return message
 
 
-async def _collect_utterances(teacher, students: dict) -> list[dict]:
+async def _collect_utterances(teacher, students: dict, expected_utterances: int) -> list[dict]:
     # 一時停止で音声が確定しても、ASR 待ちの発話はその後に届く。
     await teacher.send(json.dumps({"type": "control", "action": "pause"}))
     rows: list[dict] = []
@@ -99,10 +102,12 @@ async def _collect_utterances(teacher, students: dict) -> list[dict]:
         elif msg["type"] == "session":
             paused = msg["state"] == "paused"
         elif paused and msg["type"] == "stats":
-            if msg["queue_depth"] == msg["audio_queue_seconds"] == msg["mt_queue_depth"] == 0:
+            if not msg.get("live_pending") and (
+                msg["queue_depth"] == msg["audio_queue_seconds"] == msg["mt_queue_depth"] == 0
+            ):
                 break
-    if not rows:
-        raise RuntimeError("確定した発話がありません")
+    if len(rows) != expected_utterances:
+        raise RuntimeError(f"確定発話数が一致しません（期待 {expected_utterances} 件、受信 {len(rows)} 件）")
 
     for lang, ws in students.items():
         for row in rows:
@@ -128,7 +133,8 @@ async def _collect_utterances(teacher, students: dict) -> list[dict]:
 
 
 async def _run_live_ws_smoke(
-    base_http: str, wav_path: Path, proc: subprocess.Popen[bytes], timeout_s: float = 90.0,
+    base_http: str, wav_path: Path, proc: subprocess.Popen[bytes], *, expected_utterances: int,
+    timeout_s: float = 90.0,
 ) -> dict:
     import websockets
 
@@ -169,9 +175,9 @@ async def _run_live_ws_smoke(
             for offset in range(0, len(pcm), packet):
                 await teacher_ws.send(pcm[offset : offset + packet])
                 await asyncio.sleep(0.02)
-            rows = await _collect_utterances(teacher_ws, {"en": en_ws, "zh": zh_ws})
+            rows = await _collect_utterances(teacher_ws, {"en": en_ws, "zh": zh_ws}, expected_utterances)
         elapsed_ms = int((time.monotonic() - t_start) * 1000)
-        return {"elapsed_ms": elapsed_ms, **rows[0], "utterances": rows}
+        return {"elapsed_ms": elapsed_ms, "expected_utterances": expected_utterances, **rows[0], "utterances": rows}
 
 
 def _stage_portable_package(stage_root: Path, models_dir: Path) -> tuple[Path, Path]:
@@ -199,6 +205,7 @@ def run_smoke(
     stage_current: bool,
     models_dir: Path | None,
     wav_path: Path,
+    expected_utterances: int,
     ready_timeout_s: float = 180.0,
 ) -> dict:
     with tempfile.TemporaryDirectory(prefix="lb-pkg-smoke-") as temp:
@@ -274,7 +281,9 @@ def run_smoke(
             try:
                 base_http = f"http://127.0.0.1:{http_port}"
                 ready_body = _wait_ready(base_http, proc, ready_timeout_s)
-                live = asyncio.run(_run_live_ws_smoke(base_http, wav_path, proc))
+                live = asyncio.run(_run_live_ws_smoke(
+                    base_http, wav_path, proc, expected_utterances=expected_utterances,
+                ))
             except Exception as exc:
                 log_file.flush()
                 tail = log_path.read_text(encoding="utf-8", errors="replace")[-3000:]
@@ -318,10 +327,22 @@ def main() -> int:
     source.add_argument("--stage-current", action="store_true", help="現在のコードから一時ポータブル配置を作成して検証")
     parser.add_argument("--models-dir", type=Path, default=None, help="実モデルディレクトリ（--stage-current 時）")
     parser.add_argument("--wav", type=Path, default=None, help="16kHz mono PCM16 日本語テスト音声 WAV")
+    parser.add_argument("--expected-utterances", type=int, help="音声の期待確定発話数（付属の03.wavは1件）")
     parser.add_argument("--json", type=Path, default=None, help="結果 JSON の出力先")
     args = parser.parse_args()
 
     wav_path = args.wav.resolve() if args.wav else _default_wav()
+    expected = args.expected_utterances
+    if expected is None:
+        try:
+            known_fixture = wav_path == _default_wav().resolve()
+        except FileNotFoundError:
+            known_fixture = False
+        if not known_fixture:
+            parser.error("独自の音声には --expected-utterances で確定発話数を指定してください")
+        expected = 1
+    if expected < 1:
+        parser.error("--expected-utterances は1以上を指定してください")
     if args.json:
         if args.package_dir:
             protected = [args.package_dir / "app", args.package_dir / "data"]
@@ -337,6 +358,7 @@ def main() -> int:
         stage_current=args.stage_current,
         models_dir=args.models_dir,
         wav_path=wav_path,
+        expected_utterances=expected,
     )
     rendered = json.dumps(report, ensure_ascii=False, indent=2)
     if args.json:

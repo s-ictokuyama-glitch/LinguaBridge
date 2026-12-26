@@ -390,7 +390,8 @@ def test_distribution_smoke_requires_selected_bundled_models(tmp_path, monkeypat
     monkeypatch.setattr(smoke, "_advertise_ip", lambda: "127.0.0.1")
     monkeypatch.setattr(smoke.subprocess, "Popen", launch)
     with pytest.raises(ServerStarted if valid else BuildError):
-        smoke.run_smoke(package_dir=tmp_path, stage_current=False, models_dir=None, wav_path=tmp_path / "test.wav")
+        smoke.run_smoke(package_dir=tmp_path, stage_current=False, models_dir=None,
+                        wav_path=tmp_path / "test.wav", expected_utterances=1)
 
 
 @pytest.mark.parametrize("text", [

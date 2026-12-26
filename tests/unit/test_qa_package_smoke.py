@@ -58,7 +58,9 @@ def check(tmp_path, monkeypatch):
             yield SimpleNamespace(send=AsyncMock(), recv=AsyncMock(side_effect=list(map(json.dumps, stream))))
 
         monkeypatch.setattr(websockets, "connect", connect)
-        return asyncio.run(smoke._run_live_ws_smoke("http://127.0.0.1:12345", wav, object(), timeout_s=3))
+        return asyncio.run(smoke._run_live_ws_smoke(
+            "http://127.0.0.1:12345", wav, object(), expected_utterances=2, timeout_s=3,
+        ))
 
     return run
 
