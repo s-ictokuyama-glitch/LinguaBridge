@@ -93,6 +93,27 @@ class TestEngineAgnosticHallucinationFilter:
     def test_repetition_loop_is_dropped_without_whisper_metrics(self, text: str):
         assert hallucination_reason(ASRResult(text=text)) == "repetition_loop"
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "1番から順に、" + "丸、" * 10 + "バツ、丸、バツ、最後だけ理由を書いてください。",
+            "丸、" * 6 + "バツ。",
+            "丸、" * 15 + "バツ。",
+            "ド、ドド、ドドド、ドドドド。",
+            "今度は、ド、ドド、ドドド、ドドドド。次は逆に弾いてください。",
+            "右、左、" * 6 + "止まれ。",
+            "右、左、" * 12 + "止まれ。",
+            "丸、" * 6 + "バツ、" + "丸、" * 6 + "三角。",
+            "1、2、" * 8 + "止まれ。",
+        ],
+    )
+    def test_counted_drills_with_distinct_answers_or_instructions_pass(self, text: str):
+        assert hallucination_reason(ASRResult(text=text), audio_s=14.0) is None
+
+    @pytest.mark.parametrize("text", ["はい、" * 6, "左、右、" * 8, "ド、" * 12, "ド、ドド、" * 7])
+    def test_the_same_short_drill_on_a_loop_is_still_rejected(self, text: str):
+        assert hallucination_reason(ASRResult(text=text), audio_s=14.0) == "repetition_loop"
+
     def test_text_compression_ratio_catches_long_repeated_phrase_without_whisper_metrics(self):
         reason = hallucination_reason(ASRResult(text="次のページを見てください。" * 5))
         assert reason is not None
