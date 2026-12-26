@@ -382,6 +382,13 @@ def _configured_choices(config: AppConfig) -> tuple[EngineChoice, ...]:
     return tuple(choices)
 
 
+def _distribution_values(config: AppConfig) -> dict:
+    values = config.model_dump(mode="json")
+    if "continue_threshold" not in config.vad.model_fields_set:
+        del values["vad"]["continue_threshold"]
+    return values
+
+
 def _inspect_bundle(
     config: AppConfig, *, models_dir: Path | None = None,
     include: tuple[str, ...] = (), exclude: tuple[str, ...] = (),
@@ -448,7 +455,7 @@ def _inspect_bundle(
         raise MissingModels(tuple(missing))
     distribution = config.model_copy(deep=True)
     distribution.models.dir = "models/"
-    return BundlePlan(yaml.safe_dump(distribution.model_dump(mode="json"), allow_unicode=True,
+    return BundlePlan(yaml.safe_dump(_distribution_values(distribution), allow_unicode=True,
                                      sort_keys=False), tuple(models))
 
 
@@ -565,7 +572,7 @@ def _interactive_config(config: AppConfig) -> tuple[AppConfig, tuple[str, ...]]:
         status = "（起動設定で同梱必須）" if spec.name in active else ""
         print(f"  {number}. {spec.name}{status} [{spec.license}]{note}")
     numbers = _numbers("番号（例 1,3） [Enter: なし]: ", len(SPECS), multiple=True)
-    return AppConfig.model_validate(selected.model_dump()), tuple(SPECS[n - 1].name for n in numbers)
+    return AppConfig.model_validate(_distribution_values(selected)), tuple(SPECS[n - 1].name for n in numbers)
 
 
 @contextmanager

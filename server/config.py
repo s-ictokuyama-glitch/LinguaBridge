@@ -178,6 +178,8 @@ class VadConfig(BaseModel):
             and self.threshold >= 0.35
         ):
             self.continue_threshold = 0.35
+            # 配布設定に書き出すとき、現地の開始しきい値に従う既定値と明示値を区別する。
+            self.model_fields_set.discard("continue_threshold")
         if self.continue_threshold is None:
             return self
         if self.engine == "silero" and self.continue_threshold > 1.0:
