@@ -633,19 +633,24 @@ async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path
 
 
 @pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
-@pytest.mark.parametrize("route", ["rejoin", "congestion", "already_busy", "ordinary", "late"])
+@pytest.mark.parametrize("route", ["rejoin", "queued_ordinary", "congestion", "already_busy", "ordinary", "late"])
 @run_async
 async def test_end_records_only_switches_requested_before_live_drain(
     tmp_path, monkeypatch, source, target, route,
 ):
     from threading import Event
 
+    from server.config import Language
+
     config = recording_config(tmp_path)
     congested = route in ("congestion", "already_busy")
-    requested = congested or route == "rejoin"
+    requested = congested or route in ("rejoin", "queued_ordinary")
     if congested:
         config.limits.mt_replay_watermark = 1
+    if route == "queued_ordinary":
+        config.languages.append(Language(code="ko", label="한국어"))
     live, release_live, replay, release_replay = (Event() for _ in range(4))
+    release_ordinary = Event()
     async with classroom(config) as lesson:
         client, student = await join(lesson, lang=source)
         _, teacher = await join(lesson, role="teacher")
@@ -659,9 +664,10 @@ async def test_end_records_only_switches_requested_before_live_drain(
             if lang == source and text != first["ja"]:
                 live.set()
                 assert release_live.wait(10)
-            if lang == target and text == first["ja"]:
+            if lang in (target, "ko") and text == first["ja"]:
                 replay.set()
-                assert release_replay.wait(10)
+                release = release_replay if lang == target else release_ordinary
+                assert release.wait(10)
             return translate(text, lang)
 
         monkeypatch.setattr(mt, "translate", hold_translations)
@@ -678,8 +684,10 @@ async def test_end_records_only_switches_requested_before_live_drain(
                     for lang in (target, source, target):
                         await lesson.set_lang(client, lang)
             else:
-                if route == "rejoin":
+                if requested:
                     await lesson.set_lang(client, target)
+                if route == "queued_ordinary":
+                    await join(lesson, lang="ko", last_seq=0)
                 await lesson.leave(client)
 
             with monkeypatch.context() as patch:
@@ -699,13 +707,17 @@ async def test_end_records_only_switches_requested_before_live_drain(
                     patch.setattr(lesson, "_recording_wait_s", 0.2)
                     await lesson.control("end")
                 release_replay.set()
+            with monkeypatch.context() as patch:
+                patch.setattr(lesson, "_recording_wait_s", 2)
+                await lesson.control("start")
+            assert lesson.state == "live"
+            if requested:
                 switched = await wait_for(student, "caption", seq=1, lang=target)
                 assert not switched["untranslated"]
-            await asyncio.wait_for(lesson.control("start"), 3)
-            assert lesson.state == "live"
         finally:
             release_live.set()
             release_replay.set()
+            release_ordinary.set()
 
     saved, = tmp_path.glob("*/transcript.jsonl")
     rows = [json.loads(line) for line in saved.read_text(encoding="utf-8").splitlines()]
