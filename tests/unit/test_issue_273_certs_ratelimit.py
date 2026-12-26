@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import socket
+from threading import Lock
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,7 @@ from server.certificates import (
     ensure_self_signed_certificate,
     inspect_certificate,
     sanitize_local_hostname,
+    write_certificate_pair,
 )
 from server.config import ServerConfig
 from server.network import InterfaceAddress
@@ -84,6 +87,34 @@ def test_ensure_self_signed_certificate_backs_up_and_regenerates_on_ip_change_or
     assert certificate_ready(healed)
     expected_local = f"{sanitize_local_hostname(socket.gethostname())}.local"
     assert expected_local in healed["certificate"]["dns_names"]
+
+
+def test_both_files_must_be_synced_before_changing_the_certificate_pair(tmp_path, monkeypatch):
+    paths = tmp_path / "cert.pem", tmp_path / "key.pem"
+    original = [b"current certificate", b"current key"]
+    for path, value in zip(paths, original):
+        path.write_bytes(value)
+    restrict_file(paths[1])
+    access = [file_access(path) for path in paths]
+    sync = os.fsync
+    lock = Lock()
+    count = 0
+
+    def fail_second_sync(fd):
+        nonlocal count
+        with lock:
+            count += 1
+            if count == 2:
+                raise OSError("同期失敗")
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_second_sync)
+    with pytest.raises(OSError, match="同期失敗"):
+        write_certificate_pair(paths, [b"new certificate", b"new key"])
+
+    assert [path.read_bytes() for path in paths] == original
+    assert [file_access(path) for path in paths] == access
+    assert not list(tmp_path.glob(".cert-*"))
 
 
 @pytest.mark.parametrize("operation", ["auto", "manual", "restore"])
