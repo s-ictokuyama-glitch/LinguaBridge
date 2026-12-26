@@ -153,6 +153,11 @@ class TestEngineAgnosticHallucinationFilter:
         text = "タン、タンタン、タンタンタン、" * 4 + ending
         assert hallucination_reason(ASRResult(text=text), audio_s=12.0) == reason
 
+    def test_opening_beat_distinguishes_a_drill_from_a_loop(self):
+        for first, a, b in permutations((1, 2, 3)):
+            text = "、".join("タン" * count for count in (first, a, b, a, b, a)) + "。"
+            assert hallucination_reason(ASRResult(text=text), audio_s=6.0) is None, first
+
     @pytest.mark.parametrize("text", [
         "はい、" * 6, "左、右、" * 8, "ド、" * 12, "ド、ドド、" * 7,
         "はい、" * 4 + "はいはい、" + "はい、" * 5,
