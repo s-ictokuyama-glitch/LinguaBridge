@@ -38,6 +38,7 @@ const state = {
   latestCard: null,
   renderRafId: null,
   scrollRafId: null,
+  followRafId: null,
   preserveScrollOnNextRender: false,
   tailStage: "idle", // "idle" | "speaking" | "translating"
   translatingTimerId: null,
@@ -156,6 +157,8 @@ function applyInferenceState(inferenceState) {
 function clearCards() {
   safeCancelRaf(state.renderRafId);
   state.renderRafId = null;
+  safeCancelRaf(state.followRafId);
+  state.followRafId = null;
   state.renderedCards.clear();
   state.latestCard = null;
   state.visibleStart = 0;
@@ -328,6 +331,22 @@ function setFollowing(on) {
 
 function scrollToLatest() {
   el.cards.scrollTop = el.cards.scrollHeight;
+}
+
+function followAfterAppend() {
+  if (state.followRafId !== null) return;
+  const anchor = state.latestCard;
+  state.followRafId = requestAnimationFrame(() => {
+    state.followRafId = null;
+    if (!state.following) return;
+    // 先頭の削除でも scrollTop は減るので、直前の末尾と表示枠の位置で判定する。
+    if (anchor?.parentNode === el.cards &&
+        anchor.getBoundingClientRect().bottom > el.cards.getBoundingClientRect().bottom + FOLLOW_THRESHOLD_PX) {
+      setFollowing(false);
+      return;
+    }
+    scrollToLatest();
+  });
 }
 
 // ---- 古い履歴を読み込むボタン ----
@@ -553,6 +572,7 @@ async function init() {
 
   const checkScrollFollow = () => {
     state.scrollRafId = null;
+    if (state.followRafId !== null) return;
     const atBottom =
       el.cards.scrollHeight - el.cards.scrollTop - el.cards.clientHeight < FOLLOW_THRESHOLD_PX;
     setFollowing(atBottom);
@@ -899,6 +919,8 @@ function removeCaptionCard(seq) {
 function flushCaptionRender(options = {}) {
   // 追従中の末尾追加だけなら窓は最大1件ずれる。言語変更などの描画待ちは全件反映する。
   const appendOnly = options.appendLatest && state.following && state.renderRafId === null;
+  // カード自体はすぐ挿入し、高さを使う追従スクロールだけを同一フレームでまとめる。
+  if (appendOnly && typeof requestAnimationFrame === "function") followAfterAppend();
   safeCancelRaf(state.renderRafId);
   state.renderRafId = null;
 
@@ -976,7 +998,7 @@ function flushCaptionRender(options = {}) {
   syncTailProgressDom();
 
   if (state.following) {
-    scrollToLatest();
+    if (state.followRafId === null) scrollToLatest();
   } else if (preserveScrollHeight) {
     el.cards.scrollTop = prevScrollTop + (el.cards.scrollHeight - prevScrollHeight);
   }

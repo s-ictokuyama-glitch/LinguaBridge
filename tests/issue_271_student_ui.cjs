@@ -388,9 +388,22 @@ test("late final captions extend the visible window without rescanning every ret
   assert.equal(cards.children[1].querySelector(".text").textContent, "説明10");
   receive({ ...caption(10), lang: "zh", text: "说明10" });
   assert.equal(cards.children[1].querySelector(".text").textContent, "说明10");
+  const previous = cards.children.at(-1);
+  cards.getBoundingClientRect = () => ({ bottom: 600 });
+  previous.getBoundingClientRect = () => ({ bottom: 900 });
+  receive({ ...caption(100), lang: "zh", text: "说明100" });
+  cards.scrollTop = 400;
+  cards.dispatch("scroll");
+  h.flushRaf();
+  assert.equal(cards.scrollTop, 400);
+  assert.equal(h.run("state.following"), false);
+  h.getEl("latest-btn").dispatch("click");
+  receive({ ...caption(101), lang: "zh", text: "说明101" });
   receive({ type: "session", state: "live", lesson_id: "new" });
+  cards.scrollTop = 0;
   h.flushRaf();
   assert.equal(cards.children.length, 0);
+  assert.equal(cards.scrollTop, 0);
 });
 
 test("tail progress transitions speaking -> translating -> idle on caption, and clears on non-live / timeout", async () => {
