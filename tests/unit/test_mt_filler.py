@@ -127,6 +127,26 @@ def test_reading_a_word_in_any_position_preserves_it(word: str, separator: str) 
         assert strip_fillers_for_mt("えっと、" + quoted) == quoted
 
 
+@pytest.mark.parametrize("separator", ["、", "，", ",", " ", "　", "・"])
+def test_embedded_list_keeps_two_words_and_consecutive_hesitation_words(separator: str) -> None:
+    for words in (("まあ", "おや"), ("あら", "まあ"), ("うーん", "えーと"), ("えっと", "まあ", "おや")):
+        spoken = "例を読みます。" + separator.join(words) + "を比べましょう。"
+        assert strip_fillers_for_mt(spoken) == spoken
+
+
+@pytest.mark.parametrize("second, third", [("びー", "しー"), ("ビー", "シー"), ("Ｂ", "C"), ("b", "ｃ")])
+def test_reading_letters_with_mixed_separators(second: str, third: str) -> None:
+    for left, right in (("　", "、"), ("，", " "), ("、", "・")):
+        spoken = f"例は、えー{left}{second}{right}{third}の三文字です。"
+        assert strip_fillers_for_mt(spoken) == spoken
+
+
+@pytest.mark.parametrize("sentence", ["これを見てください。", "この図です。", "地図を開いてください。", "そうです。"])
+def test_consecutive_hesitations_before_an_instruction_are_removed(sentence: str) -> None:
+    for intro in ("えー　まあ、", "まあ、えーと、", "うーん、 あのー "):
+        assert strip_fillers_for_mt(intro + sentence) == sentence
+
+
 @pytest.mark.parametrize("word", ["アレ", "ソレ", "ドレ", "コレラ", "アソコ", "コチラ", "ドッチ", "アイツ"])
 def test_reading_katakana_demonstratives_preserves_both_words(word: str) -> None:
     spoken = f"あの、{word}を一語ずつひらがなで書きなさい。"
@@ -221,6 +241,11 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("あら、おやは感動詞です。", "あら、まあ、おやは感動詞です。", id="subject"),
         pytest.param("あら、おやを書きます。", "まあ、あら、おやを書きます。", id="leading"),
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
+        pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
+        pytest.param("例は、まあ、おやの二語です。", "例は、えー、おやの二語です。", id="two-words"),
+        pytest.param(
+            "感動詞は、まあ、うーん、おやです。", "感動詞は、えっと、えー、おやです。", id="consecutive",
+        ),
         pytest.param("感動詞は、あら、おやです。", "感動詞は、まあ、あら、おやです。", id="embedded"),
         pytest.param(
             "アレを一語ずつひらがなで書きなさい。", "あの、アレを一語ずつひらがなで書きなさい。",
