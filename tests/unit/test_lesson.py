@@ -566,8 +566,9 @@ async def test_shutdown_keeps_captions_delivered_while_saving_a_partial_record(t
 
 
 @pytest.mark.parametrize("cancel", [False, True])
+@pytest.mark.parametrize("rejoin", [None, "after_leave", "before_leave"])
 @run_async
-async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path, monkeypatch, cancel):
+async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path, monkeypatch, cancel, rejoin):
     from threading import Event
 
     entered, release = Event(), Event()
@@ -590,6 +591,13 @@ async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path
         try:
             await lesson.set_lang(client, "zh")
             assert await asyncio.to_thread(entered.wait, 2)
+            if rejoin:
+                old = client
+                if rejoin == "after_leave":
+                    await lesson.leave(old)
+                client, student = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+                if rejoin == "before_leave":
+                    await lesson.leave(old)
             ending = asyncio.create_task(lesson.control("end"))
             await wait_for(teacher, "session", state="ended")
             if cancel:
