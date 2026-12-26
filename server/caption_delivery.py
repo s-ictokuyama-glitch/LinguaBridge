@@ -131,7 +131,9 @@ class CaptionDelivery:
         *, runner: Runner | None = None,
     ) -> None:
         self.roster = roster
-        self.history = CaptionHistory(config.history_resend)
+        self.history = CaptionHistory(
+            config.history_resend, context_utterances=config.mt.context_utterances,
+        )
         self._limits = config.limits
         self._notify_overload = notify_overload
         self._mt_runner = runner if runner is not None else InferenceRunner(name="mt")
@@ -146,7 +148,6 @@ class CaptionDelivery:
         self._delay_by_lang: dict[str, LatencySamples] = {}
         self._mt = mt_engine
         self._mt_engine_name = config.mt.engine
-        self._context_utterances = config.mt.context_utterances
         self._filler_removal = config.mt.filler_removal
         self._mt_accepts_context = _accepts_context(mt_engine)
         engine_glossary_hash = getattr(mt_engine, "glossary_hash", "")
@@ -402,10 +403,9 @@ class CaptionDelivery:
         return strip_fillers_for_mt(text_ja) if self._filler_removal else text_ja
 
     def _context_for(self, utterance: Utterance) -> tuple[str, ...]:
-        if self._context_utterances <= 0 or not self._mt_accepts_context:
+        if not self._mt_accepts_context:
             return ()
-        preceding = self.history.before(utterance.seq, limit=self._context_utterances)
-        return tuple(self._prepare_mt_text(entry.text_ja) for entry in preceding)
+        return tuple(self._prepare_mt_text(text) for text in utterance.context_ja)
 
     def _prepared_mt_input(
         self, utterance: Utterance, epoch: int,
