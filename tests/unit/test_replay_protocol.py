@@ -425,6 +425,25 @@ def test_recovered_captions_restore_delivery_without_zeroing_live_latency(monkey
     assert results.errors == []
 
 
+async def no_backoff(seconds):
+    pass
+
+
+def test_student_requests_history_when_disconnected_before_first_caption(monkeypatch):
+    results = Results()
+    first = Socket([JOINED])
+    second = Socket([{**JOINED, "seq_head": 1}, caption(1, 0)], stop=results.stop)
+    connect_sockets(monkeypatch, first, second)
+
+    monkeypatch.setattr(asyncio, "sleep", no_backoff)
+    asyncio.run(run_student(8100, "1234", "en", results, "s1"))
+
+    assert "last_seq" not in first.sent[0][0]
+    assert second.sent[0][0].get("last_seq") == 0
+    assert results.student_seqs == {"s1": {1}}
+    assert results.errors == []
+
+
 def test_student_records_captions_and_rejoins_with_highest_seq(monkeypatch) -> None:
     first = Socket([JOINED, caption(4), caption(2)])
     second = Socket([
@@ -433,9 +452,6 @@ def test_student_records_captions_and_rejoins_with_highest_seq(monkeypatch) -> N
         {"type": "join_rejected", "reason": "full"},
     ])
     connected = connect_sockets(monkeypatch, first, second)
-
-    async def no_backoff(seconds):
-        pass
 
     monkeypatch.setattr(asyncio, "sleep", no_backoff)
     results = Results()
