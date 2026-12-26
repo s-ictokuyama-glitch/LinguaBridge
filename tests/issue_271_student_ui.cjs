@@ -344,6 +344,38 @@ for (const timing of ["before", "after"]) {
   });
 }
 
+test("late final captions extend the visible window without rescanning every retained card", async () => {
+  const h = makeHarness();
+  await h.run("init()");
+  h.run('state.lang = "en"; state.code = "1234"; connect(null)');
+  const socket = h.sockets[0];
+  socket.emit("open");
+  const receive = (msg) => socket.emit("message", { data: JSON.stringify(msg) });
+  const caption = (seq) => ({ type: "caption", seq, lang: "en", ja: "説明" + seq, text: "Note " + seq });
+  receive({ type: "joined", session_state: "live", lesson_id: "old", history_from: 1 });
+  for (let seq = 1; seq <= 90; seq++) receive(caption(seq));
+  receive({ type: "session", state: "ended", lesson_id: "old" });
+
+  const cards = h.getEl("cards");
+  let reads = 0;
+  for (const card of cards.children) {
+    const data = card.dataset;
+    Object.defineProperty(card, "dataset", { get() { reads++; return data; } });
+  }
+  for (let seq = 91; seq <= 98; seq++) {
+    receive(caption(seq));
+    assert.equal(cards.children.at(-1).querySelector(".text").textContent, "Note " + seq);
+    assert.equal(cards.children.length, 91); // 古い履歴を読み込むボタンと字幕90件
+  }
+  assert.ok(reads < 90, `retained cards read ${reads} times for 8 new captions`);
+  assert.equal(cards.children[1].dataset.seq, "9");
+  assert.equal(cards.children[0].id, "load-older-btn");
+  assert.ok(cards.children.at(-1).classList.contains("latest"));
+  receive({ type: "session", state: "live", lesson_id: "new" });
+  h.flushRaf();
+  assert.equal(cards.children.length, 0);
+});
+
 test("tail progress transitions speaking -> translating -> idle on caption, and clears on non-live / timeout", async () => {
   const h = makeHarness({ withRaf: false });
   await h.run("init()");
