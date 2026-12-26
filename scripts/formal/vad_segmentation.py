@@ -96,7 +96,57 @@ def hysteresis(vad, probabilities):
     return None
 
 
+def probability_segments(vad, probabilities, pcm, *, limit=16):
+    adapter = vad["SileroVAD"](0.5, continue_threshold=0.35, session=object())
+    segmenter = vad["VoiceSegmenter"](
+        adapter, frame_ms=32, min_silence_ms=500, start_speech_ms=96, max_utterance_s=limit,
+    )
+    with patch.object(adapter, "speech_probability", side_effect=probabilities):
+        return [event for event in segmenter.feed(pcm) if isinstance(event, vad["Segment"])]
+
+
+def weak_continuation(vad, probability, length):
+    # 32枚目が最小音量なので、強制分割時に次区間へ繰り越すフレームはない。
+    levels = [0.8] * 32 + [probability] * length + [0.0] * 16
+    pcm = np.repeat(np.array([800] * 31 + [600] + [400] * length + [0] * 16, np.int16), 512)
+    segments = probability_segments(vad, levels, pcm, limit=1)
+    expected = [32 * 512, length * 512]
+    actual = [int(np.count_nonzero(segment.pcm)) for segment in segments]
+    if (actual != expected or not segments[0].forced or segments[1].forced
+            or not np.array_equal(np.concatenate([s.pcm for s in segments])[:sum(expected)],
+                                  pcm[:sum(expected)])):
+        return dict(property="weak_continuation", probability=probability, length=length,
+                    expected=expected, actual=actual)
+    return None
+
+
+def interrupted_silence(vad, gap, length, probability):
+    # 3枚未満の再開では無音待ちをリセットしない。最後の弱音は前の区間に残す。
+    after = 16 if length >= 3 else 16 - gap
+    levels = [0.8] * 3 + [0.0] * gap + [probability] * length + [0.0] * after
+    pcm = np.repeat(np.array([800] * 3 + [0] * gap + [400] * length + [0] * after, np.int16), 512)
+    segments = probability_segments(vad, levels, pcm)
+    expected_end = 3 + gap + length if length >= 3 or gap < 3 else 3
+    expected = [(length * 512, expected_end * 32, (len(levels) - expected_end) * 32)]
+    actual = [(int(np.count_nonzero(s.pcm == 400)), round(s.t_end * 1000), s.vad_wait_ms)
+              for s in segments]
+    if actual != expected:
+        return dict(property="interrupted_silence", gap=gap, length=length, probability=probability,
+                    expected=expected, actual=actual)
+    return None
+
+
 def check(vad) -> dict:
+    weak = list(itertools.product((0.36, 0.4, 0.5), range(1, 17)))
+    for args in weak:
+        violation = weak_continuation(vad, *args)
+        if violation:
+            return dict(status="FAIL", violation=violation)
+    gaps = list(itertools.product(range(1, 16), range(1, 5), (0.4, 0.7)))
+    for args in gaps:
+        violation = interrupted_silence(vad, *args)
+        if violation:
+            return dict(status="FAIL", violation=violation)
     levels = (0.35, 0.4, 0.5, 0.6)
     for probabilities in itertools.product(levels, repeat=5):
         violation = hysteresis(vad, probabilities)
@@ -127,15 +177,25 @@ def check(vad) -> dict:
                             frames=frames, cuts=cuts, tail=tail, **violation,
                         ))
     return dict(status="PASS", scenarios=scenarios, inputs_at_or_above_limit=inputs_at_or_above_limit,
-                hysteresis_cases=len(levels) ** 5)
+                hysteresis_cases=len(levels) ** 5, continuation_cases=len(weak),
+                interrupted_silence_cases=len(gaps))
 
 
 def mutation_check(vad) -> list[dict]:
     mutations = (
         ("ignore_continuation", "hysteresis", (0.6, 0.4), (),
-         "self._detect_speech(frame, bool(self._frames))", "self._detect_speech(frame, False)"),
+         "self._detect_speech(frame, bool(self._frames) or self._continue_after_force)",
+         "self._detect_speech(frame, False)"),
+        ("reset_after_force", "weak_continuation", (0.4, 2), (),
+         "bool(self._frames) or self._continue_after_force", "bool(self._frames)"),
+        ("restart_silence", "interrupted_silence", (8, 1, 0.4), (),
+         "if self._speech_run >= self._speech_frames_to_open:", "if speech:"),
+        ("move_weak_tail", "interrupted_silence", (15, 1, 0.4), (),
+         "self._trailing_silence // 2", "self._silence_run // 2"),
+        ("lose_end_time", "interrupted_silence", (1, 2, 0.4), (),
+         "if self._silence_run < self._speech_frames_to_open:", "if not self._silence_run:"),
         ("keep_all_silence", "silence_handoff", "vsssv", (),
-         "handoff = min(self._silence_run // 2, self._pre_roll_frames)", "handoff = 0"),
+         "handoff = min(self._trailing_silence // 2, self._pre_roll_frames)", "handoff = 0"),
         ("discard_handoff", "pcm_partition", "vsssv", (),
          "self._pre_roll.extend(handoff_frames)", "pass"),
         ("drop_carry", "pcm_partition", "vvsvv", (),
@@ -158,6 +218,10 @@ def mutation_check(vad) -> list[dict]:
         def witness(module):
             if property_name == "hysteresis":
                 return hysteresis(module, frames)
+            if property_name == "weak_continuation":
+                return weak_continuation(module, *frames)
+            if property_name == "interrupted_silence":
+                return interrupted_silence(module, *frames)
             return check_case(module, frames, cuts, tail=False)
 
         if witness(vad) is not None:
@@ -174,7 +238,9 @@ def mutation_check(vad) -> list[dict]:
         violation = witness(mutant)
         if violation is None or violation["property"] != property_name:
             raise RuntimeError(f"mutation missed {property_name}: {name}: {violation}")
-        results.append(dict(name=name, frames=frames, cuts=cuts, detected=True,
+        if witness(vad) is not None:
+            raise RuntimeError(f"restored witness failed: {name}")
+        results.append(dict(name=name, frames=frames, cuts=cuts, detected=True, restored_status="PASS",
                             violation=violation))
     return results
 
