@@ -17,10 +17,14 @@ from tests.unit.test_recorder import make_utterance, unsupported_fs_operation
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows の EFS と DACL の境界検査")
 
 
-@pytest.fixture
-def lesson(tmp_path):
+@pytest.fixture(autouse=True)
+def require_plain_temp_directory(tmp_path):
     if tmp_path.stat().st_file_attributes & stat.FILE_ATTRIBUTE_ENCRYPTED:
         pytest.skip("実際に暗号化された領域では EFS の模擬検査を行わない")
+
+
+@pytest.fixture
+def lesson(tmp_path):
     rec = SessionRecorder(tmp_path, ["en"])
     path = rec.append_utterance(make_utterance(1, "一。", {"en": "First."}))
     restrict_file(path)
@@ -36,6 +40,10 @@ def simulate_efs(patch, directory, failure=None):
     def encrypted_stat(path, *args, **kwargs):
         info = original_stat(path, *args, **kwargs)
         if not path.is_relative_to(directory) or (failure == "plaintext" and path in duplicated):
+            return info
+        if failure == "new-markdown" and path.name.endswith("transcript.ja.md"):
+            return info
+        if failure == "new-jsonl" and path.name == "transcript.jsonl":
             return info
         flags = info.st_file_attributes | stat.FILE_ATTRIBUTE_ENCRYPTED
         return os.stat_result(info, {"st_file_attributes": flags})
@@ -94,7 +102,7 @@ def test_efs_recording_retains_access_before_writing_and_after_publish(lesson, m
     assert (path.parent / "transcript.en.md").read_text(encoding="utf-8").endswith("Second.\n")
 
 
-@pytest.mark.parametrize("failure", ["api", "plaintext", "descriptor", "no-acl"])
+@pytest.mark.parametrize("failure", ["api", "plaintext", "descriptor", "no-acl", "new-markdown"])
 def test_efs_failure_never_writes_unprotected_data(lesson, monkeypatch, failure):
     rec, path = lesson
     previous, access = path.read_bytes(), file_access(path)
@@ -114,6 +122,21 @@ def test_efs_failure_never_writes_unprotected_data(lesson, monkeypatch, failure)
     simulate_efs(monkeypatch, path.parent)
     assert rec.write() == path.parent
     assert file_access(path) == access
+
+
+def test_efs_directory_rejects_unencrypted_initial_append(tmp_path, monkeypatch):
+    rec = SessionRecorder(tmp_path, ["en"])
+    first = make_utterance(1, "一。", {})
+    with monkeypatch.context() as patch:
+        simulate_efs(patch, tmp_path, "new-jsonl")
+        for _ in range(2):
+            with pytest.raises(PermissionError):
+                rec.append_utterance(first)
+        (path,) = tmp_path.glob("*/transcript.jsonl")
+        assert path.read_bytes() == b""
+    simulate_efs(monkeypatch, tmp_path)
+    assert rec.append_utterance(first) == path
+    assert [row["seq"] for row in load_jsonl_entries(path)] == [1]
 
 
 def test_efs_duplication_requires_recording_request(lesson, monkeypatch):
