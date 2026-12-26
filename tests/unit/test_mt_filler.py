@@ -43,6 +43,10 @@ class FixedTextASR(FakeASREngine):
         ("あの、地図を見てください。", "地図を見てください。"),
         ("そのー、地球の半分です。", "地球の半分です。"),
         ("まあ、それで構いません。", "それで構いません。"),
+        ("まあ、そうです。", "そうです。"),
+        ("えー、まあ、次はこれです。", "次はこれです。"),
+        ("ここは、えっと、これです。", "ここは、これです。"),
+        ("えーと、赤・青・黄を選ぶ。", "赤・青・黄を選ぶ。"),
         ("うーん、難しいですね。", "難しいですね。"),
         ("んー、どうでしょう。", "どうでしょう。"),
         ("えーと、あのー、光合成について学びます。", "光合成について学びます。"),
@@ -65,6 +69,12 @@ def test_strips_standalone_fillers(raw: str, expected: str) -> None:
         "あの人は先生です。",
         "その通りだと思います。",
         "まあまあよくできました。",
+        "まあ、おや。",
+        "うーん、あら、おや。",
+        "あら、おや、うーん。",
+        "えー、びー、しー、でぃー。",
+        "「あら」、まあ、「おや」。",
+        "感動詞は、ああ・まあ・うーん・えーと・はいの五つです。",
         "あの時代には鉄道がありませんでした。",
         "この、その、あの、どの。",
         "この・その・あの・どの",
@@ -167,10 +177,17 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("short", ["あれ、あそこ、あちら。", "あれとあそこを書いてください。", "大きな、小さな。"])
-def test_different_lists_with_identical_context_keep_distinct_translations(tmp_path, short):
-    intro = ["例を言います。", "遠くのものを指します。"]
-    full = "あの、" + short
+@pytest.mark.parametrize(
+    ("short", "full"),
+    [
+        ("あれ、あそこ、あちら。", "あの、あれ、あそこ、あちら。"),
+        ("あれとあそこを書いてください。", "あの、あれとあそこを書いてください。"),
+        ("大きな、小さな。", "あの、大きな、小さな。"),
+        ("あら、おや。", "あら、まあ、おや。"),
+    ],
+)
+def test_different_lists_with_identical_context_keep_distinct_translations(tmp_path, short, full):
+    intro = ["国語の問題です。", "次の語を順番に読んでください。"]
     spoken = [*intro, short, *intro, full]
 
     async def scenario():
