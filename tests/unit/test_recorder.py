@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -610,6 +611,60 @@ def test_compact_entries_sorts_by_seq_after_transient_live_append_miss(tmp_path)
     ja_lines = (directory / "transcript.ja.md").read_text(encoding="utf-8").splitlines()
     assert ja_lines[2] == "- **10:30:00** 一。"
     assert ja_lines[3] == "- **10:30:00** 二。"
+
+
+@pytest.mark.parametrize("translation", [False, True])
+@pytest.mark.parametrize("tail", [b'{"seq":', b'{"seq":2,"ja":"\xe3\x81', None])
+def test_append_recovers_next_line_after_interrupted_record(tmp_path, tail, translation):
+    rec = SessionRecorder(tmp_path, ["en"])
+    path = rec.append_utterance(make_utterance(1, "一。", {}))
+    second = make_utterance(2, "二。", {})
+    rec.add(second)
+    complete = tail is None
+    if complete:
+        tail = json.dumps(rec.snapshot_entry(second), ensure_ascii=False).encode("utf-8")
+    with path.open("ab") as f:
+        f.write(tail)
+    before = path.read_bytes()
+
+    if translation:
+        second.translations["en"] = Translation(lang="en", text="Second.", engine="fake", mt_ms=5)
+        rec.append_translation(second, "en")
+    else:
+        rec.append_utterance(make_utterance(3, "三。", {"en": "Third."}))
+
+    assert path.read_bytes().startswith(before)
+    restored = load_jsonl_entries(path)
+    expected = [1, 2] if translation else ([1, 2, 3] if complete else [1, 3])
+    assert [entry["seq"] for entry in restored] == expected
+    assert restored[-1]["translations"]["en"]["text"] == ("Second." if translation else "Third.")
+
+
+def test_live_append_with_write_only_access(tmp_path):
+    rec = SessionRecorder(tmp_path, ["en"])
+    path = rec.append_utterance(make_utterance(1, "一。", {}))
+    mode = stat.S_IMODE(path.stat().st_mode)
+    if os.name == "nt":
+        subprocess.run(["icacls", path, "/deny", "*S-1-3-4:(RD)"], check=True, capture_output=True)
+    else:
+        path.chmod(0o200)
+    try:
+        if os.name != "nt" and os.access(path, os.R_OK):
+            pytest.skip("実行ユーザーは書き込み専用ファイルも読める")
+        with pytest.raises(PermissionError):
+            path.read_bytes()
+        rec.append_utterance(make_utterance(2, "二。", {}))
+        with path.open("ab") as f:
+            f.write(b'{"seq":')
+        rec.append_utterance(make_utterance(3, "三。", {}))
+    finally:
+        if os.name == "nt":
+            subprocess.run(["icacls", path, "/remove:d", "*S-1-3-4"], check=True, capture_output=True)
+        else:
+            path.chmod(mode)
+
+    assert [entry["seq"] for entry in load_jsonl_entries(path)] == [1, 2, 3]
+    assert len(path.read_bytes().splitlines()) == 4
 
 
 def test_load_jsonl_entries_recovers_when_crash_truncates_utf8_multibyte_char(tmp_path):
