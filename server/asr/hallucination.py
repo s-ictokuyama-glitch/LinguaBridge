@@ -45,6 +45,7 @@ _STRIP_PATTERN = re.compile(r"[\s。、．，!！?？・…〜~\-\.「」『』�
 _SINGLE_CHAR_RUN_PATTERN = re.compile(rf"([^\d])\1{{{SINGLE_CHAR_RUN_LIMIT - 1},}}")
 _REPETITION_MOTIF_PATTERN = re.compile(r"(.{1,6})\1{5,}")
 _DIGIT_PATTERN = re.compile(r"\d+")
+_KANJI_NUMBER = re.compile(r"[〇零一二三四五六七八九十百千万億兆]+")
 
 
 def sanitize_asr_text(text: str) -> str:
@@ -71,20 +72,25 @@ def _is_repetition_loop(norm: str) -> bool:
 
 def _has_distinct_short_items(text: str, norm: str) -> bool:
     """短い反復の前後に別の解答や号令があれば、読点がなくても残す。"""
-    if any(norm[width:] == norm[:-width] for width in range(1, min(6, len(norm) // 3) + 1)):
-        # 同一語の途中で終わる反復や区切りの揺れと、長さが3段階以上の数唱を区別する。
-        items = [part for part in _STRIP_PATTERN.split(text) if part]
-        sizes = [len(item) for item in items]
-        if len(set(sizes)) < 3:
-            return False
-        # 同じ組を逆順にたどるときだけ、折り返しの2組を1段として数える。
-        if len(items) % 2 == 0 and items == items[::-1]:
-            sizes.pop(len(items) // 2)
-        steps = [b - a for a, b in pairwise(sizes)]
-        reversals = sum(a * b < 0 for a, b in pairwise(steps))
-        return 0 not in steps and reversals <= 1
-    # 項目の並び全体が同じ周期の繰り返しなら、一周期ずらしても一致する。
-    return norm not in (norm + norm)[1:-1]
+    for width in range(1, min(6, len(norm) // 3) + 1):
+        if norm[width:] == norm[:-width]:
+            break
+    else:
+        return norm not in (norm + norm)[1:-1]
+
+    items = [part.lower() for part in _STRIP_PATTERN.split(text) if part]
+    if len(set(items)) < 3:
+        return False
+    # 音の途中で区切られた反復は残さない。漢数字は区切りごとに独立した解答になる。
+    if any(len(item) % width for item in items) and not all(_KANJI_NUMBER.fullmatch(item) for item in items):
+        return False
+    if len(items) % 2 == 0 and items == items[::-1]:
+        items.pop(len(items) // 2)
+    if any(a == b for a, b in pairwise(items)):
+        return False
+    # 区切りを含めても同じ項目列が循環するなら、数唱自体のループ。
+    grouped = "、".join(items) + "、"
+    return grouped not in (grouped + grouped)[1:-1]
 
 
 def _text_compression_ratio(text: str) -> float | None:
