@@ -100,6 +100,7 @@ class TestEngineAgnosticHallucinationFilter:
             "丸、" * 6 + "バツ。",
             "丸、" * 15 + "バツ。",
             "ド、ドド、ドドド、ドドドド。",
+            "ララララ、ラララ、ララ、ラ。",
             "今度は、ド、ドド、ドドド、ドドドド。次は逆に弾いてください。",
             "右、左、" * 6 + "止まれ。",
             "右、左、" * 12 + "止まれ。",
@@ -110,7 +111,13 @@ class TestEngineAgnosticHallucinationFilter:
     def test_counted_drills_with_distinct_answers_or_instructions_pass(self, text: str):
         assert hallucination_reason(ASRResult(text=text), audio_s=14.0) is None
 
-    @pytest.mark.parametrize("text", ["はい、" * 6, "左、右、" * 8, "ド、" * 12, "ド、ドド、" * 7])
+    @pytest.mark.parametrize("text", [
+        "はい、" * 6, "左、右、" * 8, "ド、" * 12, "ド、ドド、" * 7,
+        "はい、" * 4 + "はいはい、" + "はい、" * 5,
+        "はい。" * 4 + "はいはい。" + "はい。" * 5,
+        "あ、あ、あ、ああ、あ、あ、あ、あ、あ。",
+        "そうですね。" * 7 + "そうです。",
+    ])
     def test_the_same_short_drill_on_a_loop_is_still_rejected(self, text: str):
         assert hallucination_reason(ASRResult(text=text), audio_s=14.0) == "repetition_loop"
 
