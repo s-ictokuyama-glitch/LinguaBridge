@@ -368,9 +368,10 @@ class VoiceSegmenter:
         self._frames.append(frame)
         if speech:
             self._trailing_silence = 0
-            # 無音を挟んだ後だけ、単発の物音で確定待ちをやり直さないよう再開を待つ。
-            if not self._silence_run or self._speech_run >= self._speech_frames_to_open:
+            # 短音では確定待ちをやり直さない。短い無声化を挟んだ語尾の時刻は残す。
+            if self._speech_run >= self._speech_frames_to_open:
                 self._silence_run = 0
+            if self._silence_run < self._speech_frames_to_open:
                 self._last_speech_end_sample = self._offset
                 events.append(SpeechActivity())
         else:
