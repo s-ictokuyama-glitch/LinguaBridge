@@ -124,15 +124,41 @@ def test_hymt_engine_uses_target_only_token_budget_and_positional_context(tmp_pa
     result = engine_gloss.translate("光合成です。", "en", context)
     assert result == "Photosynthesis."
 
-    # トークン数カウントは対象発話のみ（文脈・用語ヒントで max_tokens を膨らませない）
-    tokenized_payload = llm.tokenize.call_args.args[0]
-    assert tokenized_payload == "光合成です。".encode("utf-8")
+    # 出力上限は対象発話だけから計算し、文脈・用語ヒントで膨らませない。
+    llm.tokenize.assert_any_call("光合成です。".encode("utf-8"), add_bos=False, special=False)
     expected_max_tokens = max_tokens_for(len("光合成です。".encode("utf-8")), 512)
     assert llm.create_chat_completion.call_args.kwargs["max_tokens"] == expected_max_tokens
 
     sent_prompt = llm.create_chat_completion.call_args.kwargs["messages"][0]["content"]
     assert sent_prompt.startswith("Glossary")
     assert sent_prompt.endswith("光合成です。")
+
+
+@pytest.mark.parametrize("long_dictionary", [True, False])
+def test_translation_fits_context_window_without_losing_target_or_relevant_hint(tmp_path, long_dictionary):
+    gguf = tmp_path / "model.gguf"
+    gguf.touch()
+    glossary = tuple(f"項目{i}: item number {i}" for i in range(500)) if long_dictionary else ()
+    hint = "光合成: photosynthesis"
+    engine = HyMt2Engine(gguf, glossary=(*glossary, hint))
+    backend = Mock()
+    backend.tokenize.side_effect = lambda data, **kwargs: list(data.decode("utf-8"))
+    backend.create_chat_completion.return_value = {"choices": [{"message": {"content": "Photosynthesis."}}]}
+    engine._llm = backend
+    previous = "古い説明。" if long_dictionary else "古い説明。" * 400
+    recent = "今日は植物の話です。"
+    target = "それでは光合成について説明します。"
+
+    for text, context in [("こんにちは。", ()), (target, (previous, recent))]:
+        engine.translate(text, "en", context)
+        sent = backend.create_chat_completion.call_args.kwargs
+        prompt = sent["messages"][0]["content"]
+        assert len(prompt) + sent["max_tokens"] <= 2048
+        assert sent["max_tokens"] == max_tokens_for(len(text), 512)
+        assert prompt.endswith(text)
+        if context:
+            assert hint in prompt
+            assert recent in prompt
 
 
 def test_process_inference_runner_accepts_positional_context_arg(tmp_path: Path) -> None:
