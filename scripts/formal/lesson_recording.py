@@ -425,20 +425,32 @@ async def ending_case(parent, action, lang):
             else:
                 await lesson.set_lang(client, target)
                 await settle(lambda: mt.pending, pipeline)
-                if action in ("rejoin", "rejoin_before_leave"):
+                if action == "rejoin_during_save":
+                    await room.control("end")
+                if action in ("rejoin", "rejoin_before_leave", "rejoin_during_save"):
                     old = client
                     if action == "rejoin":
                         await lesson.leave(old)
                     client = await pipeline.roster.add(socket, "student", target)
                     await pipeline.captions.replay_history(client, 0)
-                    if action == "rejoin_before_leave":
+                    if action != "rejoin":
                         await lesson.leave(old)
                 await room.control("end")
+                if action == "restart_while_pending":
+                    await room.control("start")
+                    if lesson.state != "ended":
+                        return Violation("pending_switch_restart", room.trace, [["ended"]], [[lesson.state]])
                 if action == "cancel":
                     await lesson.leave(client)
                 else:
                     mt.complete()
                     await settle(lambda: len(socket.captions) == 2, pipeline)
+                # 50ms は翻訳保留中に暫定保存させるための期限。実ディスクへの
+                # 確定書き込みを制御の時間枠と混同せず、完了と次の開始を両方確認する。
+                task = lesson._recording_task
+                if task is None:
+                    return Violation("no_recording_task", room.trace, [["save"]], [])
+                await asyncio.shield(task)
                 await room.control("start")
                 if lesson.state != "live":
                     return Violation("switch_restart", room.trace, [["live"]], [[lesson.state]])
@@ -465,6 +477,12 @@ async def ending_case(parent, action, lang):
 
 def mutation_check(parent):
     mutations = {
+        "forget_rejoin_during_save": (
+            "while self._history_refreshes:",
+            "if self._history_refreshes:",
+            "ending",
+            "ending_translations",
+        ),
         "forget_switch_on_rejoin": (
             "through = self._switch_through.get(client.lang, 0)",
             "through = 0",
@@ -529,6 +547,7 @@ def mutation_check(parent):
                 "skip_late_append": "recorder.py",
                 "skip_publication_rollback": "recording_files.py",
                 "forget_switch_on_rejoin": "caption_delivery.py",
+                "forget_rejoin_during_save": "caption_delivery.py",
             }
             product = scratch / "server" / module.get(name, "lesson.py")
             source = product.read_text(encoding="utf-8")
@@ -553,7 +572,10 @@ async def explore(parent):
     failures = []
     counts = Counter()
     if args.suite in ("all", "ending"):
-        actions = ("switch", "rejoin", "rejoin_before_leave", "cancel", "shutdown")
+        actions = (
+            "switch", "rejoin", "rejoin_before_leave", "rejoin_during_save",
+            "restart_while_pending", "cancel", "shutdown",
+        )
         for action, lang in itertools.product(actions, ("en", "zh")):
             result = await asyncio.wait_for(ending_case(parent, action, lang), 10)
             counts["ending"] += 1
