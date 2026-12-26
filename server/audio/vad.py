@@ -373,6 +373,9 @@ class VoiceSegmenter:
                 )
                 self._speech_run = 0
                 self._dip_frames = 0
+                if continuing:
+                    # 分割後の語頭が未確定でも、直前の音声で連続無音は途切れる。
+                    self._trailing_silence = 0
             if continuing:
                 self._trailing_silence += 1
                 if self._trailing_silence >= self._silence_frames_to_close:
