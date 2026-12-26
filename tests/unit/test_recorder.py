@@ -755,6 +755,62 @@ def test_exfat_fallback_never_swallows_permission_error(tmp_path, monkeypatch):
     assert recording_files(directory) == previous
 
 
+@pytest.mark.parametrize("second_offline", [False, True])
+def test_live_append_recovers_missing_translation_before_new_utterances(tmp_path, second_offline):
+    rec = SessionRecorder(tmp_path, ["en"])
+    first = make_utterance(1, "一。", {})
+    path = rec.append_utterance(first)
+    first.translations["en"] = Translation(lang="en", text="First.", engine="fake", mt_ms=5)
+    second = make_utterance(2, "二。", {"en": "Second."})
+    offline = path.rename(tmp_path / "offline")
+    with pytest.raises(OSError):
+        rec.append_translation(first, "en", rec.snapshot_entry(first))
+    if second_offline:
+        with pytest.raises(OSError):
+            rec.append_utterance(second)
+    offline.rename(path)
+
+    unrecorded = make_utterance(99, "記録外。", {"en": "Off."})
+    assert rec.append_translation(unrecorded, "en") is None
+    if not second_offline:
+        rec.append_utterance(second)
+    third = make_utterance(3, "三。", {})
+    rec.append_utterance(third)
+
+    # 終了時の保存に頼らず、逐次記録だけで復元できること。
+    assert [json.loads(line)["seq"] for line in path.read_bytes().splitlines()] == [1, 1, 2, 3]
+    assert load_jsonl_entries(path) == [rec.snapshot_entry(utt) for utt in (first, second, third)]
+
+
+def test_provisional_save_supersedes_a_failed_translation_append(tmp_path):
+    rec = SessionRecorder(tmp_path, ["en"])
+    first = make_utterance(1, "一。", {})
+    path = rec.append_utterance(first)
+    offline = path.rename(tmp_path / "offline")
+    first.translations["en"] = Translation(lang="en", text="Old.", engine="fake", mt_ms=5)
+    with pytest.raises(OSError):
+        rec.append_translation(first, "en")
+    offline.rename(path)
+
+    first.translations["en"] = Translation(lang="en", text="New.", engine="fake", mt_ms=6)
+    assert rec.write(final=False) == path.parent
+    rec.append_utterance(make_utterance(2, "二。", {}))
+    assert load_jsonl_entries(path)[0]["translations"]["en"]["text"] == "New."
+    assert len(path.read_bytes().splitlines()) == 2
+
+
+def test_live_append_recovers_failure_before_directory_creation(tmp_path):
+    out = tmp_path / "recordings"
+    out.touch()
+    rec = SessionRecorder(out, ["en"])
+    first = make_utterance(1, "一。", {})
+    with pytest.raises(OSError):
+        rec.append_utterance(first)
+    out.rename(tmp_path / "offline")
+    path = rec.append_utterance(make_utterance(2, "二。", {}))
+    assert [entry["seq"] for entry in load_jsonl_entries(path)] == [1, 2]
+
+
 def test_compact_entries_sorts_by_seq_after_transient_live_append_miss(tmp_path):
     rec = SessionRecorder(tmp_path, ["en"])
     u1 = make_utterance(1, "一。", {"en": "First."})
