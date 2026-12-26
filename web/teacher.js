@@ -1349,16 +1349,12 @@ function flushAudioQueue() {
 
 function enqueueAudioChunk(buffer) {
   pendingAudioQueue.push({ buffer });
-  let dropped = false;
-  while (pendingAudioQueue.length > WS_SEND_QUEUE_MAX) {
+  flushAudioQueue();
+  if (pendingAudioQueue.length > WS_SEND_QUEUE_MAX) {
     finishAudioChunk(pendingAudioQueue.shift());
-    dropped = true;
-  }
-  if (dropped) {
     congestionWarned = true;
     setMicNoticeSlot("congestion", WS_CONGESTION_WARNING);
   }
-  flushAudioQueue();
 }
 
 function handlePcm(buffer) {
