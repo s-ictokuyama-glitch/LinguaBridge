@@ -181,9 +181,8 @@ class Lesson:
         return None
 
     async def _finish_recording(self) -> Path | None:
-        if self._recorder.has_entries:
-            await self.pipeline.captions.finish_recorded_switches(self._recorder.is_recorded)
-        await self.pipeline.drain(timeout=None, include_replays=False)
+        async with self.pipeline.captions.finish_recorded_switches(self._recorder.is_recorded):
+            await self.pipeline.drain(timeout=None, include_replays=False)
         saved = await self._write_recording(final=True)
         if saved is not None:
             logger.info("授業記録を保存しました: %s", saved)
@@ -369,7 +368,7 @@ class Lesson:
                 or client.role != "student"):
             return
         if lang in self._config.language_codes:
-            self.pipeline.captions.set_language(client, lang)
+            self.pipeline.captions.set_language(client, lang, before_end=self.state != "ended")
         else:
             self.roster.send(client, proto.ErrorMsg(
                 code="bad_lang", message=f"未対応の言語: {lang}"
