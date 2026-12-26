@@ -29,6 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from scripts.bench import build_segmenter, segment_clip  # noqa: E402
+from scripts.evaluation_outputs import check_output_paths  # noqa: E402
 from scripts.text_metrics import EditCounts, cer_counts  # noqa: E402
 from server.asr.base import ASREngine  # noqa: E402
 from server.audio.vad import Segment  # noqa: E402
@@ -189,15 +190,16 @@ def main() -> int:
 
     try:
         outputs = [outside_repo(path) for path in (args.out, args.candidate_out) if path]
-        inputs = [path.resolve() for path in (
-            args.audio, args.ref, args.terms, args.config, args.config_override, args.segment_config,
-            args.speech_cpp_binary, args.speech_cpp_model, args.speech_cpp_keywords,
-        ) if path]
-        if len(set(outputs)) != len(outputs) or set(outputs).intersection(inputs):
-            raise ValueError("入力と各出力には別々のファイルを指定してください")
         if args.config_override is not None and not args.config_override.is_file():
             raise FileNotFoundError(args.config_override)
         config = load_config(args.config, override=args.config_override)
+        profiles = (config.asr.sherpa, config.asr.haas_sherpa, config.asr.haas_onnx)
+        check_output_paths(outputs, (
+            args.audio, args.ref, args.terms, args.config, args.config_override, args.segment_config,
+            args.speech_cpp_binary, args.speech_cpp_model, args.speech_cpp_keywords,
+            ROOT / args.hotwords if args.hotwords not in (None, "none") else None,
+            *(profile.resolved_hotwords_file() for profile in profiles),
+        ), (config.models.resolve(profile.model) for profile in (*profiles, config.asr)))
         segmentation = load_config(args.segment_config) if args.segment_config else config
         pcm, digest = load_candidate_audio(args.audio) if args.candidate_out else (load_audio(args.audio), "")
         speech = segments(segmentation, pcm)

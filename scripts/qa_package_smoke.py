@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts.build_package import copy_code, plan_bundle, write_distribution_config  # noqa: E402
+from scripts.evaluation_outputs import check_output_paths  # noqa: E402
 from server.config import load_config  # noqa: E402
 from server.network import list_addresses  # noqa: E402
 
@@ -292,6 +293,16 @@ def main() -> int:
     args = parser.parse_args()
 
     wav_path = args.wav.resolve() if args.wav else _default_wav()
+    if args.json:
+        if args.package_dir:
+            protected = [args.package_dir / "app", args.package_dir / "data"]
+        else:
+            models = args.models_dir or load_config(ROOT / "config.yaml").models.resolved_dir
+            protected = [models, ROOT / "server", ROOT / "web"]
+        try:
+            check_output_paths([args.json], [wav_path, ROOT / "config.yaml"], protected)
+        except ValueError as error:
+            parser.error(str(error))
     report = run_smoke(
         package_dir=args.package_dir.resolve() if args.package_dir else None,
         stage_current=args.stage_current,
