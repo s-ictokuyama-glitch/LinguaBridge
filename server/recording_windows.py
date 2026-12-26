@@ -27,6 +27,11 @@ class _SecurityAttributes(ctypes.Structure):
 
 
 _kernel.CreateFileW.restype = wintypes.HANDLE
+_security.DuplicateEncryptionInfoFile.argtypes = [
+    wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+    ctypes.POINTER(_SecurityAttributes),
+]
+_security.DuplicateEncryptionInfoFile.restype = wintypes.DWORD
 
 
 def supports_file_permissions(source: Path) -> bool:
@@ -57,23 +62,40 @@ def _descriptor(path: Path) -> bytes:
     return descriptor.raw
 
 
-def create_protected(source: Path, stage: Path, created: Callable[[Path], None]) -> None:
-    # この CreateFileW 呼び出しは元の EFS 暗号情報を引き継がない。平文を書く前に止める。
-    if source.stat().st_file_attributes & stat.FILE_ATTRIBUTE_ENCRYPTED:
+def create_protected(
+    source: Path, stage: Path, created: Callable[[Path], None], *, duplicate_encryption: bool = False,
+) -> None:
+    encrypted = source.stat().st_file_attributes & stat.FILE_ATTRIBUTE_ENCRYPTED
+    if encrypted and not duplicate_encryption:
         raise PermissionError(f"暗号化された授業記録を更新できません: {source}")
     expected = _descriptor(source)
     descriptor = ctypes.create_string_buffer(expected)
     attributes = _SecurityAttributes(
         ctypes.sizeof(_SecurityAttributes), ctypes.addressof(descriptor), False
     )
-    # CREATE_NEW、共有なし。権限の確認中に開いたハンドルが後の記録を読めないようにする。
+    disposition = 1  # CREATE_NEW
+    if encrypted:
+        # 親からの暗号化属性の継承だけでは、元の EFS 情報を保持できない。
+        error = _security.DuplicateEncryptionInfoFile(
+            str(source), str(stage), disposition, stat.FILE_ATTRIBUTE_NORMAL, ctypes.byref(attributes)
+        )
+        if error:
+            raise ctypes.WinError(error)
+        created(stage)
+        disposition = 3  # OPEN_EXISTING
+    # 共有なし。権限の確認中に開いたハンドルが後の記録を読めないようにする。
     handle = wintypes.HANDLE(_kernel.CreateFileW(
-        str(stage), 0x40000000 | 0x40000, 0, ctypes.byref(attributes), 1, 0x80, None
+        str(stage), 0x40000000 | 0x40000, 0, ctypes.byref(attributes), disposition, 0x80, None
     ))
     if handle.value == wintypes.HANDLE(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
-        created(stage)
+        if not encrypted:
+            created(stage)
+        if duplicate_encryption and (
+            stage.stat().st_file_attributes & stat.FILE_ATTRIBUTE_ENCRYPTED
+        ) != encrypted:
+            raise PermissionError(f"授業記録の暗号化属性を引き継げません: {source}")
         if _descriptor(stage) != expected:
             # 作成時に落ちることがある SE_DACL_AUTO_INHERITED も引き継ぐ。
             present = wintypes.BOOL()

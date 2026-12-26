@@ -92,11 +92,26 @@ else:
         stage.replace(target)
 
 
+def _check_inherited_encryption(directory: os.stat_result, path: Path) -> None:
+    if (
+        sys.platform == "win32"
+        and directory.st_file_attributes & stat.FILE_ATTRIBUTE_ENCRYPTED
+        and not path.stat().st_file_attributes & stat.FILE_ATTRIBUTE_ENCRYPTED
+    ):
+        raise PermissionError(f"授業記録の暗号化属性を引き継げません: {path}")
+
+
 def _create_like(source: Path, stage: Path, created: Callable[[Path], None]) -> bool:
     if supports_file_permissions(source):
-        create_protected(source, stage, created)
+        if sys.platform == "win32":
+            create_protected(source, stage, created, duplicate_encryption=True)
+        else:
+            create_protected(source, stage, created)
         return True
-    stage.touch(mode=stat.S_IMODE(source.stat().st_mode), exist_ok=False)
+    info = source.stat()
+    if sys.platform == "win32" and info.st_file_attributes & stat.FILE_ATTRIBUTE_ENCRYPTED:
+        raise PermissionError(f"暗号化された授業記録のアクセス権を引き継げません: {source}")
+    stage.touch(mode=stat.S_IMODE(info.st_mode), exist_ok=False)
     created(stage)
     return False
 
@@ -127,7 +142,10 @@ class RecordingFiles:
     def has_file(self, path: Path) -> bool:
         expected = self._owned.get(path)
         _check_identity(path, expected)
-        return expected is not None
+        if expected is None:
+            return False
+        _check_inherited_encryption(self._owned[path.parent], path)
+        return True
 
     def _created(self, path: Path) -> None:
         self._unused_files[path] = path.lstat()
@@ -149,6 +167,7 @@ class RecordingFiles:
                 self._owned[path] = actual
             else:
                 _check_identity(path, expected, actual)
+            _check_inherited_encryption(self._owned[path.parent], path)
             size = actual.st_size
             if size and stream.readable():
                 stream.seek(-1, os.SEEK_END)
@@ -181,7 +200,9 @@ class RecordingFiles:
 
     def recover(self, directory: Path) -> None:
         """逐次追記や確定保存で記録を開く前に、中断した復元を終える。"""
-        _check_identity(directory, self._owned[directory])
+        current = directory.lstat()
+        _check_identity(directory, self._owned[directory], current)
+        self._owned[directory] = current
         if self._recovery is None:
             return
         try:
@@ -250,6 +271,7 @@ class RecordingFiles:
                 else:
                     stage.touch(exist_ok=False)
                     self._created(stage)
+                    _check_inherited_encryption(self._owned[directory], stage)
 
             yield stages
             _check_identity(directory, self._owned[directory])
