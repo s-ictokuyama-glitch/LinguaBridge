@@ -43,8 +43,8 @@ _SPACE_RUN_PATTERN = re.compile(r"[ \t]{2,}")
 _STRIP_PATTERN = re.compile(r"[\s。、．，!！?？・…〜~\-\.「」『』（）()［］\[\]【】\"'”’_/:;：；]+")
 _SINGLE_CHAR_RUN_PATTERN = re.compile(rf"([^\d])\1{{{SINGLE_CHAR_RUN_LIMIT - 1},}}")
 _REPETITION_MOTIF_PATTERN = re.compile(r"(.{1,6})\1{5,}")
+_REPEATED_PHRASE_PATTERN = re.compile(r"(.+?)\1{2,}")
 _DIGIT_PATTERN = re.compile(r"\d+")
-_CLAUSE_BREAK = re.compile(r"[。、！？!?]+")
 
 
 def sanitize_asr_text(text: str) -> str:
@@ -76,26 +76,14 @@ def _text_compression_ratio(text: str) -> float | None:
     return len(utf8) / len(zlib.compress(utf8))
 
 
-def _is_numbered_list(text: str) -> bool:
-    """同じ文型に毎回異なる数値を入れた列挙は、圧縮率が高くても反復とみなさない。"""
-    clauses = [_normalize(part) for part in _CLAUSE_BREAK.split(text) if part.strip()]
-    if len(clauses) > 1:
-        if not _DIGIT_PATTERN.search(clauses[0]):  # 列挙前の導入句
-            clauses = clauses[1:]
-        if len(clauses) < 2 or len(set(clauses)) != len(clauses):
-            return False
-        templates = {tuple(_DIGIT_PATTERN.split(clause)) for clause in clauses}
-        return len(templates) == 1
-
-    # 句読点を出さないエンジンでは、隣り合う数値の間の文型を照合する。
-    norm = clauses[0]
-    numbers = _DIGIT_PATTERN.findall(norm)
-    if len(numbers) < 2 or len(set(numbers)) != len(numbers):
+def _is_repeated_phrase(norm: str) -> bool:
+    """高圧縮でも、同じ語句の3回以上の連続が全体の75%以上を占める場合だけ除外する。"""
+    # この長さの反復なら、先頭から2番目の四分の一区間は必ず後ろにも現れる。
+    # 項目だけが異なる列挙では、長い語句の総当たりを避ける。
+    quarter = len(norm) // 4
+    if norm.find(norm[quarter : 2 * quarter], quarter + 1) < 0:
         return False
-    parts = _DIGIT_PATTERN.split(norm)
-    # 数値と数値の間には、前の文の末尾と次の文の先頭が並ぶ。
-    between = parts[-1] + parts[0]
-    return all(part == between for part in parts[1:-1])
+    return any(len(m[0]) >= len(norm) - quarter for m in _REPEATED_PHRASE_PATTERN.finditer(norm))
 
 
 def hallucination_reason(result: ASRResult, *, audio_s: float | None = None) -> str | None:
@@ -120,7 +108,7 @@ def hallucination_reason(result: ASRResult, *, audio_s: float | None = None) -> 
     if (
         text_ratio is not None
         and text_ratio > TEXT_COMPRESSION_RATIO_LIMIT
-        and not _is_numbered_list(cleaned)
+        and _is_repeated_phrase(norm)
     ):
         return f"text_compression_ratio={text_ratio:.2f}"
     if audio_s is not None and audio_s > 0:
