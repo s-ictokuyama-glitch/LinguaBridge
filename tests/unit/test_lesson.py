@@ -566,6 +566,58 @@ async def test_shutdown_keeps_captions_delivered_while_saving_a_partial_record(t
 
 
 @pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
+@pytest.mark.parametrize("cancel_first", [True, False])
+@run_async
+async def test_one_rejoined_student_cannot_cancel_the_other_students_switch(
+    tmp_path, monkeypatch, source, target, cancel_first,
+):
+    from threading import Event
+
+    translating, release = Event(), Event()
+    async with classroom(recording_config(tmp_path), recording_wait_s=0.3) as lesson:
+        clients = [await join(lesson, lang=source) for _ in range(2)]
+        await lesson.control("start")
+        await speak(lesson)
+        for _, student in clients:
+            await wait_for(student, "caption", seq=1, lang=source)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+
+        def hold_change(text, lang):
+            if lang == target:
+                translating.set()
+                assert release.wait(8)
+            return translate(text, lang)
+
+        monkeypatch.setattr(mt, "translate", hold_change)
+        try:
+            for client, _ in clients:
+                await lesson.set_lang(client, target)
+            assert await asyncio.to_thread(translating.wait, 3)
+            for client, _ in clients:
+                await lesson.leave(client)
+            back = [
+                await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
+                for _ in clients
+            ]
+            cancelled, remaining = back if cancel_first else reversed(back)
+            await lesson.set_lang(cancelled[0], source)
+            await asyncio.wait_for(lesson.control("end"), 3)
+            release.set()
+            switched = await wait_for(remaining[1], "caption", seq=1, lang=target)
+            assert not switched["untranslated"]
+            await asyncio.wait_for(asyncio.shield(lesson._recording_task), 3)
+        finally:
+            release.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    row = json.loads(saved.read_text(encoding="utf-8"))
+    assert set(row["translations"]) == {source, target}
+    assert row["translations"][target]["text"] == switched["text"]
+    assert switched["text"] in saved.with_name(f"transcript.{target}.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
 @pytest.mark.parametrize("leave_after_reverting", [False, True])
 @run_async
 async def test_cancelled_switch_does_not_block_end_on_another_students_replay(
