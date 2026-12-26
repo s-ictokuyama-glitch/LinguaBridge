@@ -21,13 +21,17 @@ SAMPLE_RATE = 8
 FRAME_SAMPLES = 2
 LIMIT_SAMPLES = SAMPLE_RATE
 MAX_FRAMES = 8
-# 1秒の上限は32枚目。強制分割の前後に無声1枚を置き、通常の無音期限とも照合する。
+# 1秒の上限は32枚目。先行する無声を低い音量にして、末尾だけが最小音量になるようにする。
 SPLIT_PREFIXES = {
     "natural": ("hhh" + "s" * 15 + "hhs", 3),
     "gap_at_limit": ("h" * 31 + "s", 31),
     "gap_after_limit": ("h" * 31 + "qs", 32),
+    **{f"gap_{n}_at_limit": ("h" * (32 - n) + "l" * (n - 1) + "s", 32 - n) for n in range(2, 16)},
 }
-SPLIT_NOISE = ("h", "hh", "ww", "hshsh", "wswsw")
+SPLIT_NOISE = (
+    "h", "hh", "ww", "hshsh", "wswsw", "h" + "s" * 15 + "h",
+    "hh" + "s" * 16 + "hh", "hh" + "s" * 16 + "www",
+)
 
 
 def make_pcm(frames: str) -> np.ndarray:
@@ -150,7 +154,7 @@ def split_resume(vad, boundary, tail, pre_roll, limit=1):
         # 2秒では63枚目が上限。後続の発話の途中に別の強制分割が来ない長さを使う。
         prefix = "h" * 31 + prefix
         first_end += 31
-    amplitude = {"h": 800, "q": 600, "w": 400, "s": 0}
+    amplitude = {"h": 800, "q": 600, "w": 400, "l": 180, "s": 0}
     levels = [amplitude[c] for c in prefix + tail + "s" * 16]
     pcm = np.repeat(np.array(levels, np.int16), 512)
     segments = probability_segments(vad, [x / 1000 for x in levels], pcm, limit=limit, pre_roll=pre_roll)
@@ -178,8 +182,9 @@ def check(vad) -> dict:
     tails = [*SPLIT_NOISE, "hhshhshh"]
     tails += ["h" * strong + "w" * (length - strong) for strong in range(3) for length in range(3, 15)]
     resumptions = list(itertools.product(SPLIT_PREFIXES, tails, (0, 240)))
-    # 分割境界の無声1枚と次の隙間を合わせても、無音確定の16枚には届かない。
-    short_syllables = [("hh" + "s" * gap) * 2 + "hh" for gap in range(2, 15)]
+    # 短い語頭の前後はそれぞれ15枚まで無声でも、連続16枚の無音にはならない。
+    short_syllables = [("hh" + "s" * gap) * 2 + "hh" for gap in range(2, 16)]
+    short_syllables += ["hh" + "s" * gap + "www" for gap in range(1, 16)]
     resumptions.extend(itertools.product(SPLIT_PREFIXES, short_syllables, (0, 240), (2,)))
     for args in resumptions:
         violation = split_resume(vad, *args)
@@ -241,6 +246,11 @@ def mutation_check(vad) -> list[dict]:
         ("forget_short_speech", "split_resume", ("gap_at_limit", "hhsshhsshh", 240), (),
          "if self._trailing_silence >= self._silence_frames_to_close:",
          "if self._dip_frames or self._trailing_silence >= self._silence_frames_to_close:"),
+        ("combine_silent_runs", "split_resume", ("gap_15_at_limit", "hhswww", 0, 2), (),
+         "self._trailing_silence = 0\n            if continuing:", "pass\n            if continuing:"),
+        ("keep_expired_onset", "split_resume", ("gap_at_limit", "hh" + "s" * 16 + "hh", 0), (),
+         "if self._trailing_silence >= self._silence_frames_to_close:",
+         "if self._trailing_silence > self._silence_frames_to_close:"),
         ("open_on_noise", "split_resume", ("gap_at_limit", "hshsh", 240), (),
          "if self._trailing_silence and not confirmed:", "if not continuing and not confirmed:"),
         ("move_weak_tail", "interrupted_silence", (15, 1, 0.4), (),
