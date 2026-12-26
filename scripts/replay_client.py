@@ -1193,12 +1193,29 @@ def write_config(
     return cfg
 
 
+def _owns_replay_port(proc: subprocess.Popen, port: int) -> bool:
+    """別の授業の /ready 応答を、試験サーバーの起動成功として扱わない。"""
+    with contextlib.suppress(psutil.NoSuchProcess):
+        for process in proc_tree(psutil.Process(proc.pid)) or ():
+            connections = getattr(process, "net_connections", None) or process.connections
+            if any(
+                conn.status == psutil.CONN_LISTEN
+                and conn.laddr in (("127.0.0.1", port), ("0.0.0.0", port))
+                for conn in connections(kind="tcp4")
+            ):
+                return True
+    return False
+
+
 def wait_ready(port: int, proc: subprocess.Popen, timeout_s: float = 300) -> None:
     deadline = time.monotonic() + timeout_s
     url = f"http://127.0.0.1:{port}/ready"  # readiness（#25 W-2）。/healthz は liveness
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"サーバーが起動前に終了しました (exit {proc.returncode})")
+        if not _owns_replay_port(proc, port):
+            time.sleep(1.0)
+            continue
         try:
             with urllib.request.urlopen(url, timeout=3) as res:
                 if res.status == 200:
