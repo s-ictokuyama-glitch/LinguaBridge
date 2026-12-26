@@ -35,6 +35,7 @@ const state = {
   joined: false,
   acceptedTeacherCode: null,
   studentJoinCode: null,
+  displayedStudentUrl: null,
   teacherSession: null,
   localTeacherCode: null,
   sessionState: "idle",
@@ -273,20 +274,19 @@ function applyCertWarning(message) {
   el.certWarning.hidden = !text;
 }
 
-function applyJoinInfo(code, joinUrl) {
-  if (typeof joinUrl === "string" && joinUrl) {
-    if (el.joinUrl.textContent !== joinUrl) {
-      el.qr.textContent = "";
-      new QRCode(el.qr, { text: joinUrl, width: 200, height: 200 });
-    }
+function applyJoinInfo(code, joinUrl, studentUrl = null) {
+  if (typeof joinUrl === "string" && joinUrl && el.joinUrl.textContent !== joinUrl) {
+    el.qr.textContent = "";
+    new QRCode(el.qr, { text: joinUrl, width: 200, height: 200 });
     el.joinUrl.textContent = joinUrl;
   }
-  if (typeof code === "string" && code) {
+  if (typeof code === "string" && code && el.joinCode.textContent !== code) {
     el.joinCode.textContent = code;
     el.joinCodeLive.textContent = code; // 開始後に遅れて来る生徒のため
   }
   if ((typeof code === "string" && code) || (typeof joinUrl === "string" && joinUrl)) {
     state.hasJoinInfo = true;
+    state.displayedStudentUrl = studentUrl;
   }
 }
 
@@ -307,10 +307,11 @@ async function refreshJoinInfo() {
     }
     if (info.code || info.join_url) {
       applyJoinInfo(info.code, info.join_url);
-    } else if (state.joined && state.studentJoinCode && info.student_url) {
+    } else if (state.joined && state.studentJoinCode && info.student_url &&
+               info.student_url !== state.displayedStudentUrl) {
       const url = new URL(info.student_url);
       url.searchParams.set("code", state.studentJoinCode);
-      applyJoinInfo(state.studentJoinCode, url.href);
+      applyJoinInfo(state.studentJoinCode, url.href, info.student_url);
     }
     setLocalTeacherCode(info.teacher_code);
     el.networkError.hidden = true;
@@ -478,6 +479,7 @@ function connect(code, teacherSession = null) {
     state.ws = null;
     state.joined = false;
     state.studentJoinCode = null;
+    state.displayedStudentUrl = null;
     if (ev.code === 4000 || state.stopPending) releaseMicrophone();
     else microphone.disconnect();
     state.stopPending = null;
