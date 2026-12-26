@@ -45,17 +45,34 @@ _WORD_LIST_RE = re.compile(rf"{_WORDS}[。．！!]?")
 # 言い淀みに続く指示や質問は列挙に含めない。語を読む、書く、比べる指示は保護する。
 _QUOTE = r"(?:「[^「」]+」|『[^『』]+』)"
 _INTRO = rf"(?:(?:{_FILLER_ALT}){_LIST_SEP})++"
-_CLAUSE_START = (
+_TOPIC_START = (
     rf"(?:{_SHORT_KANA}[？?]|[こそあど]の[一-龠々ァ-ヶ]"
     r"|(?:[こそあど](?:れら?|ちら|っち|う)|[こそど]こ|あそこ)[はがをにで]"
-    r"|(?:きのう|きょう|あした|あす|いま|つぎ|こんど)は"
+    r"|(?:きのう|きょう|あした|あす|いま|つぎ|こんど)は)"
+)
+_CLAUSE_START = (
+    rf"(?:{_TOPIC_START}"
     rf"|{_KANA_WORD}[はがをにで](?![読書比並]|発音)[^、，,。．…・\s]*(?:ます|ください|ですか))"
 )
 _EMBEDDED_LIST = (
     rf"(?:^|[、，,。．\s])\s*(?!{_INTRO}{_CLAUSE_START})"
     rf"{_WORDS}(?=[はがをにでのと。．！？!?]|です|$)"
 )
-_REMAINING_RE = re.compile(rf"({_EMBEDDED_LIST}|{_QUOTE})|(^|{_SEP}+)(?:{_FILLER_ALT})({_SEP}+|$)")
+# 個数や選択・読み上げの指示を伴う列挙には数字、漢字や長い語も入る。
+# 後ろに続く一文まで保護せず、語を区切った所からの読み直しも避ける。
+_READ_ITEM = (
+    r"(?:[ぁ-ゖァ-ヶー]+|[一-龠々]+|[A-Za-zＡ-Ｚａ-ｚ0-9０-９]+"
+    r"|「[^「」、，,。．・\s]+」|『[^『』、，,。．・\s]+』)"
+)
+_READING_TAIL = (
+    rf"(?:{_READ_ITEM}{_LIST_SEP})*+{_READ_ITEM}"
+    r"(?=の[〇零一二三四五六七八九十百0-9０-９]+(?:文字|語|音|つ|個)|から選|のうち|に丸|を(?:読|書|比|並|選ん|発音))"
+)
+_READING_RE = re.compile(rf"(?!{_INTRO}{_TOPIC_START})(?:{_FILLER_ALT}){_LIST_SEP}{_READING_TAIL}")
+_REMAINING_RE = re.compile(
+    rf"({_EMBEDDED_LIST}|{_QUOTE}|(?:^|{_SEP}+){_READING_RE.pattern})"
+    rf"|(^|{_SEP}+)(?:{_FILLER_ALT})({_SEP}+|$)"
+)
 
 # 「あの」自体を読む列挙・引用と区別できる場合だけ除く。
 # 「質問は…」「地図を…」のように名詞と助詞で始まる一節か、「あの人…」への言い直しに限る。
@@ -89,7 +106,7 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     """
     cleaned = text_ja.strip()
     match = _CANDIDATE_RE.search(cleaned)
-    if match and match.start() == 0 and _KANJI_RE.match(cleaned, match.end()):
+    if match and match.start() == 0 and _KANJI_RE.match(cleaned, match.end()) and not _READING_RE.match(cleaned):
         cleaned = cleaned[match.end():]
         match = _CANDIDATE_RE.search(cleaned)
     if match and _WORD_LIST_RE.fullmatch(cleaned):
