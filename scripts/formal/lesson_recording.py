@@ -550,13 +550,110 @@ async def live_switch_case(parent, action, lang):
             await room.close()
 
 
+async def publication_switch_case(parent, action, lang):
+    """確定用の内容を取り出す前後で接続・訳を変え、保存と次時限を照合する。"""
+    with tempfile.TemporaryDirectory(dir=parent) as directory:
+        mt = ControlledExecutor()
+        room = Classroom(Path(directory), mt_executor=mt, recording_wait_s=0.2)
+        lesson, pipeline = room.lesson, room.pipeline
+        pipeline.captions.start()
+        socket = Student()
+        client = await pipeline.roster.add(socket, "student", lang)
+        target = "zh" if lang == "en" else "en"
+        room.trace.extend([action, lang])
+        writing, release = Event(), Event()
+        original = lesson._recorder._write_markdown
+
+        def hold(*args, **kwargs):
+            writing.set()
+            if not release.wait(5):
+                raise RuntimeError("record publication was never released")
+            return original(*args, **kwargs)
+
+        try:
+            await room.control("start")
+            await room.speak()
+            await settle(lambda: mt.pending, pipeline)
+            mt.complete()
+            await settle(lambda: len(socket.captions) == 1, pipeline)
+            await lesson.set_lang(client, target)
+            if action == "reverted":
+                await lesson.set_lang(client, lang)
+                other = await pipeline.roster.add(Student(), "student", target)
+                await pipeline.captions.replay_history(other, 0)
+                await settle(lambda: mt.pending, pipeline)
+                await room.control("end")
+                await room.control("start")
+                mt.complete()
+                if lesson.state != "live":
+                    return Violation("ordinary_replay_blocked_start", room.trace, [["live"]], [[lesson.state]])
+            else:
+                await settle(lambda: mt.pending, pipeline)
+                await lesson.leave(client)
+                with patch.object(lesson._recorder, "_write_markdown", hold):
+                    ending = asyncio.create_task(lesson.control("end"))
+                    try:
+                        await settle(writing.is_set, pipeline)
+                        replacement = await pipeline.roster.add(socket, "student", target)
+                        await pipeline.captions.replay_history(replacement, 0)
+                        if action in ("write_first", "second_rejoin"):
+                            release.set()
+                            if action == "second_rejoin":
+                                await settle(
+                                    lambda: ending.done() or replacement.id in pipeline.captions._recording_switches,
+                                    pipeline,
+                                )
+                                other = await pipeline.roster.add(socket, "student", target)
+                                await pipeline.captions.replay_history(other, 0)
+                                await lesson.leave(replacement)
+                            if await ending is not None:
+                                return Violation("switch_saved_too_early", room.trace, [["pending"]], [["saved"]])
+                        mt.complete()
+                        await settle(lambda: len(socket.captions) == 2, pipeline)
+                    finally:
+                        release.set()
+                        await ending
+                await asyncio.shield(lesson._recording_task)
+                await room.control("start")
+                if lesson.state != "live":
+                    return Violation("switch_restart", room.trace, [["live"]], [[lesson.state]])
+            expected = [[1, lang]] if action == "reverted" else [[1, lang], [1, target]]
+            actual = [[seq, code] for seq, _, code, _ in socket.captions]
+            if actual != expected:
+                return Violation("ending_delivery", room.trace, expected, actual)
+            return check_ending_record(room, socket.captions)
+        finally:
+            release.set()
+            while mt.pending:
+                mt.complete()
+            await room.close()
+
+
 def mutation_check(parent):
     mutations = {
+        "keep_cancelled_switch": (
+            "client.switch_seqs.update(u.seq for u in utterances)",
+            "for u in utterances:\n                u.interrupted_switches.add(lang)",
+            "ending",
+            "ordinary_replay_blocked_start",
+        ),
+        "accept_stale_snapshot": (
+            "if self._recording_revision == revision:",
+            "if True:",
+            "ending",
+            "ending_translations",
+        ),
+        "ignore_rejoin_at_publication": (
+            "                await self.pipeline.captions.wait_recorded_switches()\n                if self._recording_revision",
+            "                if self._recording_revision",
+            "ending",
+            "switch_saved_too_early",
+        ),
         "forget_rejoin_during_save": (
             "while self._collect_recorded_switches():",
             "if self._collect_recorded_switches():",
             "ending",
-            "ending_translations",
+            "switch_saved_too_early",
         ),
         "forget_switch_on_rejoin": (
             "yield from self._replays.items()",
@@ -631,6 +728,7 @@ def mutation_check(parent):
             scratch = Path(directory)
             shutil.copytree(args.source_root / "server", scratch / "server", ignore=shutil.ignore_patterns("__pycache__"))
             module = {
+                "keep_cancelled_switch": "caption_delivery.py",
                 "skip_late_append": "recorder.py",
                 "skip_publication_rollback": "recording_files.py",
                 "forget_switch_on_rejoin": "caption_delivery.py",
@@ -673,6 +771,12 @@ async def explore(parent):
         live_actions = ("rejoin_during_live", "switch_before_congestion", "switch_during_congestion")
         for action, lang in itertools.product(live_actions, ("en", "zh")):
             result = await asyncio.wait_for(live_switch_case(parent, action, lang), 10)
+            counts["ending"] += 1
+            if result:
+                failures.append(asdict(result))
+        publication_actions = ("reverted", "write_first", "translation_first", "second_rejoin")
+        for action, lang in itertools.product(publication_actions, ("en", "zh")):
+            result = await asyncio.wait_for(publication_switch_case(parent, action, lang), 10)
             counts["ending"] += 1
             if result:
                 failures.append(asdict(result))
@@ -728,6 +832,7 @@ def main():
         "pending_asr_timeout_s": 90,
         "drain_timeout_s": 30,
         "ending_recording_wait_s": 0.05,
+        "publication_switch_wait_s": 0.2,
     }
     report["status"] = "FAIL" if report["violations"] else "PASS"
     report["sync_commit"] = SYNC_COMMIT
