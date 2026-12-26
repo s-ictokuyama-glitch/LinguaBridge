@@ -712,30 +712,74 @@ for (const action of ["pause", "end"]) {
     assert.deepEqual(ws.sentBinary.map((chunk) => chunk[0]), [1111, 2222]);
     assert.deepEqual(ws.sentControl.at(-1), { type: "control", action });
   });
+}
 
-  test(`${action} respects backpressure and blocks later audio while awaiting acknowledgement`, async () => {
+test("pause respects backpressure and blocks later audio while awaiting acknowledgement", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+  const [ws] = h.sockets;
+  const frames = captureWithoutReplies(ws);
+  ws.bufferedAmount = 64000;
+  h.emitPcm(1111);
+  h.emitPcm(2222);
+  await h.click("pause-btn");
+  h.emitPcm(3333);
+  assert.deepEqual(frames, []);
+  assert.equal(h.streams[0].track.readyState, "live");
+
+  ws.bufferedAmount = 30000;
+  h.runDrainTimers();
+  assert.deepEqual(frames, [1111]);
+  ws.bufferedAmount = 0;
+  h.runDrainTimers();
+  h.emitPcm(4444);
+  assert.deepEqual(frames, [1111, 2222, { type: "control", action: "pause" }]);
+});
+
+for (const code of [4000, 1006]) {
+  test(`end hands off the last PCM and control before close ${code} can cancel the timer`, async () => {
     const h = await createTeacherHarness();
     await h.click("start-btn");
     const [ws] = h.sockets;
     const frames = captureWithoutReplies(ws);
-    ws.bufferedAmount = 64000;
-    h.emitPcm(1111);
-    h.emitPcm(2222);
-    await h.click(`${action}-btn`);
-    if (action === "end") await h.click("end-confirm-btn");
-    h.emitPcm(3333);
+    ws.bufferedAmount = 35200;
+    h.emitPcm(1234);
+    await h.click("end-btn");
     assert.deepEqual(frames, []);
-    assert.equal(h.streams[0].track.readyState, action === "end" ? "ended" : "live");
-
-    ws.bufferedAmount = 30000;
+    await h.click("end-confirm-btn");
+    assert.equal(h.streams[0].track.readyState, "ended");
+    assert.equal(h.contexts[0].closed, true);
+    h.emitPcm(3456);
+    await ws.emit("close", { code });
     h.runDrainTimers();
-    assert.deepEqual(frames, [1111]);
-    ws.bufferedAmount = 0;
-    h.runDrainTimers();
-    h.emitPcm(4444);
-    assert.deepEqual(frames, [1111, 2222, { type: "control", action }]);
+    assert.deepEqual(frames, [1234, { type: "control", action: "end" }]);
   });
 }
+
+test("end flushes only retained PCM and recording changes in order even under backpressure", async () => {
+  const h = await createTeacherHarness();
+  await h.click("start-btn");
+  const [ws] = h.sockets;
+  const frames = captureWithoutReplies(ws);
+  ws.bufferedAmount = 64000;
+  for (let marker = 1; marker <= 8; marker++) h.emitPcm(marker);
+  const toggle = h.elements.get("record-toggle");
+  toggle.checked = true;
+  await toggle.emit("change");
+  h.emitPcm(9);
+  await h.click("end-btn");
+  assert.deepEqual(frames, []);
+  await h.click("end-confirm-btn");
+  const expected = [
+    2, 3, 4, 5, 6, 7, 8, { type: "recording", on: true }, 9, { type: "control", action: "end" },
+  ];
+  assert.deepEqual(frames, expected);
+  h.emitPcm(10);
+  ws.bufferedAmount = 0;
+  h.runDrainTimers();
+  h.emitPcm(11);
+  assert.deepEqual(frames, expected);
+});
 
 for (const on of [true, false]) {
   test(`recording ${on ? "on" : "off"} stays between the preceding and following audio`, async () => {
