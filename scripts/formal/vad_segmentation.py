@@ -21,15 +21,17 @@ SAMPLE_RATE = 8
 FRAME_SAMPLES = 2
 LIMIT_SAMPLES = SAMPLE_RATE
 MAX_FRAMES = 8
-# 1秒の上限は32枚目。先行する無声を低い音量にして、末尾だけが最小音量になるようにする。
+# 1秒の上限は32枚目。無声が7枚続く例では最小音量を無声の途中と最後の音声に置く。
 SPLIT_PREFIXES = {
     "natural": ("hhh" + "s" * 15 + "hhs", 3),
     "gap_at_limit": ("h" * 31 + "s", 31),
     "gap_after_limit": ("h" * 31 + "qs", 32),
+    "gap_across_cut": ("h" * 25 + "llllsll", 25),
+    "gap_after_voiced_cut": ("h" * 24 + "v" + "l" * 7, 25),
     **{f"gap_{n}_at_limit": ("h" * (32 - n) + "l" * (n - 1) + "s", 32 - n) for n in range(2, 16)},
 }
 SPLIT_NOISE = (
-    "h", "hh", "ww", "hshsh", "wswsw", "h" + "s" * 15 + "h",
+    "", "h", "hh", "ww", "hshsh", "wswsw", "h" + "s" * 15 + "h",
     "hh" + "s" * 16 + "hh", "hh" + "s" * 16 + "www",
 )
 
@@ -154,10 +156,11 @@ def split_resume(vad, boundary, tail, pre_roll, limit=1):
         # 2秒では63枚目が上限。後続の発話の途中に別の強制分割が来ない長さを使う。
         prefix = "h" * 31 + prefix
         first_end += 31
-    amplitude = {"h": 800, "q": 600, "w": 400, "l": 180, "s": 0}
-    levels = [amplitude[c] for c in prefix + tail + "s" * 16]
+    signals = {"h": (800, 0.8), "q": (600, 0.6), "w": (400, 0.4),
+               "l": (180, 0.18), "s": (0, 0.0), "v": (1, 0.4)}
+    levels, probabilities = zip(*(signals[c] for c in prefix + tail + "s" * 16))
     pcm = np.repeat(np.array(levels, np.int16), 512)
-    segments = probability_segments(vad, [x / 1000 for x in levels], pcm, limit=limit, pre_roll=pre_roll)
+    segments = probability_segments(vad, probabilities, pcm, limit=limit, pre_roll=pre_roll)
     expected = [(boundary != "natural", (len(prefix) - prefix.count("s")) * 512, first_end * 32)]
     if tail not in SPLIT_NOISE:
         expected.append((False, (len(tail) - tail.count("s")) * 512, (len(prefix) + len(tail)) * 32))
@@ -233,6 +236,10 @@ def mutation_check(vad) -> list[dict]:
          "continuing = self._trailing_silence < self._silence_frames_to_close", "continuing = bool(self._frames)"),
         ("restart_silence", "interrupted_silence", (8, 1, 0.4), (),
          "if confirmed:", "if speech:"),
+        ("carry_only_silence", "split_resume", ("gap_across_cut", "", 240), (),
+         "if len(carried) <= self._trailing_silence:", "if not carried:"),
+        ("carry_after_voiced_cut", "split_resume", ("gap_after_voiced_cut", "", 0), (),
+         "if len(carried) <= self._trailing_silence:", "if len(carried) < self._trailing_silence:"),
         ("forget_natural_dip", "split_resume", ("natural", "www", 240), (),
          "keep_continuation=forced or self._speech_before_dip > 0", "keep_continuation=forced"),
         ("forget_dip_at_limit", "split_resume", ("gap_at_limit", "hhwww", 240), (),
