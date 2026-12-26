@@ -2,6 +2,7 @@
 
 class CaptionRecovery {
   #lastSeq = 0;
+  #expiredThrough = 0;
   #captions = [];
 
   get lastSeq() {
@@ -18,15 +19,28 @@ class CaptionRecovery {
 
   reset() {
     this.#lastSeq = 0;
+    this.#expiredThrough = 0;
     this.#captions = [];
   }
 
   applyHistoryFloor(historyFrom) {
     const expiredThrough = historyFrom - 1;
+    if (expiredThrough > this.#expiredThrough) this.#expiredThrough = expiredThrough;
     if (expiredThrough > this.#lastSeq) {
       this.#lastSeq = expiredThrough;
       this.#advance(this.#insertionIndex(historyFrom));
     }
+  }
+
+  resumeAfter(selectedLang) {
+    // 通し番号が揃っていても、別言語のカードと原文代替は翻訳を取り直す。
+    let seq = this.#expiredThrough;
+    for (let i = this.#insertionIndex(seq + 1); i < this.#captions.length; i++) {
+      const card = this.#captions[i];
+      if (card.seq !== seq + 1 || card.lang !== selectedLang || card.untranslated) break;
+      seq = card.seq;
+    }
+    return seq;
   }
 
   accept(caption, selectedLang) {

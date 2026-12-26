@@ -418,7 +418,7 @@ function cancelReconnectTimer() {
 
 function getReconnectLastSeq() {
   // 切断中に言語を切り替えた場合は保持履歴を新言語で取り直す
-  return state.langChangedWhileDisconnected ? 0 : state.captionRecovery.lastSeq;
+  return state.langChangedWhileDisconnected ? 0 : state.captionRecovery.resumeAfter(state.lang);
 }
 
 function reconnectNow() {
@@ -497,6 +497,7 @@ async function init() {
       state.langChangedWhileDisconnected = true;
     }
     applyI18n();
+    scheduleCaptionRender();
   });
   if (el.reconnectBtn) {
     el.reconnectBtn.addEventListener("click", reconnectNow);
@@ -752,6 +753,7 @@ function handleMessage(msg) {
         el.langSelect.value = state.prevLang;
         storageSet(STORAGE_LANG, state.prevLang);
         applyI18n();
+        scheduleCaptionRender();
       }
       break;
   }
@@ -928,7 +930,11 @@ function flushCaptionRender(options = {}) {
   // 窓内の字幕カードを連続バッチごとに DocumentFragment で挿入・更新する
   const tailRef = tailProgressEl && tailProgressEl.parentNode === el.cards ? tailProgressEl : null;
   let pendingBatch = [];
-  for (const msg of visible) {
+  for (const caption of visible) {
+    // 選択を戻せるよう受信記録は残し、新しい訳の到着までは原文を表示する。
+    const msg = caption.lang === state.lang
+      ? caption
+      : { ...caption, lang: state.lang, text: caption.ja, untranslated: true };
     const existing = state.renderedCards.get(msg.seq);
     if (existing) {
       if (pendingBatch.length > 0) {
