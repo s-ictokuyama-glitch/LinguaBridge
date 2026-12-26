@@ -693,6 +693,50 @@ def test_performance_evidence_tracks_configured_vocabulary(tmp_path, asset):
         validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
 
 
+@pytest.mark.parametrize("case", ["standard", "missing_dependency", "fallback", "explicit"])
+def test_replay_only_prepares_an_installed_optional_fallback(tmp_path, monkeypatch, case):
+    from scripts import replay_client
+
+    root, audio = make_root(tmp_path)
+    run = root / "runs" / "fresh-soak"
+    args = ["replay_client.py", "--audio", str(audio), "--out-dir", str(run), "--no-config-update"]
+    if case == "explicit":
+        args += ["--engine", "nllb"]
+    if case in ("missing_dependency", "fallback"):
+        base = evidence.load_config(root / "config.yaml")
+        for name in (base.mt.nllb.model_dir, base.mt.nllb.tokenizer_dir):
+            path = base.models.resolve(name)
+            path.mkdir()
+            (path / "fixture").write_bytes(b"optional model")
+    if case == "missing_dependency":
+        monkeypatch.setitem(evidence._MT_DISTRIBUTIONS, "nllb", {"optional-runtime"})
+
+    measured = []
+
+    def measure(engine, args, scratch, config, **kwargs):
+        measured.append(engine)
+        (scratch / "server.log").write_text("started", encoding="utf-8")
+        passed = case != "fallback" or engine == "nllb"
+        return {"engine": engine, "verdict": {"passed": passed, "reasons": []}}
+
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(replay_client, "ROOT", root)
+    monkeypatch.setattr(replay_client, "_assert_producer_modules_current", lambda: None)
+    monkeypatch.setattr(replay_client, "system_info", lambda: {"date": "2030-01-01"})
+    monkeypatch.setattr(replay_client, "run_engine_test", measure)
+    monkeypatch.setattr(replay_client, "build_report", lambda *_: "report")
+
+    if case == "explicit":
+        with pytest.raises(PerformanceEvidenceError, match="NLLB"):
+            replay_client.main()
+        assert measured == []
+        return
+    assert replay_client.main() == 0
+    assert measured == (["hy-mt2", "nllb"] if case == "fallback" else ["hy-mt2"])
+    report = run / "2030-01-01-acceptance.json"
+    validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+
 def test_validator_rejects_source_or_report_changed_after_run(tmp_path) -> None:
     root, audio = make_root(tmp_path)
     run = root / "runs" / "fresh-soak"

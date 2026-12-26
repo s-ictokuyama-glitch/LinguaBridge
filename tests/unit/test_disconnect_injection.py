@@ -468,11 +468,9 @@ def _stub_replay_main(monkeypatch, tmp_path, events: list[str]) -> None:
         ["replay_client.py", "--out-dir", str(tmp_path / "run"), "--no-config-update"],
     )
     monkeypatch.setattr(replay, "ensure_new_performance_run", lambda _path: None)
-    monkeypatch.setattr(
-        replay,
-        "load_config",
-        lambda _path: SimpleNamespace(mt=SimpleNamespace(engine="hy-mt2")),
-    )
+    config = replay.AppConfig()
+    config.models.dir = str(tmp_path / "models")
+    monkeypatch.setattr(replay, "load_config", lambda _path: config)
     monkeypatch.setattr(
         replay,
         "write_config",
