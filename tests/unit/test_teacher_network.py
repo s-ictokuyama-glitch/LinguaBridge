@@ -68,6 +68,42 @@ def test_remote_teacher_refreshes_student_qr_only_after_join_and_keeps_it_on_503
 ''')
 
 
+def test_remote_teacher_keeps_unchanged_guide_nodes_and_updates_after_rejoin():
+    initial = {"status": 200, "body": {"student_url": "http://classroom.test:18080/"}}
+    moved = {"status": 200, "body": {"student_url": "http://new.test:18080/"}}
+    run_teacher_script([initial, initial, initial, moved, moved, moved], r'''
+  await sandbox.init();
+  elements.get("teacher-code").value = "064831";
+  elements.get("teacher-join-form").dispatchEvent(new Event("submit", {cancelable: true}));
+  const socket = sockets[0];
+  socket.dispatchEvent(new Event("open"));
+  socket.emit({type: "joined", session_state: "live", join_code: "0831",
+    join_url: "http://classroom.test:18080/?code=0831"});
+  const writes = [];
+  for (const id of ["join-code", "join-code-live", "join-url", "qr"]) {
+    const el = elements.get(id);
+    let value = el.textContent;
+    Object.defineProperty(el, "textContent", {
+      get() { return value; },
+      set(text) { writes.push(id); value = text; }
+    });
+  }
+  await sandbox.refreshJoinInfo();
+  await sandbox.refreshJoinInfo();
+  assert.deepEqual(writes, []);
+  await sandbox.refreshJoinInfo();
+  assert.equal(elements.get("qr").textContent, "http://new.test:18080/?code=0831");
+  assert.equal(elements.get("join-url").textContent, elements.get("qr").textContent);
+  writes.length = 0;
+  await sandbox.refreshJoinInfo();
+  assert.deepEqual(writes, []);
+  socket.emit({type: "joined", session_state: "live", join_code: "0921"});
+  await sandbox.refreshJoinInfo();
+  assert.equal(elements.get("qr").textContent, "http://new.test:18080/?code=0921");
+  assert.equal(elements.get("join-code-live").textContent, "0921");
+''')
+
+
 def test_teacher_init_retries_when_initial_teacher_info_fails():
     run_teacher_script([
         {"status": 503, "body": {"detail": "ネットワーク確認中"}},
