@@ -354,7 +354,7 @@ class VoiceSegmenter:
 
     def _process_frame(self, frame: np.ndarray) -> list[SegmenterEvent]:
         self._offset += frame.size
-        speech = self._detect_speech(frame, bool(self._frames))
+        speech = self._detect_speech(frame, bool(self._frames) or self._continue_after_force)
         if speech:
             self.last_speech_at = time.monotonic()
 
