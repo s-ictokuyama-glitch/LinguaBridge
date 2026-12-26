@@ -480,9 +480,12 @@ class AppConfig(BaseModel):
     def _languages_not_empty(cls, v: list[Language]) -> list[Language]:
         if not v:
             raise ValueError("languages must not be empty")
-        codes = [lang.code for lang in v]
+        # Windowsの記録先では大小文字が異なるだけのファイル名も衝突する。
+        codes = [lang.code.casefold() for lang in v]
+        if "ja" in codes:
+            raise ValueError("ja は日本語原文の保存用に予約された言語コードです")
         if len(codes) != len(set(codes)):
-            raise ValueError("language codes must be unique")
+            raise ValueError("language codes must be unique (case-insensitive)")
         return v
 
     @property
