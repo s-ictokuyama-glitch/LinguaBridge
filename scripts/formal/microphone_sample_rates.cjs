@@ -22,6 +22,8 @@ const otherVoice = (i) => (i & 16 ? 1 : -1) / 8;
 const noise = (i) => (i & 1 ? 1 : -1) / 64;
 const inverted = (i) => -voice(i) - otherVoice(i);
 const switched = (i) => i >= 128 && i < 256;
+const voices = [2, 4, 8, 16, 32].map((mask) => (i) => (i & mask ? 1 : -1) / 8);
+const sum = (i) => voices.reduce((total, signal) => total + signal(i), 0);
 const MIXTURES = [
   { name: "common_noise", signals: [(i) => voice(i) + noise(i), (i) => -voice(i) + noise(i)],
     expected: voice },
@@ -36,6 +38,13 @@ const MIXTURES = [
     expected: (i) => -voice(i) - otherVoice(i) / 2, settled: true },
   { name: "weaker_voice", signals: [(i) => voice(i) / 4, otherVoice, (i) => voice(i) / 4 - otherVoice(i)],
     expected: (i) => Math.fround((voice(i) / 2 - 2 * otherVoice(i)) / 3), settled: true },
+  { name: "inverted_array", signals: [(i) => -sum(i), ...voices],
+    expected: (i) => Math.fround(-sum(i) / 3), settled: true },
+  { name: "sustained_loss", signals: [(i) => voice(i) + 5 * otherVoice(i) / 8, () => 0,
+    (i) => -voice(i) + 5 * otherVoice(i) / 8],
+    expected: (i) => Math.fround(2 * voice(i) / 3), settled: true },
+  { name: "weak_residual", signals: [(i) => voice(i) / 32, otherVoice, (i) => voice(i) / 32 - otherVoice(i)],
+    expected: (i) => Math.fround((voice(i) / 16 - 2 * otherVoice(i)) / 3), settled: true },
 ];
 
 // One reproducible Float32 signal with changing slopes, both signs and clipped peaks.
