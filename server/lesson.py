@@ -181,6 +181,8 @@ class Lesson:
         return None
 
     async def _finish_recording(self) -> Path | None:
+        if self._recorder.has_entries:
+            await self.pipeline.captions.finish_recorded_switches(self._recorder.is_recorded)
         await self.pipeline.drain(timeout=None, include_replays=False)
         saved = await self._write_recording(final=True)
         if saved is not None:

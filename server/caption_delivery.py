@@ -165,6 +165,8 @@ class CaptionDelivery:
         self._live_idle.set()
         self._live_busy = False
         self._history_refreshes: OrderedDict[str, HistoryRefresh] = OrderedDict()
+        self._recording_switches: set[str] = set()
+        self._switches_finished = asyncio.Event()
         self._caption_receipt_limit = 2 * config.history_resend
         self._lesson_epoch = 0
         self._lang_schedule_cursor = 0
@@ -185,7 +187,7 @@ class CaptionDelivery:
             await asyncio.gather(self._worker_task, return_exceptions=True)
             self._worker_task = None
         self._replays.clear()
-        self._history_refreshes.clear()
+        self._clear_refreshes()
         await self._mt_runner.aclose()
 
     async def warmup(self) -> InferenceSucceeded[None] | InferenceTimedOut | InferenceFailed:
@@ -196,6 +198,31 @@ class CaptionDelivery:
 
     async def drain_live(self, timeout: float | None) -> None:
         await asyncio.wait_for(self._live_idle.wait(), timeout=timeout)
+
+    async def finish_recorded_switches(self, recorded: Callable[[int], bool]) -> None:
+        """授業終了時点で記録対象の発話を含む、明示的な言語変更だけを待つ。"""
+        self._recording_switches = {
+            client_id for client_id, refresh in self._history_refreshes.items()
+            if any(recorded(u.seq) for u in refresh.utterances)
+        }
+        if self._recording_switches:
+            self._switches_finished.clear()
+            try:
+                await self._switches_finished.wait()
+            finally:
+                self._recording_switches.clear()
+
+    def _remove_refresh(self, client_id: str) -> HistoryRefresh | None:
+        refresh = self._history_refreshes.pop(client_id, None)
+        if client_id in self._recording_switches:
+            self._recording_switches.remove(client_id)
+            if not self._recording_switches:
+                self._switches_finished.set()
+        return refresh
+
+    def _clear_refreshes(self) -> None:
+        for client_id in tuple(self._history_refreshes):
+            self._remove_refresh(client_id)
 
     def _sync_live_idle(self) -> None:
         if not self._live_busy and self._mt_queue.empty():
@@ -227,7 +254,7 @@ class CaptionDelivery:
         self.history.clear()
         self._mt_cache.clear()
         self._replays.clear()
-        self._history_refreshes.clear()
+        self._clear_refreshes()
         self._sync_live_idle()
         self.reset_latency()
         for client in self.roster.clients:
@@ -304,7 +331,7 @@ class CaptionDelivery:
     def _drop_history_refreshes(self) -> None:
         for client_id, refresh in self._history_refreshes.items():
             self._migrate_owed_refresh(client_id, refresh)
-        self._history_refreshes.clear()
+        self._clear_refreshes()
 
     async def _enqueue_mt(self, job: MTJob) -> None:
         try:
@@ -334,7 +361,7 @@ class CaptionDelivery:
                     self._mt_queue.task_done()
                     self._live_busy = False
                     self._sync_live_idle()
-            elif self._replays:
+            elif self._replays and not self._recording_switches:
                 client_id, remaining = self._replays.popitem(last=False)
                 client = self.roster.get(client_id)
                 if client is not None and client.lang is not None:
@@ -597,7 +624,7 @@ class CaptionDelivery:
         client.lang = lang
         client.caption_languages.clear()
         owed = self._replays.pop(client.id, deque())
-        prev_refresh = self._history_refreshes.pop(client.id, None)
+        prev_refresh = self._remove_refresh(client.id)
         if prev_refresh is not None:
             owed.extend(u for u in prev_refresh.utterances if u.seq in prev_refresh.required_seqs)
         if self._mt_queue.qsize() >= self._limits.mt_replay_watermark:
@@ -615,14 +642,17 @@ class CaptionDelivery:
 
     def cancel_history(self, client: Client) -> None:
         self._replays.pop(client.id, None)
-        self._history_refreshes.pop(client.id, None)
+        self._remove_refresh(client.id)
 
     async def _refresh_one_caption(self) -> None:
-        client_id = next(iter(self._history_refreshes))
+        client_id = next(
+            key for key in self._history_refreshes
+            if not self._recording_switches or key in self._recording_switches
+        )
         refresh = self._history_refreshes[client_id]
         client = self.roster.get(client_id)
         if client is None:
-            del self._history_refreshes[client_id]
+            self._remove_refresh(client_id)
             return
 
         epoch = self._lesson_epoch
@@ -633,14 +663,14 @@ class CaptionDelivery:
             if epoch != self._lesson_epoch or self._history_refreshes.get(client_id) is not refresh:
                 return
             if not self.roster.contains(client):
-                del self._history_refreshes[client_id]
+                self._remove_refresh(client_id)
                 return
             if translation is not None:
                 caption = encode_payload(_caption_payload(utterance, translation, delay_ms=0))
                 if not self.roster.send(client, caption, drop_if_full=not required):
                     if not required:
                         self._migrate_owed_refresh(client_id, refresh)
-                    del self._history_refreshes[client_id]
+                    self._remove_refresh(client_id)
                     return
                 self._remember_caption(client, utterance.seq, refresh.lang)
             else:
@@ -650,13 +680,13 @@ class CaptionDelivery:
                 if not self.roster.send(client, fallback, drop_if_full=not required):
                     if not required:
                         self._migrate_owed_refresh(client_id, refresh)
-                    del self._history_refreshes[client_id]
+                    self._remove_refresh(client_id)
                     return
                 self._remember_caption(client, utterance.seq, refresh.lang)
         refresh.utterances.popleft()
         refresh.required_seqs.discard(utterance.seq)
         if not refresh.utterances:
-            del self._history_refreshes[client_id]
+            self._remove_refresh(client_id)
         else:
             self._history_refreshes.move_to_end(client_id)
 
