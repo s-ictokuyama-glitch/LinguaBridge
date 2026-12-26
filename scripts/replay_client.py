@@ -493,7 +493,9 @@ class Results:
             frames_rejected=max((s["audio_frames_rejected"] for s in self.stats_samples), default=0),
         )
 
-    def record_student_caption(self, sid: str, msg: Caption, history_head: int) -> bool:
+    def record_student_caption(
+        self, sid: str, msg: Caption, history_head: int, history_seen: set[int],
+    ) -> bool:
         """生徒が受け取った発話と、遅延を測れるライブ翻訳を分ける。"""
         if msg.lang != self.student_langs[sid]:
             self.errors.append(f"生徒 {sid} の字幕言語が不一致 (seq={msg.seq})")
@@ -503,13 +505,14 @@ class Results:
             return False
         received = self.student_seqs[sid]
         replayed = msg.seq <= history_head and msg.delay_ms == 0
-        if msg.seq in received:
-            if not replayed:
-                self.errors.append(f"生徒 {sid} に字幕を重複配信 (seq={msg.seq})")
-            return False
-        received.add(msg.seq)
-        if not replayed or msg.untranslated:
+        if msg.untranslated or (not replayed and msg.seq not in received):
             self.record_caption(msg.model_dump())
+        if msg.seq in received and (not replayed or msg.seq in history_seen):
+            self.errors.append(f"生徒 {sid} に字幕を重複配信 (seq={msg.seq})")
+            return False
+        if msg.seq <= history_head:
+            history_seen.add(msg.seq)
+        received.add(msg.seq)
         return True
 
     def record_caption(self, msg: dict) -> None:
@@ -800,12 +803,13 @@ async def run_student(port: int, code: str, lang: str, results: Results, sid: st
                 await ws.send(json.dumps(join))
                 backoff = 1.0  # 接続成功でバックオフ回復
                 history_head = 0
+                history_seen: set[int] = set()  # 別接続での復元は許し、同一接続の再送は検出する。
                 async for raw in ws:
                     if results.stop.is_set():
                         return
                     msg = parse_server_message(raw)
                     if isinstance(msg, Caption):
-                        if not results.record_student_caption(sid, msg, history_head):
+                        if not results.record_student_caption(sid, msg, history_head, history_seen):
                             continue
                         last_seq = max(last_seq, msg.seq)
                         _finish_injected_restore(results, sid)
