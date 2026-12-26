@@ -345,6 +345,57 @@ test("default preset uses echoCancellation:false and switching persists & re-acq
   });
 });
 
+for (const paused of [false, true]) {
+  for (const deviceFirst of [false, true]) {
+    for (const fail of [false, true]) {
+      test("overlapping device and mode choices " + JSON.stringify({ paused, deviceFirst, fail }), async () => {
+        const gate = Promise.withResolvers();
+        let attempt = 0;
+        const h = await createTeacherHarness({
+          getUserMediaImpl: async (constraints, Stream) => {
+            attempt++;
+            if (attempt === 2) await gate.promise;
+            else if (attempt === 3 && fail) throw new Error("unavailable");
+            return new Stream(constraints);
+          },
+        });
+        await h.click("start-btn");
+        if (paused) await h.click("pause-btn");
+        const select = h.elements.get("mic-select");
+        const preset = h.elements.get("mic-preset");
+        const choose = (device) => {
+          const element = device ? select : preset;
+          assert.equal(element.disabled, false);
+          element.value = device ? "usb-1" : "lavalier";
+          return element.emit("change");
+        };
+        const earlier = choose(deviceFirst);
+        await h.flushMicrotasks();
+        await choose(!deviceFirst);
+        gate.resolve();
+        await earlier;
+        await h.flushMicrotasks();
+        assert.equal(h.gumConstraints[2].audio.deviceId?.exact, "usb-1");
+        assert.equal(h.gumConstraints[2].audio.noiseSuppression, false);
+        const active = h.streams.filter((stream) => stream.track.readyState === "live");
+        assert.equal(active.length, 1);
+        assert.equal(active[0].constraints.audio.deviceId?.exact || "", fail ? "" : "usb-1");
+        assert.equal(active[0].constraints.audio.noiseSuppression, fail);
+        assert.equal(select.value, fail ? "" : "usb-1");
+        assert.equal(preset.value, fail ? "classroom" : "lavalier");
+        assert.equal(h.storage.get("lb_mic_device_id"), select.value);
+        assert.equal(h.storage.get("lb_mic_preset") || "classroom", preset.value);
+        if (paused) await h.click("start-btn");
+        h.emitPcm(2400);
+        assert.equal(h.sockets[0].sentBinary.length, 1);
+        await h.click("end-btn");
+        await h.click("end-confirm-btn");
+        assert.ok(h.streams.every((stream) => stream.track.readyState === "ended"));
+      });
+    }
+  }
+}
+
 for (const [saved, wanted] of [["usb-1", ""], ["", "usb-1"]]) {
   for (const storageBlocked of [false, true]) {
     test(`next lesson uses the microphone selected after end: ${wanted || "default"}, storage blocked ${storageBlocked}`, async () => {
