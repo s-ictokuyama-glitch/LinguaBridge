@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import stat
 import subprocess
 from datetime import datetime, timezone
@@ -112,6 +113,22 @@ def test_provisional_write_keeps_late_entries_and_translations_in_same_directory
     assert rec.write() is None
     assert rec.write(final=False) is None
     assert recording_files(directory) == before
+
+
+def test_live_append_continues_after_provisional_write_until_final_save(tmp_path):
+    rec = SessionRecorder(tmp_path, ["en"])
+    first = make_utterance(1, "一。", {})
+    path = rec.append_utterance(first)
+    assert rec.write(final=False) == path.parent
+    first.translations["en"] = Translation(lang="en", text="First.", engine="fake", mt_ms=5)
+    rec.append_translation(first, "en")
+    rec.append_utterance(make_utterance(2, "二。", {}))
+
+    recovered = load_jsonl_entries(path)
+    assert [entry["seq"] for entry in recovered] == [1, 2]
+    assert recovered[0]["translations"]["en"]["text"] == "First."
+    assert rec.write() == path.parent
+    assert [json.loads(line) for line in path.read_bytes().splitlines()] == recovered
 
 
 def test_uncapped_beyond_history_limit(tmp_path):
@@ -454,7 +471,48 @@ def _make_unsupported_fs_error() -> OSError:
     return OSError(errno.EOPNOTSUPP, "Operation not supported")
 
 
-def test_exfat_fallback_writes_and_rolls_back_without_hardlinks_or_acls(tmp_path, monkeypatch):
+def unsupported_fs_operation(*args, **kwargs):
+    raise _make_unsupported_fs_error()
+
+
+def test_backup_and_restore_copies_keep_access_before_writing(tmp_path, monkeypatch):
+    from server import recording_files as recording_io
+
+    rec = SessionRecorder(tmp_path, ["en"])
+    rec.add(make_utterance(1, "一。", {}))
+    directory = rec.write(final=False)
+    target = directory / "transcript.jsonl"
+    restrict_recording_file(target)
+    access = file_access(target)
+    previous = recording_files(directory)
+    rec.add(make_utterance(2, "二。", {}))
+    copy = shutil.copy2
+    publish = recording_io.replace_existing
+    observed = []
+
+    def observe_copy(source, destination):
+        if source.name == target.name:
+            observed.append(file_access(destination) if destination.exists() else None)
+        return copy(source, destination)
+
+    def fail_after_publish(stage, destination):
+        publish(stage, destination)
+        raise OSError("injected publication failure")
+
+    monkeypatch.setattr(Path, "hardlink_to", unsupported_fs_operation)
+    monkeypatch.setattr(shutil, "copy2", observe_copy)
+    monkeypatch.setattr(recording_io, "replace_existing", fail_after_publish)
+    with pytest.raises(OSError, match="injected publication failure"):
+        rec.write()
+    assert recording_files(directory) == previous
+    assert observed == [access, access]
+    assert file_access(target) == access
+
+
+@pytest.mark.parametrize("restore_fragment", [None, b"", b'{"seq":'], ids=["normal", "empty", "partial"])
+def test_exfat_fallback_writes_and_rolls_back_without_hardlinks_or_acls(
+    tmp_path, monkeypatch, restore_fragment,
+):
     from server import recording_files as recording_io
 
     rec = SessionRecorder(tmp_path, ["en"])
@@ -463,16 +521,20 @@ def test_exfat_fallback_writes_and_rolls_back_without_hardlinks_or_acls(tmp_path
     assert directory is not None
     previous = recording_files(directory)
 
-    def unsupported(*args, **kwargs):
-        raise _make_unsupported_fs_error()
-
-    monkeypatch.setattr(Path, "hardlink_to", unsupported)
-    monkeypatch.setattr(recording_io, "create_protected", unsupported)
-    monkeypatch.setattr(recording_io, "replace_existing", unsupported)
+    monkeypatch.setattr(Path, "hardlink_to", unsupported_fs_operation)
+    monkeypatch.setattr(recording_io, "create_protected", unsupported_fs_operation)
+    monkeypatch.setattr(recording_io, "replace_existing", unsupported_fs_operation)
 
     # 公開途中で障害が起きても、exFAT フォールバック下で前回記録がロールバック保持される
     rec.add(make_utterance(2, "二。", {"en": "Second."}))
     original_replace = Path.replace
+    original_copy = shutil.copy2
+
+    def interrupt_restore(source, destination):
+        if source.parent != directory and source.name == "transcript.jsonl":
+            destination.write_bytes(restore_fragment)
+            raise OSError(errno.ENOSPC, "injected restore failure")
+        return original_copy(source, destination)
 
     def fail_second_replace(self, target):
         if self.name.startswith(".previous-") and Path(target).name == "transcript.en.md":
@@ -481,8 +543,17 @@ def test_exfat_fallback_writes_and_rolls_back_without_hardlinks_or_acls(tmp_path
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "replace", fail_second_replace)
-        with pytest.raises(OSError, match="injected disk error during exFAT replace"):
+        if restore_fragment is not None:
+            patch.setattr(shutil, "copy2", interrupt_restore)
+        with pytest.raises(OSError, match="injected disk error during exFAT replace") as failure:
             rec.write()
+    if restore_fragment is not None:
+        assert any("injected restore failure" in note for note in failure.value.__notes__)
+        # 再試行で復元した内容を、次の保存成功で上書きされる前に確認する。
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "open", open_with_partial_jsonl)
+            with pytest.raises(OSError, match="injected JSONL failure"):
+                rec.write()
     assert recording_files(directory) == previous
 
     # 再試行でハードリンク・ACL なしのまま正常に完了する
