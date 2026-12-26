@@ -302,14 +302,19 @@ test("DOM_CAP trims live cards to 90, DocumentFragment batches bursts in 1 rAF, 
   assert.equal(loadOlder.id, "load-older-btn");
   assert.match(loadOlder.textContent, /60/);
 
-  // Click #load-older-btn while scrolled to top: expands by 50 and adjusts scrollTop by scrollHeight delta
+  // Replace the last 50 by older cards without moving the first previously visible card.
   cardsContainer.scrollTop = 0;
-  const beforeHeight = cardsContainer.scrollHeight;
+  const first = cardNodes()[0];
+  first.getBoundingClientRect = () => ({
+    top: cardsContainer.children.indexOf(first) * 40 - cardsContainer.scrollTop,
+  });
+  const before = first.getBoundingClientRect().top;
   loadOlder.dispatch("click");
-  assert.equal(cardNodes().length, 140);
+  assert.equal(cardNodes().length, 90);
   assert.equal(cardNodes()[0].dataset.seq, "11");
-  const delta = cardsContainer.scrollHeight - beforeHeight;
-  assert.equal(cardsContainer.scrollTop, delta);
+  assert.equal(cardNodes().at(-1).dataset.seq, "100");
+  assert.equal(first.getBoundingClientRect().top, before);
+  assert.equal(cardsContainer.scrollTop, 50 * 40);
   assert.equal(h.run("state.following"), false);
 
   // Returning via #latest-btn re-trims DOM back to 90 and resets unread count
@@ -445,6 +450,42 @@ test("tail progress transitions speaking -> translating -> idle on caption, and 
   translatingTimer.fn();
   assert.equal(h.run("state.tailStage"), "idle");
   assert.equal(h.getEl("cards").children.filter((c) => c.id === "tail-progress").length, 0);
+});
+
+test("reading earlier captions keeps a bounded window and can page forward without skipping unread captions", async () => {
+  const h = makeHarness();
+  await h.run("init()");
+  h.run('state.lang = "en"; state.code = "1234";');
+  const cards = h.getEl("cards");
+  const rows = () => cards.children.filter(c => c.classList.contains("card"));
+  const append = seq => {
+    h.run(`handleMessage({ type: "caption", seq: ${seq}, lang: "en", ja: "原文", text: "Test" })`);
+    h.flushRaf();
+  };
+  for (let i = 1; i <= 100; ++i) append(i);
+  cards.scrollTop = 400;
+  cards.dispatch("scroll");
+  h.flushRaf();
+  const anchor = rows()[10];
+  for (let i = 101; i <= 300; ++i) {
+    append(i);
+    assert.ok(rows().length <= 90);
+    assert.equal(rows()[10], anchor);
+    assert.equal(cards.scrollTop, 400);
+  }
+  assert.equal(h.run("state.unreadCount"), 200);
+  const read = new Set(rows().map(c => Number(c.dataset.seq)));
+  for (let page = 0; page < 5; ++page) {
+    cards.scrollTop = cards.scrollHeight - cards.clientHeight;
+    cards.dispatch("scroll");
+    h.flushRaf();
+    assert.equal(rows().length, 90);
+    for (const row of rows()) read.add(Number(row.dataset.seq));
+  }
+  assert.deepEqual([...read], Array.from({ length: 290 }, (_, i) => i + 11));
+  assert.equal(h.run("state.following"), true);
+  assert.equal(h.run("state.unreadCount"), 0);
+  assert.equal(rows().at(-1).dataset.seq, "300");
 });
 
 test("unread badge counts new captions while scrolled up, and font/ja toggles keep bottom scroll when following", async () => {
