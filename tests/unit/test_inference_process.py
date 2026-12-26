@@ -257,7 +257,7 @@ def test_first_request_after_startup_expiry_keeps_its_inference_budget(tmp_path,
 
 
 @asynccontextmanager
-async def unloaded_probe(directory, *, startup_timeout_s=5, on_state_change=None):
+async def startup_probe(directory, *, unload_first=True, startup_timeout_s=5, on_state_change=None):
     factory = partial(ProbeEngine, directory, slow_start=True)
     engine = factory()
     runner = ProcessInferenceRunner(
@@ -266,11 +266,12 @@ async def unloaded_probe(directory, *, startup_timeout_s=5, on_state_change=None
     marker = directory / "entered-startup"
     release = directory / "release-startup"
     try:
-        release.touch()
-        assert isinstance(await runner.run(engine.warmup, timeout=5), InferenceSucceeded)
-        assert await runner.unload()
-        marker.unlink()
-        release.unlink()
+        if unload_first:
+            release.touch()
+            assert isinstance(await runner.run(engine.warmup, timeout=5), InferenceSucceeded)
+            assert await runner.unload()
+            marker.unlink()
+            release.unlink()
         yield engine, runner, marker, release
     finally:
         release.touch()
@@ -279,9 +280,11 @@ async def unloaded_probe(directory, *, startup_timeout_s=5, on_state_change=None
 
 
 @pytest.mark.parametrize("operation", ["first", "hang-first"])
-def test_request_during_idle_warmup_keeps_its_inference_budget(tmp_path, operation):
+@pytest.mark.parametrize("unload_first", [False, True], ids=["initial", "after-idle"])
+def test_request_during_warmup_keeps_its_inference_budget(tmp_path, operation, unload_first):
     async def scenario():
-        async with unloaded_probe(tmp_path) as (engine, runner, marker, release):
+        async with startup_probe(tmp_path, unload_first=unload_first) as probe:
+            engine, runner, marker, release = probe
             warmup = asyncio.create_task(runner.run(engine.warmup, timeout=None))
             await wait_for(marker.exists)
             first = asyncio.create_task(runner.run(partial(engine.translate, operation, "zh"), timeout=0.2))
@@ -302,7 +305,7 @@ def test_request_during_idle_warmup_keeps_its_inference_budget(tmp_path, operati
 
 def test_cancelled_warmup_and_unload_do_not_cancel_the_waiting_request(tmp_path):
     async def scenario():
-        async with unloaded_probe(tmp_path) as (engine, runner, marker, release):
+        async with startup_probe(tmp_path) as (engine, runner, marker, release):
             warmup = asyncio.create_task(runner.run(engine.warmup, timeout=None))
             await wait_for(marker.exists)
             first = asyncio.create_task(runner.run(partial(engine.translate, "first", "zh"), timeout=0.2))
@@ -322,7 +325,7 @@ def test_cancelled_warmup_and_unload_do_not_cancel_the_waiting_request(tmp_path)
 def test_shared_reprepare_timeout_does_not_retry_or_report_ready(tmp_path):
     async def scenario():
         states = []
-        async with unloaded_probe(tmp_path, startup_timeout_s=1.5, on_state_change=states.append) as probe:
+        async with startup_probe(tmp_path, startup_timeout_s=1.5, on_state_change=states.append) as probe:
             engine, runner, marker, _ = probe
             warmup = asyncio.create_task(runner.run(engine.warmup, timeout=None))
             await wait_for(marker.exists)
@@ -345,7 +348,7 @@ def test_failed_process_start_does_not_report_recovery(tmp_path, monkeypatch, fa
 
     async def scenario():
         states = []
-        async with unloaded_probe(tmp_path, on_state_change=states.append) as (engine, runner, marker, release):
+        async with startup_probe(tmp_path, on_state_change=states.append) as (engine, runner, marker, release):
             with monkeypatch.context() as patch:
                 patch.setattr(failure_point, fail_start)
                 failure = await runner.run(engine.warmup, timeout=None)
