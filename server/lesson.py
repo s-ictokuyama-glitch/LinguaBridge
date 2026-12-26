@@ -364,6 +364,8 @@ class Lesson:
                 else msg.last_seq
             )
             await self.pipeline.captions.replay_history(client, replay_from)
+            if self.state == "ended":
+                self.pipeline.schedule_idle_unload()
         if msg.role == "teacher":
             async with self._transition_lock:
                 if self._shutdown_task is None and self.roster.contains(client):
@@ -379,6 +381,8 @@ class Lesson:
             return
         if lang in self._config.language_codes:
             self.pipeline.captions.set_language(client, lang, before_end=self.state != "ended")
+            if self.state == "ended":
+                self.pipeline.schedule_idle_unload()
         else:
             self.roster.send(client, proto.ErrorMsg(
                 code="bad_lang", message=f"未対応の言語: {lang}"

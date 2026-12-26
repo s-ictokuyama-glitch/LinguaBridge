@@ -252,7 +252,8 @@ class Pipeline:
             await asyncio.sleep(delay_s)
             if self._stop_task is not None or self._accepting_audio:
                 return
-            await self.drain(timeout=None, include_replays=False)
+            # 終了後の履歴翻訳が子プロセスを再起動する場合も、完了後に解放する。
+            await self.drain(timeout=None, include_replays=True)
             if self._stop_task is not None or self._accepting_audio:
                 return
             await self.unload_inference()
