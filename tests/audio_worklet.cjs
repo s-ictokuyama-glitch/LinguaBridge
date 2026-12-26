@@ -313,6 +313,47 @@ for (const rate of [16000, 44100, 48000]) {
     const inverted = a.map((v, i) => -v - weak[i]);
     expectMix([a, weak, inverted], inverted.map((v) => -2 * v / 3), 1600);
   });
+
+  if (rate === 16000) {
+    test("opposite-polarity speech survives a shared signal above half the speech level", () => {
+      for (const gain of [5 / 8, 3 / 4]) {
+        const left = a.map((v, i) => v + gain * b[i]);
+        const right = a.map((v, i) => -v + gain * b[i]);
+        expectMix([left, new Float32Array(a.length), right], a.map((v) => 2 * v / 3), 1600);
+        expectMix([other, left, right], a.map((v, i) => (other[i] + 2 * v) / 3), 1600);
+      }
+    });
+
+    test("one opposed block in independent microphones leaves every sample unchanged", () => {
+      const left = a.map((v, i) => i >= 1024 && i < 1152 ? v + 5 * b[i] / 8 : v);
+      const right = b.map((v, i) => i >= 1024 && i < 1152 ? -a[i] + 5 * v / 8 : v);
+      const mean = left.map((v, i) => (v + right[i] + other[i]) / 3);
+      assert.deepEqual(convertChannels(rate, [left, other, right], [128]), convert(rate, mean, [128]));
+    });
+
+    for (const count of [5, 7]) {
+      test(`an inverted sum cannot silence ${count} distinct voices`, () => {
+        const voices = Array.from({ length: count }, (_, i) => tone(500 * (i + 1)));
+        const sum = a.map((_, i) => voices.reduce((v, ch) => v + ch[i], 0));
+        const inverted = sum.map((v) => -v);
+        const combined = sum.map((v) => 2 * v / (count + 1));
+        expectMix([...voices, inverted], combined, 1600);
+        expectMix([inverted, ...voices], combined.map((v) => -v), 1600);
+        expectMix(voices, sum.map((v) => v / count));
+      });
+    }
+  }
+
+  if (rate === 48000) {
+    test("a difference microphone retains a voice 32 times quieter than its partner", () => {
+      const weak = tone(375).map((v) => v / 8);
+      const loud = tone(750).map((v) => 4 * v);
+      const difference = weak.map((v, i) => v - loud[i]);
+      expectMix([weak, loud, difference], difference.map((v) => 2 * v / 3), 1600);
+      expectMix([loud, difference, weak], difference.map((v) => -2 * v / 3), 1600);
+      expectMix([weak, loud, loud.map((v) => -v)], weak.map((v, i) => (v + 2 * loud[i]) / 3));
+    });
+  }
 }
 
 for (const rate of [16000, 44100, 48000, 88200, 96000]) {
