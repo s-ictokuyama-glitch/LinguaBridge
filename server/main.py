@@ -204,6 +204,7 @@ def create_app(
                                 headers={"Cache-Control": "no-store"})
         info: dict[str, object] = {
             "teacher_url": publication.teacher_url,
+            "student_url": publication.http_url(),
             "tls": publication.tls,
             "languages": [lang.model_dump(exclude={"prompt_name"}) for lang in config.languages],
             "cert_warning": publication.cert_warning,

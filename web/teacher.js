@@ -34,6 +34,7 @@ const state = {
   ws: null,
   joined: false,
   acceptedTeacherCode: null,
+  studentJoinCode: null,
   teacherSession: null,
   localTeacherCode: null,
   sessionState: "idle",
@@ -306,6 +307,10 @@ async function refreshJoinInfo() {
     }
     if (info.code || info.join_url) {
       applyJoinInfo(info.code, info.join_url);
+    } else if (state.joined && state.studentJoinCode && info.student_url) {
+      const url = new URL(info.student_url);
+      url.searchParams.set("code", state.studentJoinCode);
+      applyJoinInfo(state.studentJoinCode, url.href);
     }
     setLocalTeacherCode(info.teacher_code);
     el.networkError.hidden = true;
@@ -472,6 +477,7 @@ function connect(code, teacherSession = null) {
     clearAudioQueue();
     state.ws = null;
     state.joined = false;
+    state.studentJoinCode = null;
     if (ev.code === 4000 || state.stopPending) releaseMicrophone();
     else microphone.disconnect();
     state.stopPending = null;
@@ -498,6 +504,7 @@ function handleMessage(msg, ws, code) {
   switch (msg.type) {
     case "joined":
       state.acceptedTeacherCode = code;
+      state.studentJoinCode = msg.join_code || null;
       state.teacherSession = msg.teacher_session || null;
       state.joined = true;
       el.teacherCode.value = "";
