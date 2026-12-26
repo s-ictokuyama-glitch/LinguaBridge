@@ -141,9 +141,7 @@ class SessionRecorder:
                 return None
             session_dir = self._ensure_session_dir(first_created_at)
             jsonl_path = session_dir / "transcript.jsonl"
-            with jsonl_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-                f.flush()
+            self._files.append_line(jsonl_path, json.dumps(entry, ensure_ascii=False).encode("utf-8"))
             return jsonl_path
 
     def append_utterance(

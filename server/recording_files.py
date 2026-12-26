@@ -12,6 +12,7 @@ import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import IO
 
 logger = logging.getLogger(__name__)
 
@@ -107,9 +108,30 @@ def _link_or_copy(source: Path, destination: Path) -> None:
 
 class RecordingFiles:
     def __init__(self) -> None:
+        self._last_line_end = 0
         self._unused_files: set[Path] = set()
         self._unused_dirs: set[Path] = set()
         self._recovery: tuple[Path, dict[str, bool]] | None = None
+
+    def append_line(self, path: Path, line: bytes) -> None:
+        stream: IO[bytes]
+        try:
+            stream = path.open("a+b")
+        except PermissionError:
+            stream = path.open("ab")
+        with stream:
+            size = stream.tell()
+            if size and stream.readable():
+                stream.seek(-1, os.SEEK_END)
+                missing_break = stream.read(1) != b"\n"
+            else:
+                # 書き込み専用では、前回の成功位置から末尾が動いた場合だけ行を区切る。
+                missing_break = size != 0 and size != self._last_line_end
+            if missing_break:
+                line = b"\n" + line
+            stream.write(line + os.linesep.encode("ascii"))
+            stream.flush()
+            self._last_line_end = stream.tell()
 
     def _cleanup(self) -> None:
         for paths, remove in ((self._unused_files, Path.unlink), (self._unused_dirs, shutil.rmtree)):
