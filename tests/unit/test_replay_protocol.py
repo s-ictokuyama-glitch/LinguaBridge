@@ -267,6 +267,49 @@ def test_replay_report_needs_every_translation(tmp_path, monkeypatch, lesson, un
         assert report["errors"]
 
 
+@pytest.mark.parametrize("during_own_disconnect", [False, True])
+def test_replay_checks_old_losses_against_the_students_own_disconnect(
+    tmp_path, monkeypatch, lesson, during_own_disconnect,
+):
+    lesson.published_seqs = set(range(1, 53))
+    lesson.student_seqs["s1"] = lesson.published_seqs - {2}
+    for seq in range(3, 53):
+        lesson.record_caption(caption(seq))
+    if during_own_disconnect:
+        lesson.injection_events.append({
+            "student": "s1", "published_head_at_close": 1, "beyond_history_seqs": [2],
+            "close_succeeded": True, "joined": True, "restore_complete": True,
+        })
+
+    report = replay_report(tmp_path, monkeypatch, lesson)
+
+    assert report["restore"]["gaps"] == 0
+    assert report["verdict"]["passed"] is during_own_disconnect
+
+
+@pytest.mark.parametrize("problem", ["no_final", "gap", "extra_caption", "duplicate_final"])
+def test_replay_checks_student_sequences_against_teacher_finals(
+    tmp_path, monkeypatch, lesson, problem,
+):
+    if problem == "no_final":
+        lesson.published_seqs.clear()
+    elif problem == "gap":
+        lesson.published_seqs = {1, 3}
+        lesson.student_seqs["s1"] = {1, 3}
+    elif problem == "extra_caption":
+        lesson.student_seqs["s1"].add(3)
+    else:
+        final = {"type": "asr_final", "seq": 2, "ja": "こんにちは", "asr_ms": 10}
+        asyncio.run(drain_teacher(Socket([final]), lesson))
+    for seq in lesson.student_seqs["s1"]:
+        lesson.record_caption(caption(seq))
+
+    report = replay_report(tmp_path, monkeypatch, lesson)
+
+    assert not report["verdict"]["passed"]
+    assert report["errors"]
+
+
 def receive_captions(monkeypatch, results, *messages, sid="s1", seq_head=0):
     results.stop.clear()
     joined = {**JOINED, "seq_head": seq_head}
