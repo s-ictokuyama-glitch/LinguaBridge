@@ -553,6 +553,56 @@ async def test_shutdown_keeps_captions_delivered_while_saving_a_partial_record(t
     ]
 
 
+@pytest.mark.parametrize("cancel", [False, True])
+@run_async
+async def test_end_keeps_a_requested_language_change_with_its_recording(tmp_path, monkeypatch, cancel):
+    from threading import Event
+
+    entered, release = Event(), Event()
+    async with classroom(recording_config(tmp_path), recording_wait_s=0.2) as lesson:
+        client, student = await join(lesson)
+        _, teacher = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await speak(lesson)
+        english = await wait_for(student, "caption", seq=1, lang="en")
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+
+        def slow_chinese(text, lang):
+            if lang == "zh":
+                entered.set()
+                assert release.wait(5)
+            return translate(text, lang)
+
+        monkeypatch.setattr(mt, "translate", slow_chinese)
+        try:
+            await lesson.set_lang(client, "zh")
+            assert await asyncio.to_thread(entered.wait, 2)
+            ending = asyncio.create_task(lesson.control("end"))
+            await wait_for(teacher, "session", state="ended")
+            if cancel:
+                await lesson.leave(client)
+                assert await asyncio.wait_for(ending, 2) is not None
+            else:
+                await asyncio.wait_for(ending, 2)
+                release.set()
+                chinese = await wait_for(student, "caption", seq=1, lang="zh")
+            await lesson.control("start")
+            assert lesson.state == "live"
+        finally:
+            release.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    row, = saved.read_text(encoding="utf-8").splitlines()
+    translations = json.loads(row)["translations"]
+    assert translations["en"]["text"] == english["text"]
+    if cancel:
+        assert set(translations) == {"en"}
+    else:
+        assert translations["zh"]["text"] == chinese["text"]
+        assert chinese["text"] in saved.with_name("transcript.zh.md").read_text(encoding="utf-8")
+
+
 def saved_entries(tmp_path):
     import json
     return sorted(
