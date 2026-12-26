@@ -635,6 +635,23 @@ def test_noise_during_an_open_segment_does_not_restart_the_silence_wait(noise: l
     assert [type(e) for e in seg.feed(frame)] == [TurnBoundary]
 
 
+@pytest.mark.parametrize("weak_frames", [1, 2])
+def test_short_weak_tail_is_not_transferred_to_the_next_segment(weak_frames: int):
+    seg = VoiceSegmenter(
+        EnergyVAD(300, continue_threshold=200), frame_ms=32, start_speech_ms=96,
+    )
+    frames = [1000] * 3 + [0] * 15 + [250] * weak_frames + [0]
+    first_pcm = np.repeat(frames, 512).astype(np.int16)
+    first, = feed_all(seg, first_pcm)
+    np.testing.assert_array_equal(first.pcm, first_pcm)
+
+    next_pcm = np.full(3 * 512, 2000, dtype=np.int16)
+    seg.feed(next_pcm)
+    second = seg.flush()
+    assert second is not None
+    np.testing.assert_array_equal(second.pcm, next_pcm)
+
+
 @pytest.mark.parametrize("pause,weak", [(0, 1), (15, 3)])
 def test_weak_speech_at_the_tail_or_resuming_before_close_is_kept(pause: int, weak: int):
     probs = [0.8] * 3 + [0.0] * pause + [0.4] * weak
