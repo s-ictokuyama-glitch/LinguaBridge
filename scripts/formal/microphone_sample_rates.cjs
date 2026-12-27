@@ -178,6 +178,31 @@ async function checkCase(root, rate, first, second, layout) {
   return violation;
 }
 
+async function quietPair(root, rate, reversed) {
+  const energy = [];
+  let violation;
+  const teacher = await page(root, (bytes) => {
+    if (bytes.length !== 2 * PACKET) {
+      violation ??= { property: "packet_bytes", rate, reversed, expected: 2 * PACKET, actual: bytes.length };
+      return;
+    }
+    let squares = 0;
+    for (let i = 0; i < PACKET; i++) squares += bytes.readInt16LE(2 * i) ** 2;
+    energy.push(Math.sqrt(squares / PACKET));
+  }, undefined, rate);
+  const tone = (hz, gain) => (i) => {
+    const x = 2 * Math.PI * hz * i / rate;
+    return gain * (Math.sin(x) + Math.sin(2 * x) / 2 + Math.sin(3 * x) / 4);
+  };
+  const pair = [tone(180, 0.008), tone(200, 0.03)];
+  await teacher.click("start");
+  teacher.pump(rate * 0.4, () => 0, reversed ? pair.reverse() : pair);
+  if (violation) return violation;
+  if (energy.length !== 4 || energy.some((rms) => rms <= 300)) {
+    return { property: "quiet_voice_energy", rate, reversed, energy };
+  }
+}
+
 async function bounded(root, only) {
   let cases = 0;
   let failed = 0;
@@ -197,6 +222,16 @@ async function bounded(root, only) {
           }
           cases++;
         }
+      }
+    }
+    if ([16000, 44100, 48000].includes(rate) && (!only || rate === only[0] && cases > 0)) {
+      for (const reversed of [false, true]) {
+        const violation = await quietPair(root, rate, reversed);
+        if (violation) {
+          failed++;
+          firstViolation ??= violation;
+        }
+        cases++;
       }
     }
   }

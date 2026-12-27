@@ -1,8 +1,8 @@
 {
   "status": "PASS",
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
   "node": "v24.22.3",
-  "source_sha256": "cd44fa8147641d05bb8b0ae16cb5f13935a041ecb6068f393e0a1e00e73814e7",
+  "source_sha256": "638118d01467dde9c7e065c9fa9c7cd6c2bfbc7a060dc2ff5e7a5772a0fce7a2",
   "bounds": {
     "initial_states": 4,
     "selections": 2,
@@ -12,16 +12,18 @@
       "mic-b",
       ""
     ],
+    "choice_traces": "機器と集音モードを両順で変更。時限間は保存可否の両方で開始成功。配信中・一時停止中は終了通知、旧機器の抜去、切断、介入なし、配信中のみ一時停止要求を含め、一時停止応答・再接続前に取得2件の全成否・完了順を調べる",
     "completions": "every success/failure order of pending getUserMedia/resume promises"
   },
   "bounded": {
     "status": "PASS",
-    "candidates": 9800,
+    "candidates": 10096,
     "illegal": 372,
-    "legal": 9428,
-    "passed": 9428,
+    "legal": 9724,
+    "passed": 9724,
     "failed": 0,
-    "settled_prefixes": 5886,
+    "settled_prefixes": 6182,
+    "choice_traces": 296,
     "violations": []
   },
   "mutations": {
@@ -227,10 +229,286 @@
             "click_start"
           ]
         }
+      },
+      {
+        "name": "next_lesson_uses_saved_device",
+        "property": "next_lesson_input",
+        "exit_code": 1,
+        "detected": true,
+        "witness": {
+          "property": "next_lesson_input",
+          "expected": [
+            {
+              "device": "mic-b",
+              "noiseSuppression": false,
+              "autoGainControl": false
+            }
+          ],
+          "actual": [
+            {
+              "device": "mic-a",
+              "noiseSuppression": false,
+              "autoGainControl": false
+            }
+          ],
+          "initial": {
+            "live": true,
+            "context": "running",
+            "session": "ended",
+            "blocked": true
+          },
+          "trace": [
+            "select:mic-b",
+            "preset:lavalier",
+            "click_start"
+          ]
+        }
+      },
+      {
+        "name": "opening_preset_unlocked",
+        "property": "choice_controls",
+        "exit_code": 1,
+        "detected": true,
+        "witness": {
+          "property": "choice_controls",
+          "expected": [
+            true,
+            true
+          ],
+          "actual": [
+            true,
+            false
+          ],
+          "initial": {
+            "live": true,
+            "context": "running",
+            "session": "ended",
+            "blocked": true
+          },
+          "trace": [
+            "select:mic-b",
+            "preset:lavalier",
+            "click_start"
+          ]
+        }
+      },
+      {
+        "name": "preset_forgets_pending_device",
+        "property": "choice_request",
+        "exit_code": 1,
+        "detected": true,
+        "witness": {
+          "property": "choice_request",
+          "expected": [
+            {
+              "device": "mic-b",
+              "noiseSuppression": true,
+              "autoGainControl": true
+            },
+            {
+              "device": "mic-b",
+              "noiseSuppression": false,
+              "autoGainControl": false
+            }
+          ],
+          "actual": [
+            {
+              "device": "mic-b",
+              "noiseSuppression": true,
+              "autoGainControl": true
+            },
+            {
+              "device": "mic-a",
+              "noiseSuppression": false,
+              "autoGainControl": false
+            }
+          ],
+          "initial": {
+            "live": true,
+            "context": "running",
+            "session": "live"
+          },
+          "trace": [
+            "select:mic-b",
+            "preset:lavalier"
+          ]
+        }
+      },
+      {
+        "name": "device_forgets_pending_preset",
+        "property": "choice_request",
+        "exit_code": 1,
+        "detected": true,
+        "witness": {
+          "property": "choice_request",
+          "expected": [
+            {
+              "device": "mic-a",
+              "noiseSuppression": false,
+              "autoGainControl": false
+            },
+            {
+              "device": "mic-b",
+              "noiseSuppression": false,
+              "autoGainControl": false
+            }
+          ],
+          "actual": [
+            {
+              "device": "mic-a",
+              "noiseSuppression": false,
+              "autoGainControl": false
+            },
+            {
+              "device": "mic-b",
+              "noiseSuppression": true,
+              "autoGainControl": true
+            }
+          ],
+          "initial": {
+            "live": true,
+            "context": "running",
+            "session": "live"
+          },
+          "trace": [
+            "preset:lavalier",
+            "select:mic-b"
+          ]
+        }
+      },
+      {
+        "name": "unplug_reopens_previous_device",
+        "property": "choice_request",
+        "exit_code": 1,
+        "detected": true,
+        "witness": {
+          "property": "choice_request",
+          "expected": [
+            {
+              "device": "mic-b",
+              "noiseSuppression": true,
+              "autoGainControl": true
+            },
+            {
+              "device": "mic-b",
+              "noiseSuppression": false,
+              "autoGainControl": false
+            }
+          ],
+          "actual": [
+            {
+              "device": "mic-b",
+              "noiseSuppression": true,
+              "autoGainControl": true
+            },
+            {
+              "device": "mic-b",
+              "noiseSuppression": false,
+              "autoGainControl": false
+            },
+            {
+              "device": "mic-a",
+              "noiseSuppression": true,
+              "autoGainControl": true
+            }
+          ],
+          "initial": {
+            "live": true,
+            "context": "running",
+            "session": "live"
+          },
+          "trace": [
+            "select:mic-b",
+            "preset:lavalier",
+            "unplug"
+          ]
+        }
+      },
+      {
+        "name": "end_displays_pending_device",
+        "property": "choice_display",
+        "exit_code": 1,
+        "detected": true,
+        "witness": {
+          "property": "choice_display",
+          "expected": [
+            "mic-a",
+            "classroom"
+          ],
+          "actual": [
+            "mic-b",
+            "lavalier"
+          ],
+          "initial": {
+            "live": true,
+            "context": "running",
+            "session": "live"
+          },
+          "trace": [
+            "select:mic-b",
+            "preset:lavalier",
+            "end"
+          ]
+        }
+      },
+      {
+        "name": "interruption_displays_pending_choice",
+        "property": "interruption_display",
+        "exit_code": 1,
+        "detected": true,
+        "witness": {
+          "property": "interruption_display",
+          "expected": [
+            "mic-a",
+            "classroom"
+          ],
+          "actual": [
+            "mic-b",
+            "lavalier"
+          ],
+          "initial": {
+            "live": true,
+            "context": "running",
+            "session": "live"
+          },
+          "trace": [
+            "select:mic-b",
+            "preset:lavalier",
+            "disconnect",
+            "complete:0:resolve",
+            "complete:1:resolve"
+          ]
+        }
+      },
+      {
+        "name": "interruption_notice_missing",
+        "property": "interruption_notice",
+        "exit_code": 1,
+        "detected": true,
+        "witness": {
+          "property": "interruption_notice",
+          "expected": "visible previous input notice",
+          "actual": {
+            "hidden": true,
+            "text": ""
+          },
+          "initial": {
+            "live": true,
+            "context": "running",
+            "session": "live"
+          },
+          "trace": [
+            "select:mic-b",
+            "preset:lavalier",
+            "disconnect",
+            "complete:0:resolve",
+            "complete:1:resolve"
+          ]
+        }
       }
     ],
     "restored": "PASS",
     "restored_matches": true
   },
-  "elapsed_seconds": 36.075945
+  "elapsed_seconds": 42.8897026
 }

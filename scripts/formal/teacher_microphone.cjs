@@ -8,7 +8,7 @@ const { isDeepStrictEqual } = require("node:util");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 
-const SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb";
+const SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8";
 const DEVICES = ["mic-a", "mic-b", ""];
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 

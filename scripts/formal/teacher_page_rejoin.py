@@ -32,7 +32,7 @@ from server.network import InterfaceAddress
 from server.serving import ListenerSpec, start_listeners
 
 
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 PATHS = ("socket", "reload", "takeover")
 STATES = ("live", "paused")
 MEDIA = ("running", "suspended", "ended")

@@ -464,6 +464,22 @@
         }
       }
     },
+    "missing_student_url": {
+      "detected": true,
+      "expected_property": "student_url",
+      "status": "FAIL",
+      "violation": {
+        "property": "student_url",
+        "trace": [
+          "0.0.0.0",
+          null,
+          "http",
+          []
+        ],
+        "expected": "http://192.168.5.25:8000/",
+        "actual": null
+      }
+    },
     "failure_not_counted": {
       "detected": true,
       "expected_property": "limit_accounting",
@@ -1050,7 +1066,7 @@
       }
     }
   },
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
   "product_root": ".",
   "python": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
   "dependencies": {

@@ -20,7 +20,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--depth", type=int, default=4, choices=range(0, 7))
 parser.add_argument("--suite", choices=("all", "commands", "pending", "save", "publication", "append", "ending"),
@@ -329,7 +329,7 @@ async def save_case(restart, failure, parent):
             await room.close()
 
 
-async def append_case(parent, order):
+async def append_case(parent, order, retry):
     with tempfile.TemporaryDirectory(dir=parent) as directory:
         room = Classroom(Path(directory))
         try:
@@ -364,10 +364,28 @@ async def append_case(parent, order):
             recovered = rows(load_jsonl_entries(path))
             if recovered != expected[-1:]:
                 return Violation("append_recovery", list(order), expected[-1:], recovered)
+            expected_rows = expected[-1:]
+            if retry:
+                recorder = room.lesson._recorder
+                with patch.object(recorder._files, "append_line", side_effect=OSError("disk full")):
+                    try:
+                        recorder.append_utterance(Utterance(3, 2, 3, "再試行", 10))
+                    except OSError:
+                        pass
+                    else:
+                        raise RuntimeError("append failure was not injected")
+                recorder.append_utterance(Utterance(4, 3, 4, "次の発話", 10))
+                expected_rows = [expected[-1], (3, "再試行", {}), (4, "次の発話", {})]
+                recovered = rows(load_jsonl_entries(path))
+                if recovered != expected_rows:
+                    return Violation("retry_after_fragment", list(order), expected_rows, recovered)
+                tail = rows(map(json.loads, path.read_bytes().splitlines()[-2:]))
+                if tail != expected_rows[-2:]:
+                    return Violation("append_order", list(order), expected_rows[-2:], tail)
             await room.control("end")
             compacted = rows(json.loads(line) for line in path.read_text("utf-8").splitlines())
-            if compacted != expected[-1:]:
-                return Violation("append_compaction", list(order), expected[-1:], compacted)
+            if compacted != expected_rows:
+                return Violation("append_compaction", list(order), expected_rows, compacted)
         finally:
             await room.close()
 
@@ -576,6 +594,29 @@ async def publication_switch_case(parent, action, lang):
             await settle(lambda: mt.pending, pipeline)
             mt.complete()
             await settle(lambda: len(socket.captions) == 1, pipeline)
+            if action == "view_during_save":
+                with patch.object(lesson._recorder, "_write_markdown", hold):
+                    ending = asyncio.create_task(lesson.control("end"))
+                    try:
+                        await settle(writing.is_set, pipeline)
+                        await lesson.set_lang(client, target)
+                        await settle(lambda: mt.pending, pipeline)
+                        mt.complete()
+                        await settle(lambda: len(socket.captions) == 2, pipeline)
+                    finally:
+                        release.set()
+                        await ending
+                await asyncio.shield(lesson._recording_task)
+                actual = [[seq, code] for seq, _, code, _ in socket.captions]
+                if actual != [[1, lang], [1, target]]:
+                    return Violation("ending_delivery", room.trace, [[1, lang], [1, target]], actual)
+                error = check_ending_record(room, socket.captions[:1])
+                if error:
+                    return error
+                if list(room.directory.rglob(f"transcript.{target}.md")):
+                    return Violation("viewer_markdown", room.trace, [], [[target]])
+                await room.control("start")
+                return None
             await lesson.set_lang(client, target)
             if action == "reverted_after_rejoin":
                 await settle(lambda: mt.pending, pipeline)
@@ -730,6 +771,16 @@ def mutation_check(parent):
             "append",
             "live_append",
         ),
+        "merge_fragment_with_retry": (
+            r'line = b"\n" + line', "pass", "append", "retry_after_fragment",
+        ),
+        "forget_failed_append": (
+            "self._pending_lines.append(", "self._pending_lines.clear()\n            self._pending_lines.append(",
+            "append", "retry_after_fragment",
+        ),
+        "record_view_only_translation": (
+            "if replay and self._recording_closed:", "if False:", "ending", "ending_translations",
+        ),
         "remove_recorder_rotation": (
             "                    self._recorder = self._new_recorder()",
             "                    pass",
@@ -771,6 +822,9 @@ def mutation_check(parent):
                 "merge_interrupted_switches": "caption_delivery.py",
                 "forget_overlapping_replay": "caption_delivery.py",
                 "skip_late_append": "recorder.py",
+                "merge_fragment_with_retry": "recording_files.py",
+                "forget_failed_append": "recorder.py",
+                "record_view_only_translation": "caption_delivery.py",
                 "skip_publication_rollback": "recording_files.py",
                 "forget_switch_on_rejoin": "caption_delivery.py",
                 "forget_rejoin_during_save": "caption_delivery.py",
@@ -817,7 +871,7 @@ async def explore(parent):
                 failures.append(asdict(result))
         publication_actions = (
             "reverted", "reverted_after_rejoin", "write_first", "translation_first", "second_rejoin",
-            "two_switches", "separate_rejoins", "overlapping_replays",
+            "two_switches", "separate_rejoins", "overlapping_replays", "view_during_save",
         )
         for action, lang in itertools.product(publication_actions, ("en", "zh")):
             result = await asyncio.wait_for(publication_switch_case(parent, action, lang), 10)
@@ -825,8 +879,8 @@ async def explore(parent):
             if result:
                 failures.append(asdict(result))
     if args.suite in ("all", "append"):
-        for order in itertools.permutations(("en", "zh")):
-            result = await append_case(parent, order)
+        for order, retry in itertools.product(itertools.permutations(("en", "zh")), (False, True)):
+            result = await append_case(parent, order, retry)
             counts["append"] += 1
             if result:
                 failures.append(asdict(result))

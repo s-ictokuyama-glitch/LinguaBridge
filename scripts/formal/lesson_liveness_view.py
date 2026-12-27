@@ -87,28 +87,45 @@ def check_screens(screens: list[dict], source_root: Path, channel: str) -> dict:
                 if expected and not visible:
                     violations.append({"property": "caption_visibility", "screen": screen["name"],
                                        "language": screen["language"], "expected": True, "actual": visible})
-                # Following shows a suffix. Each click must expose the preceding
-                # 50 cards without losing or duplicating any already visible row.
-                start = max(0, len(expected) - DOM_CAP)
+                latest = max(0, len(expected) - DOM_CAP)
+                start = latest
+                windows = 0
                 older = page.locator("#load-older-btn")
-                while actual == expected[start:] and start and older.is_visible():
-                    older.click()
-                    start = max(0, start - OLDER_STEP)
+                direction = "older"
+                while True:
+                    window = expected[start:start + DOM_CAP]
+                    windows += 1
+                    can_go_back = older.is_visible()
+                    if actual != window or can_go_back != (start > 0):
+                        first = next((i for i, pair in enumerate(zip(actual, window))
+                                      if pair[0] != pair[1]), min(len(actual), len(window)))
+                        violations.append({
+                            "property": "caption_display", "screen": screen["name"],
+                            "language": screen["language"], "first_difference": first,
+                            "start": start, "direction": direction, "older_visible": can_go_back,
+                            "expected_count": len(window), "actual_count": len(actual),
+                            "expected": window[first:first + 1], "actual": actual[first:first + 1],
+                        })
+                        break
+                    if start == 0:
+                        direction = "newer"
+                    if direction == "older":
+                        older.click()
+                        start = max(0, start - OLDER_STEP)
+                    elif start < latest:
+                        page.locator("#cards").evaluate("""cards => new Promise(resolve => {
+                            cards.scrollTop = cards.scrollHeight;
+                            requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+                        })""")
+                        start = min(latest, start + OLDER_STEP)
+                    else:
+                        break
                     actual = read_cards(page)
                 if errors:
                     raise RuntimeError(f"student page errors: {errors}")
-                if start or actual != expected or older.is_visible():
-                    expected = expected[start:]
-                    first = next((i for i, pair in enumerate(zip(actual, expected))
-                                  if pair[0] != pair[1]), min(len(actual), len(expected)))
-                    violations.append({
-                        "property": "caption_display", "screen": screen["name"],
-                        "language": screen["language"], "first_difference": first, "remaining": start,
-                        "expected_count": len(expected), "actual_count": len(actual),
-                        "expected": expected[first:first + 1], "actual": actual[first:first + 1],
-                    })
                 observations.append({
                     "name": screen["name"], "language": screen["language"],
+                    "history": len(expected), "windows": windows,
                     "initial_cards": initial, "cards": len(actual),
                     "last_seq": actual[-1]["seq"] if actual else None,
                     "visible": visible,
@@ -143,6 +160,8 @@ def main() -> int:
         if any(len(s["expected"]) > DOM_CAP for s in screens):
             changes.append(("lose_older_page", "state.visibleStart - LOAD_OLDER_STEP",
                             "state.visibleStart - 1", "caption_display"))
+            changes.append(("lose_newer_page", "state.visibleStart + LOAD_OLDER_STEP",
+                            "state.visibleStart + 1", "caption_display"))
         if any(row.get("untranslated") for s in screens for row in s["expected"]):
             changes.append(("mislabel_original", 'text.lang = untranslated ? "ja" : msg.lang;',
                             'text.lang = msg.lang;', "caption_display"))

@@ -1,11 +1,12 @@
 {
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
   "python": "3.12.10",
   "scope": "finite real-process schedules and synthetic PCM witnesses; no unbounded liveness proof",
   "bounded": {
     "status": "PASS",
-    "cases": 60,
+    "cases": 62,
     "violations": [],
+    "explicit_warmup_cases": 2,
     "operations": [
       "deadline",
       "cancel"
@@ -33,8 +34,8 @@
         "audio 0 reaches English and Chinese students",
         "hold asr operation for audio 1",
         "expire operation deadline",
-        "next request starts replacement; its factory blocks",
         "feed audio 2",
+        "next request starts replacement; its factory blocks",
         "release slow startup after request deadline window",
         "feed audio 3 and 4 and observe both student languages"
       ],
@@ -46,8 +47,12 @@
           "zh:授業の発話0です。"
         ]
       },
-      "startup_pid": 14024,
-      "startup_alive_after_audio_2": true,
+      "startup_pid": 30560,
+      "startup_alive_while_held": true,
+      "before_retry": [
+        "repreparing",
+        "ready"
+      ],
       "expected": {
         "en": [
           "en:授業の発話3です。",
@@ -76,281 +81,50 @@
       "inputs": 5,
       "asr_calls": 5,
       "mt_calls": 8,
+      "after_recovery": [
+        "repreparing",
+        "ready"
+      ],
       "pipeline_stop_returned": true,
       "child_pids": [
-        12744,
-        14024,
-        26872
+        13296,
+        30560,
+        31012
       ],
       "all_children_reaped": true,
       "requests": [
         {
           "stage": "asr",
-          "at": 379865.375,
-          "pid": 26872,
+          "at": 134636.5,
+          "pid": 13296,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379865.375,
-          "pid": 26872,
+          "at": 134636.5,
+          "pid": 13296,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379865.39,
-          "pid": 12744,
+          "at": 134636.531,
+          "pid": 31012,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379865.39,
-          "pid": 12744,
+          "at": 134636.531,
+          "pid": 31012,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379865.515,
-          "pid": 26872,
-          "method": "transcribe",
-          "arguments": [
-            0
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379865.515,
-          "pid": 12744,
-          "method": "translate",
-          "arguments": [
-            "授業の発話0です。",
-            "en"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379865.515,
-          "pid": 12744,
-          "method": "translate",
-          "arguments": [
-            "授業の発話0です。",
-            "zh"
-          ]
-        },
-        {
-          "stage": "asr",
-          "at": 379865.531,
-          "pid": 26872,
-          "method": "transcribe",
-          "arguments": [
-            1
-          ]
-        },
-        {
-          "stage": "asr",
-          "at": 379866.843,
-          "pid": 14024,
-          "method": "factory",
-          "arguments": []
-        },
-        {
-          "stage": "asr",
-          "at": 379868.093,
-          "pid": 14024,
-          "method": "warmup",
-          "arguments": []
-        },
-        {
-          "stage": "asr",
-          "at": 379868.203,
-          "pid": 14024,
-          "method": "transcribe",
-          "arguments": [
-            2
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379868.203,
-          "pid": 12744,
-          "method": "translate",
-          "arguments": [
-            "授業の発話2です。",
-            "en"
-          ]
-        },
-        {
-          "stage": "asr",
-          "at": 379868.218,
-          "pid": 14024,
-          "method": "transcribe",
-          "arguments": [
-            3
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379868.218,
-          "pid": 12744,
-          "method": "translate",
-          "arguments": [
-            "授業の発話2です。",
-            "zh"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379868.218,
-          "pid": 12744,
-          "method": "translate",
-          "arguments": [
-            "授業の発話3です。",
-            "zh"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379868.218,
-          "pid": 12744,
-          "method": "translate",
-          "arguments": [
-            "授業の発話3です。",
-            "en"
-          ]
-        },
-        {
-          "stage": "asr",
-          "at": 379868.234,
-          "pid": 14024,
-          "method": "transcribe",
-          "arguments": [
-            4
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379868.234,
-          "pid": 12744,
-          "method": "translate",
-          "arguments": [
-            "授業の発話4です。",
-            "zh"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379868.234,
-          "pid": 12744,
-          "method": "translate",
-          "arguments": [
-            "授業の発話4です。",
-            "en"
-          ]
-        }
-      ],
-      "status": "PASS"
-    },
-    {
-      "kind": "asr",
-      "phase": "factory",
-      "release_startup": false,
-      "timeout_s": 1.0,
-      "startup_timeout_s": 5.0,
-      "property": "startup_recovery",
-      "trace": [
-        "warm up both models",
-        "audio 0 reaches English and Chinese students",
-        "hold asr operation for audio 1",
-        "expire operation deadline",
-        "next request starts replacement; its factory blocks",
-        "feed audio 2",
-        "wait for startup deadline and child reaping without new requests",
-        "feed audio 3 and 4 and observe both student languages"
-      ],
-      "healthy_captions": {
-        "en": [
-          "en:授業の発話0です。"
-        ],
-        "zh": [
-          "zh:授業の発話0です。"
-        ]
-      },
-      "startup_pid": 22276,
-      "startup_alive_after_audio_2": true,
-      "reaped_without_new_requests": true,
-      "expected": {
-        "en": [
-          "en:授業の発話3です。",
-          "en:授業の発話4です。"
-        ],
-        "zh": [
-          "zh:授業の発話3です。",
-          "zh:授業の発話4です。"
-        ]
-      },
-      "actual": {
-        "en": [
-          "en:授業の発話3です。",
-          "en:授業の発話4です。"
-        ],
-        "zh": [
-          "zh:授業の発話3です。",
-          "zh:授業の発話4です。"
-        ]
-      },
-      "startup_never_released": true,
-      "blocked_generation_alive": false,
-      "notices": [
-        "asr_timeout"
-      ],
-      "inputs": 5,
-      "asr_calls": 5,
-      "mt_calls": 6,
-      "pipeline_stop_returned": true,
-      "child_pids": [
-        10320,
-        22276,
-        28960,
-        39448
-      ],
-      "all_children_reaped": true,
-      "requests": [
-        {
-          "stage": "asr",
-          "at": 379869.546,
-          "pid": 10320,
-          "method": "factory",
-          "arguments": []
-        },
-        {
-          "stage": "asr",
-          "at": 379869.546,
-          "pid": 10320,
-          "method": "warmup",
-          "arguments": []
-        },
-        {
-          "stage": "mt",
-          "at": 379869.562,
-          "pid": 28960,
-          "method": "factory",
-          "arguments": []
-        },
-        {
-          "stage": "mt",
-          "at": 379869.562,
-          "pid": 28960,
-          "method": "warmup",
-          "arguments": []
-        },
-        {
-          "stage": "asr",
-          "at": 379869.703,
-          "pid": 10320,
+          "at": 134636.734,
+          "pid": 13296,
           "method": "transcribe",
           "arguments": [
             0
@@ -358,8 +132,8 @@
         },
         {
           "stage": "asr",
-          "at": 379869.703,
-          "pid": 10320,
+          "at": 134636.734,
+          "pid": 13296,
           "method": "transcribe",
           "arguments": [
             1
@@ -367,8 +141,8 @@
         },
         {
           "stage": "mt",
-          "at": 379869.703,
-          "pid": 28960,
+          "at": 134636.734,
+          "pid": 31012,
           "method": "translate",
           "arguments": [
             "授業の発話0です。",
@@ -377,8 +151,8 @@
         },
         {
           "stage": "mt",
-          "at": 379869.703,
-          "pid": 28960,
+          "at": 134636.734,
+          "pid": 31012,
           "method": "translate",
           "arguments": [
             "授業の発話0です。",
@@ -387,233 +161,22 @@
         },
         {
           "stage": "asr",
-          "at": 379871.093,
-          "pid": 22276,
+          "at": 134638.187,
+          "pid": 30560,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379876.046,
-          "pid": 39448,
-          "method": "factory",
-          "arguments": []
-        },
-        {
-          "stage": "asr",
-          "at": 379876.046,
-          "pid": 39448,
+          "at": 134639.437,
+          "pid": 30560,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379876.187,
-          "pid": 39448,
-          "method": "transcribe",
-          "arguments": [
-            3
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379876.187,
-          "pid": 28960,
-          "method": "translate",
-          "arguments": [
-            "授業の発話3です。",
-            "en"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379876.187,
-          "pid": 28960,
-          "method": "translate",
-          "arguments": [
-            "授業の発話3です。",
-            "zh"
-          ]
-        },
-        {
-          "stage": "asr",
-          "at": 379876.203,
-          "pid": 39448,
-          "method": "transcribe",
-          "arguments": [
-            4
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379876.203,
-          "pid": 28960,
-          "method": "translate",
-          "arguments": [
-            "授業の発話4です。",
-            "zh"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379876.203,
-          "pid": 28960,
-          "method": "translate",
-          "arguments": [
-            "授業の発話4です。",
-            "en"
-          ]
-        }
-      ],
-      "status": "PASS"
-    },
-    {
-      "kind": "asr",
-      "phase": "warmup",
-      "release_startup": true,
-      "timeout_s": 1.0,
-      "startup_timeout_s": 5.0,
-      "property": "startup_recovery",
-      "trace": [
-        "warm up both models",
-        "audio 0 reaches English and Chinese students",
-        "hold asr operation for audio 1",
-        "expire operation deadline",
-        "next request starts replacement; its warmup blocks",
-        "feed audio 2",
-        "release slow startup after request deadline window",
-        "feed audio 3 and 4 and observe both student languages"
-      ],
-      "healthy_captions": {
-        "en": [
-          "en:授業の発話0です。"
-        ],
-        "zh": [
-          "zh:授業の発話0です。"
-        ]
-      },
-      "startup_pid": 39528,
-      "startup_alive_after_audio_2": true,
-      "expected": {
-        "en": [
-          "en:授業の発話3です。",
-          "en:授業の発話4です。"
-        ],
-        "zh": [
-          "zh:授業の発話3です。",
-          "zh:授業の発話4です。"
-        ]
-      },
-      "actual": {
-        "en": [
-          "en:授業の発話3です。",
-          "en:授業の発話4です。"
-        ],
-        "zh": [
-          "zh:授業の発話3です。",
-          "zh:授業の発話4です。"
-        ]
-      },
-      "startup_never_released": false,
-      "blocked_generation_alive": true,
-      "notices": [
-        "asr_timeout"
-      ],
-      "inputs": 5,
-      "asr_calls": 5,
-      "mt_calls": 8,
-      "pipeline_stop_returned": true,
-      "child_pids": [
-        19636,
-        37020,
-        39528
-      ],
-      "all_children_reaped": true,
-      "requests": [
-        {
-          "stage": "asr",
-          "at": 379877.578,
-          "pid": 19636,
-          "method": "factory",
-          "arguments": []
-        },
-        {
-          "stage": "asr",
-          "at": 379877.578,
-          "pid": 19636,
-          "method": "warmup",
-          "arguments": []
-        },
-        {
-          "stage": "mt",
-          "at": 379877.593,
-          "pid": 37020,
-          "method": "factory",
-          "arguments": []
-        },
-        {
-          "stage": "mt",
-          "at": 379877.593,
-          "pid": 37020,
-          "method": "warmup",
-          "arguments": []
-        },
-        {
-          "stage": "asr",
-          "at": 379877.734,
-          "pid": 19636,
-          "method": "transcribe",
-          "arguments": [
-            0
-          ]
-        },
-        {
-          "stage": "asr",
-          "at": 379877.734,
-          "pid": 19636,
-          "method": "transcribe",
-          "arguments": [
-            1
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379877.734,
-          "pid": 37020,
-          "method": "translate",
-          "arguments": [
-            "授業の発話0です。",
-            "en"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379877.734,
-          "pid": 37020,
-          "method": "translate",
-          "arguments": [
-            "授業の発話0です。",
-            "zh"
-          ]
-        },
-        {
-          "stage": "asr",
-          "at": 379879.015,
-          "pid": 39528,
-          "method": "factory",
-          "arguments": []
-        },
-        {
-          "stage": "asr",
-          "at": 379879.015,
-          "pid": 39528,
-          "method": "warmup",
-          "arguments": []
-        },
-        {
-          "stage": "asr",
-          "at": 379880.39,
-          "pid": 39528,
+          "at": 134639.703,
+          "pid": 30560,
           "method": "transcribe",
           "arguments": [
             2
@@ -621,8 +184,8 @@
         },
         {
           "stage": "asr",
-          "at": 379880.406,
-          "pid": 39528,
+          "at": 134639.703,
+          "pid": 30560,
           "method": "transcribe",
           "arguments": [
             3
@@ -630,8 +193,8 @@
         },
         {
           "stage": "mt",
-          "at": 379880.406,
-          "pid": 37020,
+          "at": 134639.703,
+          "pid": 31012,
           "method": "translate",
           "arguments": [
             "授業の発話2です。",
@@ -640,8 +203,8 @@
         },
         {
           "stage": "mt",
-          "at": 379880.406,
-          "pid": 37020,
+          "at": 134639.703,
+          "pid": 31012,
           "method": "translate",
           "arguments": [
             "授業の発話2です。",
@@ -650,8 +213,8 @@
         },
         {
           "stage": "mt",
-          "at": 379880.406,
-          "pid": 37020,
+          "at": 134639.703,
+          "pid": 31012,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -660,8 +223,8 @@
         },
         {
           "stage": "asr",
-          "at": 379880.421,
-          "pid": 39528,
+          "at": 134639.718,
+          "pid": 30560,
           "method": "transcribe",
           "arguments": [
             4
@@ -669,8 +232,8 @@
         },
         {
           "stage": "mt",
-          "at": 379880.421,
-          "pid": 37020,
+          "at": 134639.718,
+          "pid": 31012,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -679,8 +242,8 @@
         },
         {
           "stage": "mt",
-          "at": 379880.421,
-          "pid": 37020,
+          "at": 134639.718,
+          "pid": 31012,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -689,8 +252,470 @@
         },
         {
           "stage": "mt",
-          "at": 379880.421,
-          "pid": 37020,
+          "at": 134639.718,
+          "pid": 31012,
+          "method": "translate",
+          "arguments": [
+            "授業の発話4です。",
+            "en"
+          ]
+        }
+      ],
+      "status": "PASS"
+    },
+    {
+      "kind": "asr",
+      "phase": "factory",
+      "release_startup": false,
+      "timeout_s": 1.0,
+      "startup_timeout_s": 5.0,
+      "property": "startup_recovery",
+      "trace": [
+        "warm up both models",
+        "audio 0 reaches English and Chinese students",
+        "hold asr operation for audio 1",
+        "expire operation deadline",
+        "feed audio 2",
+        "next request starts replacement; its factory blocks",
+        "wait for startup deadline and child reaping without new requests",
+        "feed audio 3 and 4 and observe both student languages"
+      ],
+      "healthy_captions": {
+        "en": [
+          "en:授業の発話0です。"
+        ],
+        "zh": [
+          "zh:授業の発話0です。"
+        ]
+      },
+      "startup_pid": 2328,
+      "startup_alive_while_held": true,
+      "reaped_without_new_requests": true,
+      "before_retry": [
+        "repreparing"
+      ],
+      "expected": {
+        "en": [
+          "en:授業の発話3です。",
+          "en:授業の発話4です。"
+        ],
+        "zh": [
+          "zh:授業の発話3です。",
+          "zh:授業の発話4です。"
+        ]
+      },
+      "actual": {
+        "en": [
+          "en:授業の発話3です。",
+          "en:授業の発話4です。"
+        ],
+        "zh": [
+          "zh:授業の発話3です。",
+          "zh:授業の発話4です。"
+        ]
+      },
+      "startup_never_released": true,
+      "blocked_generation_alive": false,
+      "notices": [
+        "asr_timeout",
+        "audio_dropped"
+      ],
+      "inputs": 5,
+      "asr_calls": 5,
+      "mt_calls": 6,
+      "after_recovery": [
+        "repreparing",
+        "ready"
+      ],
+      "pipeline_stop_returned": true,
+      "child_pids": [
+        2328,
+        24600,
+        28332,
+        30560
+      ],
+      "all_children_reaped": true,
+      "requests": [
+        {
+          "stage": "asr",
+          "at": 134642.625,
+          "pid": 28332,
+          "method": "factory",
+          "arguments": []
+        },
+        {
+          "stage": "asr",
+          "at": 134642.625,
+          "pid": 28332,
+          "method": "warmup",
+          "arguments": []
+        },
+        {
+          "stage": "mt",
+          "at": 134642.656,
+          "pid": 24600,
+          "method": "factory",
+          "arguments": []
+        },
+        {
+          "stage": "mt",
+          "at": 134642.656,
+          "pid": 24600,
+          "method": "warmup",
+          "arguments": []
+        },
+        {
+          "stage": "asr",
+          "at": 134643.015,
+          "pid": 28332,
+          "method": "transcribe",
+          "arguments": [
+            0
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134643.015,
+          "pid": 24600,
+          "method": "translate",
+          "arguments": [
+            "授業の発話0です。",
+            "en"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134643.015,
+          "pid": 24600,
+          "method": "translate",
+          "arguments": [
+            "授業の発話0です。",
+            "zh"
+          ]
+        },
+        {
+          "stage": "asr",
+          "at": 134643.031,
+          "pid": 28332,
+          "method": "transcribe",
+          "arguments": [
+            1
+          ]
+        },
+        {
+          "stage": "asr",
+          "at": 134644.578,
+          "pid": 2328,
+          "method": "factory",
+          "arguments": []
+        },
+        {
+          "stage": "asr",
+          "at": 134649.828,
+          "pid": 30560,
+          "method": "factory",
+          "arguments": []
+        },
+        {
+          "stage": "asr",
+          "at": 134649.828,
+          "pid": 30560,
+          "method": "warmup",
+          "arguments": []
+        },
+        {
+          "stage": "asr",
+          "at": 134650.265,
+          "pid": 30560,
+          "method": "transcribe",
+          "arguments": [
+            3
+          ]
+        },
+        {
+          "stage": "asr",
+          "at": 134650.265,
+          "pid": 30560,
+          "method": "transcribe",
+          "arguments": [
+            4
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134650.265,
+          "pid": 24600,
+          "method": "translate",
+          "arguments": [
+            "授業の発話3です。",
+            "en"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134650.265,
+          "pid": 24600,
+          "method": "translate",
+          "arguments": [
+            "授業の発話3です。",
+            "zh"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134650.265,
+          "pid": 24600,
+          "method": "translate",
+          "arguments": [
+            "授業の発話4です。",
+            "zh"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134650.265,
+          "pid": 24600,
+          "method": "translate",
+          "arguments": [
+            "授業の発話4です。",
+            "en"
+          ]
+        }
+      ],
+      "status": "PASS"
+    },
+    {
+      "kind": "asr",
+      "phase": "warmup",
+      "release_startup": true,
+      "timeout_s": 1.0,
+      "startup_timeout_s": 5.0,
+      "property": "startup_recovery",
+      "trace": [
+        "warm up both models",
+        "audio 0 reaches English and Chinese students",
+        "hold asr operation for audio 1",
+        "expire operation deadline",
+        "feed audio 2",
+        "next request starts replacement; its warmup blocks",
+        "release slow startup after request deadline window",
+        "feed audio 3 and 4 and observe both student languages"
+      ],
+      "healthy_captions": {
+        "en": [
+          "en:授業の発話0です。"
+        ],
+        "zh": [
+          "zh:授業の発話0です。"
+        ]
+      },
+      "startup_pid": 31692,
+      "startup_alive_while_held": true,
+      "before_retry": [
+        "repreparing",
+        "ready"
+      ],
+      "expected": {
+        "en": [
+          "en:授業の発話3です。",
+          "en:授業の発話4です。"
+        ],
+        "zh": [
+          "zh:授業の発話3です。",
+          "zh:授業の発話4です。"
+        ]
+      },
+      "actual": {
+        "en": [
+          "en:授業の発話3です。",
+          "en:授業の発話4です。"
+        ],
+        "zh": [
+          "zh:授業の発話3です。",
+          "zh:授業の発話4です。"
+        ]
+      },
+      "startup_never_released": false,
+      "blocked_generation_alive": true,
+      "notices": [
+        "asr_timeout"
+      ],
+      "inputs": 5,
+      "asr_calls": 5,
+      "mt_calls": 8,
+      "after_recovery": [
+        "repreparing",
+        "ready"
+      ],
+      "pipeline_stop_returned": true,
+      "child_pids": [
+        14576,
+        27976,
+        31692
+      ],
+      "all_children_reaped": true,
+      "requests": [
+        {
+          "stage": "asr",
+          "at": 134652.765,
+          "pid": 27976,
+          "method": "factory",
+          "arguments": []
+        },
+        {
+          "stage": "asr",
+          "at": 134652.765,
+          "pid": 27976,
+          "method": "warmup",
+          "arguments": []
+        },
+        {
+          "stage": "mt",
+          "at": 134652.781,
+          "pid": 14576,
+          "method": "factory",
+          "arguments": []
+        },
+        {
+          "stage": "mt",
+          "at": 134652.781,
+          "pid": 14576,
+          "method": "warmup",
+          "arguments": []
+        },
+        {
+          "stage": "asr",
+          "at": 134652.984,
+          "pid": 27976,
+          "method": "transcribe",
+          "arguments": [
+            0
+          ]
+        },
+        {
+          "stage": "asr",
+          "at": 134653.0,
+          "pid": 27976,
+          "method": "transcribe",
+          "arguments": [
+            1
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134653.0,
+          "pid": 14576,
+          "method": "translate",
+          "arguments": [
+            "授業の発話0です。",
+            "en"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134653.0,
+          "pid": 14576,
+          "method": "translate",
+          "arguments": [
+            "授業の発話0です。",
+            "zh"
+          ]
+        },
+        {
+          "stage": "asr",
+          "at": 134654.531,
+          "pid": 31692,
+          "method": "factory",
+          "arguments": []
+        },
+        {
+          "stage": "asr",
+          "at": 134654.531,
+          "pid": 31692,
+          "method": "warmup",
+          "arguments": []
+        },
+        {
+          "stage": "asr",
+          "at": 134656.265,
+          "pid": 31692,
+          "method": "transcribe",
+          "arguments": [
+            2
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134656.265,
+          "pid": 14576,
+          "method": "translate",
+          "arguments": [
+            "授業の発話2です。",
+            "en"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134656.265,
+          "pid": 14576,
+          "method": "translate",
+          "arguments": [
+            "授業の発話2です。",
+            "zh"
+          ]
+        },
+        {
+          "stage": "asr",
+          "at": 134656.281,
+          "pid": 31692,
+          "method": "transcribe",
+          "arguments": [
+            3
+          ]
+        },
+        {
+          "stage": "asr",
+          "at": 134656.281,
+          "pid": 31692,
+          "method": "transcribe",
+          "arguments": [
+            4
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134656.281,
+          "pid": 14576,
+          "method": "translate",
+          "arguments": [
+            "授業の発話3です。",
+            "zh"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134656.281,
+          "pid": 14576,
+          "method": "translate",
+          "arguments": [
+            "授業の発話3です。",
+            "en"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134656.281,
+          "pid": 14576,
+          "method": "translate",
+          "arguments": [
+            "授業の発話4です。",
+            "zh"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134656.281,
+          "pid": 14576,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -712,8 +737,8 @@
         "audio 0 reaches English and Chinese students",
         "hold asr operation for audio 1",
         "expire operation deadline",
-        "next request starts replacement; its warmup blocks",
         "feed audio 2",
+        "next request starts replacement; its warmup blocks",
         "wait for startup deadline and child reaping without new requests",
         "feed audio 3 and 4 and observe both student languages"
       ],
@@ -725,9 +750,12 @@
           "zh:授業の発話0です。"
         ]
       },
-      "startup_pid": 27516,
-      "startup_alive_after_audio_2": true,
+      "startup_pid": 18052,
+      "startup_alive_while_held": true,
       "reaped_without_new_requests": true,
+      "before_retry": [
+        "repreparing"
+      ],
       "expected": {
         "en": [
           "en:授業の発話3です。",
@@ -751,70 +779,66 @@
       "startup_never_released": true,
       "blocked_generation_alive": false,
       "notices": [
-        "asr_timeout"
+        "asr_timeout",
+        "audio_dropped"
       ],
       "inputs": 5,
       "asr_calls": 5,
       "mt_calls": 6,
+      "after_recovery": [
+        "repreparing",
+        "ready"
+      ],
       "pipeline_stop_returned": true,
       "child_pids": [
-        2092,
-        4428,
-        10700,
-        27516
+        14444,
+        18052,
+        30360,
+        32068
       ],
       "all_children_reaped": true,
       "requests": [
         {
           "stage": "asr",
-          "at": 379881.796,
-          "pid": 2092,
+          "at": 134658.89,
+          "pid": 30360,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379881.796,
-          "pid": 2092,
+          "at": 134658.89,
+          "pid": 30360,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379881.796,
-          "pid": 10700,
+          "at": 134658.921,
+          "pid": 14444,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379881.796,
-          "pid": 10700,
+          "at": 134658.921,
+          "pid": 14444,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379881.953,
-          "pid": 2092,
+          "at": 134659.171,
+          "pid": 30360,
           "method": "transcribe",
           "arguments": [
             0
           ]
         },
         {
-          "stage": "asr",
-          "at": 379881.953,
-          "pid": 2092,
-          "method": "transcribe",
-          "arguments": [
-            1
-          ]
-        },
-        {
           "stage": "mt",
-          "at": 379881.953,
-          "pid": 10700,
+          "at": 134659.171,
+          "pid": 14444,
           "method": "translate",
           "arguments": [
             "授業の発話0です。",
@@ -823,8 +847,8 @@
         },
         {
           "stage": "mt",
-          "at": 379881.953,
-          "pid": 10700,
+          "at": 134659.171,
+          "pid": 14444,
           "method": "translate",
           "arguments": [
             "授業の発話0です。",
@@ -833,43 +857,52 @@
         },
         {
           "stage": "asr",
-          "at": 379883.25,
-          "pid": 27516,
+          "at": 134659.187,
+          "pid": 30360,
+          "method": "transcribe",
+          "arguments": [
+            1
+          ]
+        },
+        {
+          "stage": "asr",
+          "at": 134660.703,
+          "pid": 18052,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379883.25,
-          "pid": 27516,
+          "at": 134660.703,
+          "pid": 18052,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379888.296,
-          "pid": 4428,
+          "at": 134665.937,
+          "pid": 32068,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379888.296,
-          "pid": 4428,
+          "at": 134665.937,
+          "pid": 32068,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379888.296,
-          "pid": 4428,
+          "at": 134665.937,
+          "pid": 32068,
           "method": "slow_recovery",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379889.468,
-          "pid": 4428,
+          "at": 134667.5,
+          "pid": 32068,
           "method": "transcribe",
           "arguments": [
             3
@@ -877,8 +910,8 @@
         },
         {
           "stage": "asr",
-          "at": 379889.468,
-          "pid": 4428,
+          "at": 134667.5,
+          "pid": 32068,
           "method": "transcribe",
           "arguments": [
             4
@@ -886,8 +919,8 @@
         },
         {
           "stage": "mt",
-          "at": 379889.468,
-          "pid": 10700,
+          "at": 134667.5,
+          "pid": 14444,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -896,8 +929,8 @@
         },
         {
           "stage": "mt",
-          "at": 379889.468,
-          "pid": 10700,
+          "at": 134667.5,
+          "pid": 14444,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -906,8 +939,8 @@
         },
         {
           "stage": "mt",
-          "at": 379889.468,
-          "pid": 10700,
+          "at": 134667.5,
+          "pid": 14444,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -916,8 +949,8 @@
         },
         {
           "stage": "mt",
-          "at": 379889.484,
-          "pid": 10700,
+          "at": 134667.5,
+          "pid": 14444,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -925,7 +958,7 @@
           ]
         }
       ],
-      "recovery_pid": 4428,
+      "recovery_pid": 32068,
       "status": "PASS"
     },
     {
@@ -940,8 +973,8 @@
         "audio 0 reaches English and Chinese students",
         "hold mt operation for audio 1",
         "expire operation deadline",
+        "translate audio 1 for the other language",
         "next request starts replacement; its factory blocks",
-        "feed audio 2",
         "release slow startup after request deadline window",
         "feed audio 3 and 4 and observe both student languages"
       ],
@@ -953,8 +986,12 @@
           "zh:授業の発話0です。"
         ]
       },
-      "startup_pid": 37172,
-      "startup_alive_after_audio_2": true,
+      "startup_pid": 11584,
+      "startup_alive_while_held": true,
+      "before_retry": [
+        "repreparing",
+        "ready"
+      ],
       "expected": {
         "en": [
           "en:授業の発話3です。",
@@ -983,46 +1020,50 @@
       "inputs": 4,
       "asr_calls": 4,
       "mt_calls": 8,
+      "after_recovery": [
+        "repreparing",
+        "ready"
+      ],
       "pipeline_stop_returned": true,
       "child_pids": [
-        6316,
-        37172,
-        39752
+        4180,
+        6712,
+        11584
       ],
       "all_children_reaped": true,
       "requests": [
         {
           "stage": "asr",
-          "at": 379890.781,
-          "pid": 39752,
+          "at": 134671.765,
+          "pid": 4180,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379890.781,
-          "pid": 39752,
+          "at": 134671.765,
+          "pid": 4180,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379890.796,
-          "pid": 6316,
+          "at": 134671.843,
+          "pid": 6712,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379890.796,
-          "pid": 6316,
+          "at": 134671.843,
+          "pid": 6712,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379890.937,
-          "pid": 39752,
+          "at": 134672.328,
+          "pid": 4180,
           "method": "transcribe",
           "arguments": [
             0
@@ -1030,8 +1071,8 @@
         },
         {
           "stage": "asr",
-          "at": 379890.937,
-          "pid": 39752,
+          "at": 134672.328,
+          "pid": 4180,
           "method": "transcribe",
           "arguments": [
             1
@@ -1039,8 +1080,8 @@
         },
         {
           "stage": "mt",
-          "at": 379890.937,
-          "pid": 6316,
+          "at": 134672.328,
+          "pid": 6712,
           "method": "translate",
           "arguments": [
             "授業の発話0です。",
@@ -1049,8 +1090,8 @@
         },
         {
           "stage": "mt",
-          "at": 379890.937,
-          "pid": 6316,
+          "at": 134672.328,
+          "pid": 6712,
           "method": "translate",
           "arguments": [
             "授業の発話0です。",
@@ -1059,8 +1100,8 @@
         },
         {
           "stage": "mt",
-          "at": 379890.937,
-          "pid": 6316,
+          "at": 134672.343,
+          "pid": 6712,
           "method": "translate",
           "arguments": [
             "授業の発話1です。",
@@ -1069,15 +1110,32 @@
         },
         {
           "stage": "mt",
-          "at": 379892.234,
-          "pid": 37172,
+          "at": 134674.031,
+          "pid": 11584,
           "method": "factory",
           "arguments": []
         },
         {
+          "stage": "mt",
+          "at": 134675.281,
+          "pid": 11584,
+          "method": "warmup",
+          "arguments": []
+        },
+        {
+          "stage": "mt",
+          "at": 134675.281,
+          "pid": 11584,
+          "method": "translate",
+          "arguments": [
+            "授業の発話1です。",
+            "zh"
+          ]
+        },
+        {
           "stage": "asr",
-          "at": 379893.468,
-          "pid": 39752,
+          "at": 134675.296,
+          "pid": 4180,
           "method": "transcribe",
           "arguments": [
             3
@@ -1085,8 +1143,8 @@
         },
         {
           "stage": "asr",
-          "at": 379893.468,
-          "pid": 39752,
+          "at": 134675.296,
+          "pid": 4180,
           "method": "transcribe",
           "arguments": [
             4
@@ -1094,25 +1152,8 @@
         },
         {
           "stage": "mt",
-          "at": 379893.468,
-          "pid": 37172,
-          "method": "warmup",
-          "arguments": []
-        },
-        {
-          "stage": "mt",
-          "at": 379893.468,
-          "pid": 37172,
-          "method": "translate",
-          "arguments": [
-            "授業の発話1です。",
-            "zh"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379893.468,
-          "pid": 37172,
+          "at": 134675.296,
+          "pid": 11584,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -1121,8 +1162,8 @@
         },
         {
           "stage": "mt",
-          "at": 379893.468,
-          "pid": 37172,
+          "at": 134675.296,
+          "pid": 11584,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -1131,8 +1172,8 @@
         },
         {
           "stage": "mt",
-          "at": 379893.468,
-          "pid": 37172,
+          "at": 134675.296,
+          "pid": 11584,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -1141,8 +1182,8 @@
         },
         {
           "stage": "mt",
-          "at": 379893.468,
-          "pid": 37172,
+          "at": 134675.296,
+          "pid": 11584,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -1164,8 +1205,8 @@
         "audio 0 reaches English and Chinese students",
         "hold mt operation for audio 1",
         "expire operation deadline",
+        "translate audio 1 for the other language",
         "next request starts replacement; its factory blocks",
-        "feed audio 2",
         "wait for startup deadline and child reaping without new requests",
         "feed audio 3 and 4 and observe both student languages"
       ],
@@ -1177,9 +1218,12 @@
           "zh:授業の発話0です。"
         ]
       },
-      "startup_pid": 27500,
-      "startup_alive_after_audio_2": true,
+      "startup_pid": 32680,
+      "startup_alive_while_held": true,
       "reaped_without_new_requests": true,
+      "before_retry": [
+        "repreparing"
+      ],
       "expected": {
         "en": [
           "en:授業の発話3です。",
@@ -1208,47 +1252,51 @@
       "inputs": 4,
       "asr_calls": 4,
       "mt_calls": 8,
+      "after_recovery": [
+        "repreparing",
+        "ready"
+      ],
       "pipeline_stop_returned": true,
       "child_pids": [
-        6728,
-        12232,
-        27500,
-        30236
+        9320,
+        15272,
+        15596,
+        32680
       ],
       "all_children_reaped": true,
       "requests": [
         {
           "stage": "asr",
-          "at": 379894.875,
-          "pid": 30236,
+          "at": 134678.125,
+          "pid": 15596,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379894.875,
-          "pid": 30236,
+          "at": 134678.125,
+          "pid": 15596,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379894.89,
-          "pid": 6728,
+          "at": 134678.265,
+          "pid": 15272,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379894.89,
-          "pid": 6728,
+          "at": 134678.265,
+          "pid": 15272,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379895.031,
-          "pid": 30236,
+          "at": 134678.593,
+          "pid": 15596,
           "method": "transcribe",
           "arguments": [
             0
@@ -1256,8 +1304,8 @@
         },
         {
           "stage": "mt",
-          "at": 379895.031,
-          "pid": 6728,
+          "at": 134678.593,
+          "pid": 15272,
           "method": "translate",
           "arguments": [
             "授業の発話0です。",
@@ -1266,8 +1314,8 @@
         },
         {
           "stage": "mt",
-          "at": 379895.031,
-          "pid": 6728,
+          "at": 134678.593,
+          "pid": 15272,
           "method": "translate",
           "arguments": [
             "授業の発話0です。",
@@ -1276,8 +1324,8 @@
         },
         {
           "stage": "asr",
-          "at": 379895.046,
-          "pid": 30236,
+          "at": 134678.609,
+          "pid": 15596,
           "method": "transcribe",
           "arguments": [
             1
@@ -1285,8 +1333,8 @@
         },
         {
           "stage": "mt",
-          "at": 379895.046,
-          "pid": 6728,
+          "at": 134678.609,
+          "pid": 15272,
           "method": "translate",
           "arguments": [
             "授業の発話1です。",
@@ -1295,47 +1343,38 @@
         },
         {
           "stage": "mt",
-          "at": 379896.328,
-          "pid": 27500,
+          "at": 134680.125,
+          "pid": 32680,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379901.046,
-          "pid": 30236,
+          "at": 134684.656,
+          "pid": 15596,
           "method": "transcribe",
           "arguments": [
             3
           ]
         },
         {
-          "stage": "asr",
-          "at": 379901.343,
-          "pid": 30236,
-          "method": "transcribe",
-          "arguments": [
-            4
-          ]
-        },
-        {
           "stage": "mt",
-          "at": 379901.343,
-          "pid": 12232,
+          "at": 134685.375,
+          "pid": 9320,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379901.343,
-          "pid": 12232,
+          "at": 134685.375,
+          "pid": 9320,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379901.343,
-          "pid": 12232,
+          "at": 134685.375,
+          "pid": 9320,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -1344,8 +1383,8 @@
         },
         {
           "stage": "mt",
-          "at": 379901.343,
-          "pid": 12232,
+          "at": 134685.375,
+          "pid": 9320,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -1353,9 +1392,18 @@
           ]
         },
         {
+          "stage": "asr",
+          "at": 134685.39,
+          "pid": 15596,
+          "method": "transcribe",
+          "arguments": [
+            4
+          ]
+        },
+        {
           "stage": "mt",
-          "at": 379901.343,
-          "pid": 12232,
+          "at": 134685.39,
+          "pid": 9320,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -1364,8 +1412,8 @@
         },
         {
           "stage": "mt",
-          "at": 379901.343,
-          "pid": 12232,
+          "at": 134685.39,
+          "pid": 9320,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -1387,8 +1435,8 @@
         "audio 0 reaches English and Chinese students",
         "hold mt operation for audio 1",
         "expire operation deadline",
+        "translate audio 1 for the other language",
         "next request starts replacement; its warmup blocks",
-        "feed audio 2",
         "release slow startup after request deadline window",
         "feed audio 3 and 4 and observe both student languages"
       ],
@@ -1400,8 +1448,12 @@
           "zh:授業の発話0です。"
         ]
       },
-      "startup_pid": 18668,
-      "startup_alive_after_audio_2": true,
+      "startup_pid": 14464,
+      "startup_alive_while_held": true,
+      "before_retry": [
+        "repreparing",
+        "ready"
+      ],
       "expected": {
         "en": [
           "en:授業の発話3です。",
@@ -1430,55 +1482,79 @@
       "inputs": 4,
       "asr_calls": 4,
       "mt_calls": 8,
+      "after_recovery": [
+        "repreparing",
+        "ready"
+      ],
       "pipeline_stop_returned": true,
       "child_pids": [
-        18668,
-        28500,
-        32928
+        5772,
+        14464,
+        31136
       ],
       "all_children_reaped": true,
       "requests": [
         {
           "stage": "asr",
-          "at": 379902.671,
-          "pid": 28500,
+          "at": 134688.421,
+          "pid": 5772,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379902.671,
-          "pid": 28500,
+          "at": 134688.421,
+          "pid": 5772,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379902.687,
-          "pid": 32928,
+          "at": 134688.453,
+          "pid": 31136,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379902.687,
-          "pid": 32928,
+          "at": 134688.453,
+          "pid": 31136,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379902.828,
-          "pid": 28500,
+          "at": 134688.89,
+          "pid": 5772,
           "method": "transcribe",
           "arguments": [
             0
           ]
         },
         {
+          "stage": "mt",
+          "at": 134688.89,
+          "pid": 31136,
+          "method": "translate",
+          "arguments": [
+            "授業の発話0です。",
+            "en"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134688.89,
+          "pid": 31136,
+          "method": "translate",
+          "arguments": [
+            "授業の発話0です。",
+            "zh"
+          ]
+        },
+        {
           "stage": "asr",
-          "at": 379902.828,
-          "pid": 28500,
+          "at": 134688.906,
+          "pid": 5772,
           "method": "transcribe",
           "arguments": [
             1
@@ -1486,28 +1562,8 @@
         },
         {
           "stage": "mt",
-          "at": 379902.828,
-          "pid": 32928,
-          "method": "translate",
-          "arguments": [
-            "授業の発話0です。",
-            "en"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379902.828,
-          "pid": 32928,
-          "method": "translate",
-          "arguments": [
-            "授業の発話0です。",
-            "zh"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379902.828,
-          "pid": 32928,
+          "at": 134688.906,
+          "pid": 31136,
           "method": "translate",
           "arguments": [
             "授業の発話1です。",
@@ -1516,32 +1572,22 @@
         },
         {
           "stage": "mt",
-          "at": 379904.093,
-          "pid": 18668,
+          "at": 134690.437,
+          "pid": 14464,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379904.093,
-          "pid": 18668,
+          "at": 134690.437,
+          "pid": 14464,
           "method": "warmup",
           "arguments": []
         },
         {
-          "stage": "mt",
-          "at": 379905.328,
-          "pid": 18668,
-          "method": "translate",
-          "arguments": [
-            "授業の発話1です。",
-            "zh"
-          ]
-        },
-        {
           "stage": "asr",
-          "at": 379905.343,
-          "pid": 28500,
+          "at": 134691.687,
+          "pid": 5772,
           "method": "transcribe",
           "arguments": [
             3
@@ -1549,8 +1595,8 @@
         },
         {
           "stage": "asr",
-          "at": 379905.343,
-          "pid": 28500,
+          "at": 134691.687,
+          "pid": 5772,
           "method": "transcribe",
           "arguments": [
             4
@@ -1558,8 +1604,18 @@
         },
         {
           "stage": "mt",
-          "at": 379905.343,
-          "pid": 18668,
+          "at": 134691.687,
+          "pid": 14464,
+          "method": "translate",
+          "arguments": [
+            "授業の発話1です。",
+            "zh"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134691.687,
+          "pid": 14464,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -1568,8 +1624,8 @@
         },
         {
           "stage": "mt",
-          "at": 379905.343,
-          "pid": 18668,
+          "at": 134691.687,
+          "pid": 14464,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -1578,8 +1634,8 @@
         },
         {
           "stage": "mt",
-          "at": 379905.343,
-          "pid": 18668,
+          "at": 134691.703,
+          "pid": 14464,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -1588,8 +1644,8 @@
         },
         {
           "stage": "mt",
-          "at": 379905.343,
-          "pid": 18668,
+          "at": 134691.703,
+          "pid": 14464,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -1611,8 +1667,8 @@
         "audio 0 reaches English and Chinese students",
         "hold mt operation for audio 1",
         "expire operation deadline",
+        "translate audio 1 for the other language",
         "next request starts replacement; its warmup blocks",
-        "feed audio 2",
         "wait for startup deadline and child reaping without new requests",
         "feed audio 3 and 4 and observe both student languages"
       ],
@@ -1624,9 +1680,12 @@
           "zh:授業の発話0です。"
         ]
       },
-      "startup_pid": 31252,
-      "startup_alive_after_audio_2": true,
+      "startup_pid": 10616,
+      "startup_alive_while_held": true,
       "reaped_without_new_requests": true,
+      "before_retry": [
+        "repreparing"
+      ],
       "expected": {
         "en": [
           "en:授業の発話3です。",
@@ -1655,66 +1714,60 @@
       "inputs": 4,
       "asr_calls": 4,
       "mt_calls": 8,
+      "after_recovery": [
+        "repreparing",
+        "ready"
+      ],
       "pipeline_stop_returned": true,
       "child_pids": [
-        2448,
-        13964,
-        18544,
-        31252
+        2432,
+        10616,
+        18852,
+        32884
       ],
       "all_children_reaped": true,
       "requests": [
         {
           "stage": "asr",
-          "at": 379906.64,
-          "pid": 2448,
+          "at": 134694.656,
+          "pid": 2432,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379906.64,
-          "pid": 2448,
+          "at": 134694.656,
+          "pid": 2432,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379906.656,
-          "pid": 13964,
+          "at": 134694.671,
+          "pid": 18852,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379906.656,
-          "pid": 13964,
+          "at": 134694.671,
+          "pid": 18852,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379906.781,
-          "pid": 2448,
+          "at": 134695.203,
+          "pid": 2432,
           "method": "transcribe",
           "arguments": [
             0
           ]
         },
         {
-          "stage": "mt",
-          "at": 379906.781,
-          "pid": 13964,
-          "method": "translate",
-          "arguments": [
-            "授業の発話0です。",
-            "en"
-          ]
-        },
-        {
           "stage": "asr",
-          "at": 379906.796,
-          "pid": 2448,
+          "at": 134695.203,
+          "pid": 2432,
           "method": "transcribe",
           "arguments": [
             1
@@ -1722,8 +1775,18 @@
         },
         {
           "stage": "mt",
-          "at": 379906.796,
-          "pid": 13964,
+          "at": 134695.203,
+          "pid": 18852,
+          "method": "translate",
+          "arguments": [
+            "授業の発話0です。",
+            "en"
+          ]
+        },
+        {
+          "stage": "mt",
+          "at": 134695.203,
+          "pid": 18852,
           "method": "translate",
           "arguments": [
             "授業の発話0です。",
@@ -1732,8 +1795,8 @@
         },
         {
           "stage": "mt",
-          "at": 379906.796,
-          "pid": 13964,
+          "at": 134695.218,
+          "pid": 18852,
           "method": "translate",
           "arguments": [
             "授業の発話1です。",
@@ -1742,22 +1805,22 @@
         },
         {
           "stage": "mt",
-          "at": 379908.125,
-          "pid": 31252,
+          "at": 134696.828,
+          "pid": 10616,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379908.125,
-          "pid": 31252,
+          "at": 134696.828,
+          "pid": 10616,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "asr",
-          "at": 379912.828,
-          "pid": 2448,
+          "at": 134701.218,
+          "pid": 2432,
           "method": "transcribe",
           "arguments": [
             3
@@ -1765,29 +1828,29 @@
         },
         {
           "stage": "mt",
-          "at": 379913.093,
-          "pid": 18544,
+          "at": 134701.984,
+          "pid": 32884,
           "method": "factory",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379913.093,
-          "pid": 18544,
+          "at": 134701.984,
+          "pid": 32884,
           "method": "warmup",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379913.093,
-          "pid": 18544,
+          "at": 134701.984,
+          "pid": 32884,
           "method": "slow_recovery",
           "arguments": []
         },
         {
           "stage": "mt",
-          "at": 379914.093,
-          "pid": 18544,
+          "at": 134702.984,
+          "pid": 32884,
           "method": "translate",
           "arguments": [
             "授業の発話3です。",
@@ -1795,9 +1858,19 @@
           ]
         },
         {
+          "stage": "mt",
+          "at": 134702.984,
+          "pid": 32884,
+          "method": "translate",
+          "arguments": [
+            "授業の発話3です。",
+            "en"
+          ]
+        },
+        {
           "stage": "asr",
-          "at": 379914.109,
-          "pid": 2448,
+          "at": 134703.0,
+          "pid": 2432,
           "method": "transcribe",
           "arguments": [
             4
@@ -1805,18 +1878,8 @@
         },
         {
           "stage": "mt",
-          "at": 379914.109,
-          "pid": 18544,
-          "method": "translate",
-          "arguments": [
-            "授業の発話3です。",
-            "en"
-          ]
-        },
-        {
-          "stage": "mt",
-          "at": 379914.109,
-          "pid": 18544,
+          "at": 134703.0,
+          "pid": 32884,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -1825,8 +1888,8 @@
         },
         {
           "stage": "mt",
-          "at": 379914.109,
-          "pid": 18544,
+          "at": 134703.0,
+          "pid": 32884,
           "method": "translate",
           "arguments": [
             "授業の発話4です。",
@@ -1834,11 +1897,26 @@
           ]
         }
       ],
-      "recovery_pid": 18544,
+      "recovery_pid": 32884,
       "status": "PASS"
     }
   ],
   "mutations": [
+    {
+      "name": "charge_explicit_startup_to_request",
+      "detected": true,
+      "restored": "PASS",
+      "violation": {
+        "property": "first_request_budget",
+        "expected": "en:first",
+        "actual": "InferenceTimedOut",
+        "trace": [
+          "explicit warmup held at factory",
+          "submit first translation",
+          "hold beyond request budget"
+        ]
+      }
+    },
     {
       "name": "cancel_shared_startup",
       "detected": true,
@@ -1910,8 +1988,8 @@
               "audio 0 reaches English and Chinese students",
               "hold asr operation for audio 1",
               "expire operation deadline",
-              "next request starts replacement; its factory blocks",
               "feed audio 2",
+              "next request starts replacement; its factory blocks",
               "wait for startup deadline and child reaping without new requests"
             ]
           }
@@ -1934,8 +2012,8 @@
               "audio 0 reaches English and Chinese students",
               "hold asr operation for audio 1",
               "expire operation deadline",
-              "next request starts replacement; its warmup blocks",
               "feed audio 2",
+              "next request starts replacement; its warmup blocks",
               "wait for startup deadline and child reaping without new requests"
             ]
           }
@@ -1958,8 +2036,8 @@
               "audio 0 reaches English and Chinese students",
               "hold mt operation for audio 1",
               "expire operation deadline",
+              "translate audio 1 for the other language",
               "next request starts replacement; its factory blocks",
-              "feed audio 2",
               "wait for startup deadline and child reaping without new requests"
             ]
           }
@@ -1982,8 +2060,8 @@
               "audio 0 reaches English and Chinese students",
               "hold mt operation for audio 1",
               "expire operation deadline",
+              "translate audio 1 for the other language",
               "next request starts replacement; its warmup blocks",
-              "feed audio 2",
               "wait for startup deadline and child reaping without new requests"
             ]
           }
@@ -2025,8 +2103,8 @@
               "audio 0 reaches English and Chinese students",
               "hold asr operation for audio 1",
               "expire operation deadline",
-              "next request starts replacement; its warmup blocks",
               "feed audio 2",
+              "next request starts replacement; its warmup blocks",
               "wait for startup deadline and child reaping without new requests",
               "feed audio 3 and 4 and observe both student languages"
             ]
@@ -2063,10 +2141,67 @@
               "audio 0 reaches English and Chinese students",
               "hold mt operation for audio 1",
               "expire operation deadline",
+              "translate audio 1 for the other language",
               "next request starts replacement; its warmup blocks",
-              "feed audio 2",
               "wait for startup deadline and child reaping without new requests",
               "feed audio 3 and 4 and observe both student languages"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "ready_after_failure",
+      "detected": true,
+      "restored": "PASS",
+      "cases": [
+        {
+          "kind": "asr",
+          "phase": "warmup",
+          "detected": true,
+          "restored": "PASS",
+          "violation": {
+            "property": "recovery_readiness",
+            "expected": [
+              "repreparing"
+            ],
+            "actual": [
+              "repreparing",
+              "ready"
+            ],
+            "trace": [
+              "warm up both models",
+              "audio 0 reaches English and Chinese students",
+              "hold asr operation for audio 1",
+              "expire operation deadline",
+              "feed audio 2",
+              "next request starts replacement; its warmup blocks",
+              "wait for startup deadline and child reaping without new requests"
+            ]
+          }
+        },
+        {
+          "kind": "mt",
+          "phase": "warmup",
+          "detected": true,
+          "restored": "PASS",
+          "violation": {
+            "property": "recovery_readiness",
+            "expected": [
+              "repreparing"
+            ],
+            "actual": [
+              "repreparing",
+              "ready"
+            ],
+            "trace": [
+              "warm up both models",
+              "audio 0 reaches English and Chinese students",
+              "hold mt operation for audio 1",
+              "expire operation deadline",
+              "translate audio 1 for the other language",
+              "next request starts replacement; its warmup blocks",
+              "wait for startup deadline and child reaping without new requests"
             ]
           }
         }

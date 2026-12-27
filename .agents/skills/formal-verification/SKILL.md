@@ -5,7 +5,7 @@ description: LinguaBridge の変更に対応する有界検証を選び、反例
 
 # 変更に対応する検証を選ぶ
 
-製品の同期点は `5cb0687de6eb0a9641beed2e7a16e6f486628bdb`。[検査別の範囲と破壊例](maintenance-5cb0687.md) と各基準 JSON に結果を記録した。
+製品の同期点は `91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8`。[検査別の範囲と破壊例](maintenance-91dd1bb.md) と各基準 JSON に結果を記録した。
 
 リポジトリ直下で Python 3.12 の開発環境を使う。確認した版は Python 3.12.10、Node.js 24.22.3、Playwright 1.64.1。ブラウザー検査は Microsoft Edge を使う。
 
@@ -24,14 +24,16 @@ description: LinguaBridge の変更に対応する有界検証を選び、反例
 .venv/Scripts/python.exe -m pytest -q tests/unit/test_inference_process.py tests/integration/test_serving.py
 ```
 
-- [推論起動](../../../scripts/formal/inference_startup.py) は暗黙の起動待ち60列、明示した初回準備2列、実プロセスの復旧8条件を確認する。[子プロセスの再準備](../../../server/inference_process.py) 中と明示した初回 warmup 中は先頭要求の実行時間を保ち、暗黙の初回起動や通常の待ち行列には同じ猶予を設けない。準備を0.45秒保留した後も0.3秒の要求が通り、実行中の停止には期限が効くことを調べる。復旧では要求1秒・準備5秒で発話3・4の英中字幕を照合する。6種類の破壊のうち `charge_explicit_startup_to_request` は先頭訳、`charge_recovery_to_request` は発話3の欠落を検出し、復元後は通ることを確認する。[旧同期点の実測](../../../scripts/formal/inference_startup_baseline.json) と現在の検査範囲を区別する。
+- [推論起動](../../../scripts/formal/inference_startup.py) は暗黙の起動待ち60列、明示した初回準備2列、実プロセスの復旧8条件を確認する。[子プロセスの再準備](../../../server/inference_process.py) 中と明示した初回 warmup 中は先頭要求の実行時間を保ち、暗黙の初回起動や通常の待ち行列には同じ猶予を設けない。準備を0.45秒保留した後も0.3秒の要求が通り、実行中の停止には期限が効くことを調べる。復旧では要求1秒・準備5秒で発話3・4の英中字幕を照合する。先生の通知は再準備失敗後も `repreparing` を保ち、成功後にだけ `ready` に戻る。[基準結果](../../../scripts/formal/inference_startup_baseline.json) で先頭訳の欠落と復旧の誤通知を含む7種類の破壊と復元を確認する。
 - [先生再参加](../../../scripts/formal/teacher_page_rejoin_baseline.json) は10条件、4破壊と復元を確認する。切断と停止が重なる順序は上の `test_shutdown_preserves_peer_close_and_closes_open_websocket` が固定する。切断中の接続は1000を保ち、別の接続は1012で閉じる。再読み込みは実モデルでも `teacher_page_rejoin.py --real --case reload live running` と `reload paused running` を試す。
 
 ## 先生の送信待ちと授業終了時の記録
 
 `scripts/formal/run.py --name client-delivery lesson-recording --run` で実行する。送信容量2〜4の全ての任意通知の並びで、最古の任意通知だけを間引き、確定通知を順に送ることを調べる。必須通知だけで溢れた場合は1013で切断する。
 
-記録の `--suite ending` は英中各方向で、言語切替・再参加・混雑・終了・停止の順を変える34条件を調べる。記録待ちは通常0.05秒、切替を戻した後の別生徒の復元と確定書き込み中の1～2回の再参加は0.2秒。同じ言語に切り替えた生徒2人がともに再参加し、片方だけが変更を取り消す場合にも、他方が受信した訳を照合する。1人だけが切り替えた場合は別の閲覧者と再送が重なる順、2人とも切り替えた場合は最初の取消後にもう1人が再参加する順も含める。匿名の接続で同じ発話・言語を要求したときは本人の識別を仮定しない。訳の完了と書き込みの順を入れ替えて、受信した字幕を JSONL と Markdown に照合し、次時限の開始も確認する。テスト用の推論完了を制御するため、実機のファイルシステムや長時間の負荷は別途検査する。破壊検査は一時コピーで行い、同じ検査を復元後に再実行する。
+記録の `--suite ending` は英中各方向で、言語切替・再参加・混雑・終了・停止の順を変える38条件を調べる。記録待ちは通常0.05秒、確定書き込みと再参加が重なる場合などは0.2秒。同じ言語に切り替えた生徒2人がともに再参加し、片方だけが変更を取り消す場合にも、他方が受信した訳を照合する。匿名の接続で同じ発話・言語を要求したときは本人の識別を仮定しない。終了前に受け付けた切替訳は配信後の JSONL と Markdown に残す。確定書き込み中に初めて要求した閲覧用の訳は配信しても記録に加えない。次時限の開始も確認する。
+
+`--suite append` は英中の追記順を変え、UTF-8の途中で途切れた末尾から直接確定する場合と、次の追記が失敗してさらに後の追記で回復する場合を調べる。確定前の行順と確定後の集約結果を照合する。実機のファイルシステムや長時間の負荷は別途検査する。
 
 ## 音声と字幕の境界
 
@@ -39,7 +41,23 @@ description: LinguaBridge の変更に対応する有界検証を選び、反例
 .venv/Scripts/python.exe scripts/formal/run.py --name vad-segmentation turn-assembly teacher-lifecycle client-delivery --run
 ```
 
-発話の開始と継続の判定を分け、強制分割後に残る音声も数える。先生の交代は旧接続の終了を保留したまま新しい先生が操作できるかを調べる。字幕は送信した JSON と描画後のカードの両方を調べる。受信済みでも画面の更新は次のフレームまで遅れ得る。
+発話の開始と継続の判定を分け、強制分割後に残る音声も数える。早期分割では前半の発話終端から後半の音声を待った時間も照合する。先生の交代は旧接続の終了を保留したまま新しい先生が操作できるか、音声確定中に交代した先生に確定後の状態が届くかを調べる。
+
+```powershell
+.venv/Scripts/python.exe scripts/formal/run.py --name microphone-sample-rates teacher-audio hymt-translation school-access --run
+node --test tests/audio_worklet.cjs tests/teacher_audio_controls.cjs tests/issue_271_student_ui.cjs
+```
+
+マイクは逆相、独立音、強弱の異なる二声の入力順を対照する。混雑時は終了と一時停止を分けて送信順を照合する。Hy-MT2 は生成を制御して英中の字幕と再送を照合する。中国語の解答欄では通常の生成が同じ訳を返しても原文の語順を区別する。参加案内では転送ヘッダーを変えても公開先の生徒用 URL を返すか調べる。
+
+字幕は送信した JSON と描画後のカードの両方を調べる。次の描画を待ち、最新90件から先頭まで50件ずつ戻る。下端へスクロールして最新まで進み、各区間の本文、番号、言語、未訳表示を照合する。末端で残りが50件未満なら移動幅を縮める。
+
+```powershell
+.venv/Scripts/python.exe scripts/formal/lesson_liveness.py --mutation-check --screens .audit/screens.json --json .audit/lesson.json
+.venv/Scripts/python.exe scripts/formal/lesson_liveness_view.py .audit/screens.json --mutation-check
+.venv/Scripts/python.exe scripts/formal/lesson_liveness_real.py --screens .audit/real-screens.json --json .audit/real-lesson.json
+.venv/Scripts/python.exe scripts/formal/lesson_liveness_view.py .audit/real-screens.json --mutation-check
+```
 
 実モデルを使う追加検査はリポジトリ直下から `.venv/Scripts/python.exe scripts/formal/<ファイル名>` で実行する。ローカルのモデルと日本語音声の fixture が必要。英中の実翻訳が必要な検査では、日本語原文への代替表示を翻訳成功に数えない。
 

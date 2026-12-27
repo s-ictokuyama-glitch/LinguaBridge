@@ -1,6 +1,7 @@
 {
   "counts": {
-    "append": 2,
+    "ending": 38,
+    "append": 4,
     "commands": 1555,
     "pending": 8,
     "injected_drain_timeouts": 10,
@@ -10,24 +11,104 @@
   "violations": [],
   "mutations": [
     {
+      "mutation": "keep_cancelled_switch",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "forget_overlapping_replay",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "merge_interrupted_switches",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "accept_stale_snapshot",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "ignore_rejoin_at_publication",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "forget_rejoin_during_save",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "forget_switch_on_rejoin",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "forget_active_replay",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "forget_busy_switch",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "skip_recorded_switch",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "skip_shutdown_rewrite",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
       "mutation": "lose_late_translation",
-      "detected": true
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "merge_fragment_with_retry",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "forget_failed_append",
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "record_view_only_translation",
+      "detected": true,
+      "restored": "PASS"
     },
     {
       "mutation": "remove_recorder_rotation",
-      "detected": true
+      "detected": true,
+      "restored": "PASS"
     },
     {
       "mutation": "skip_save_before_rotation",
-      "detected": true
+      "detected": true,
+      "restored": "PASS"
     },
     {
       "mutation": "seal_provisional_recording",
-      "detected": true
+      "detected": true,
+      "restored": "PASS"
+    },
+    {
+      "mutation": "skip_late_append",
+      "detected": true,
+      "restored": "PASS"
     },
     {
       "mutation": "skip_publication_rollback",
-      "detected": true
+      "detected": true,
+      "restored": "PASS"
     }
   ],
   "scope": {
@@ -35,8 +116,10 @@
     "source_root": ".",
     "python": "3.12.10",
     "pending_asr_timeout_s": 90,
-    "drain_timeout_s": 30
+    "drain_timeout_s": 30,
+    "ending_recording_wait_s": 0.05,
+    "publication_switch_wait_s": 0.2
   },
   "status": "PASS",
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 }

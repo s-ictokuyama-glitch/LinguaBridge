@@ -1,9 +1,12 @@
 {
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
   "status": "PASS",
   "scenarios": 133340,
   "inputs_at_or_above_limit": 4032,
   "hysteresis_cases": 1024,
+  "continuation_cases": 48,
+  "interrupted_silence_cases": 120,
+  "split_resume_cases": 2850,
   "mutations": [
     {
       "name": "ignore_continuation",
@@ -13,6 +16,7 @@
       ],
       "cuts": [],
       "detected": true,
+      "restored_status": "PASS",
       "violation": {
         "property": "hysteresis",
         "probabilities": [
@@ -30,10 +34,501 @@
       }
     },
     {
+      "name": "reset_after_force",
+      "frames": [
+        0.4,
+        2
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "weak_continuation",
+        "probability": 0.4,
+        "length": 2,
+        "expected": [
+          16384,
+          1024
+        ],
+        "actual": [
+          16384
+        ]
+      }
+    },
+    {
+      "name": "restart_silence",
+      "frames": [
+        8,
+        1,
+        0.4
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "interrupted_silence",
+        "gap": 8,
+        "length": 1,
+        "probability": 0.4,
+        "expected": [
+          [
+            512,
+            96,
+            544
+          ]
+        ],
+        "actual": []
+      }
+    },
+    {
+      "name": "carry_only_silence",
+      "frames": [
+        "gap_across_cut",
+        "",
+        240
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "split_resume",
+        "boundary": "gap_across_cut",
+        "tail": "",
+        "pre_roll": 240,
+        "limit": 1,
+        "expected": [
+          [
+            true,
+            15872,
+            800
+          ]
+        ],
+        "actual": [
+          [
+            true,
+            14848,
+            800
+          ],
+          [
+            false,
+            1024,
+            960
+          ]
+        ]
+      }
+    },
+    {
+      "name": "carry_after_voiced_cut",
+      "frames": [
+        "gap_after_voiced_cut",
+        "",
+        0
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "split_resume",
+        "boundary": "gap_after_voiced_cut",
+        "tail": "",
+        "pre_roll": 0,
+        "limit": 1,
+        "expected": [
+          [
+            true,
+            16384,
+            800
+          ]
+        ],
+        "actual": [
+          [
+            true,
+            12800,
+            800
+          ],
+          [
+            false,
+            3584,
+            800
+          ]
+        ]
+      }
+    },
+    {
+      "name": "forget_natural_dip",
+      "frames": [
+        "natural",
+        "www",
+        240
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "split_resume",
+        "boundary": "natural",
+        "tail": "www",
+        "pre_roll": 240,
+        "limit": 1,
+        "expected": [
+          [
+            false,
+            2560,
+            96
+          ],
+          [
+            false,
+            1536,
+            768
+          ]
+        ],
+        "actual": [
+          [
+            false,
+            2560,
+            96
+          ]
+        ]
+      }
+    },
+    {
+      "name": "forget_dip_at_limit",
+      "frames": [
+        "gap_at_limit",
+        "hhwww",
+        240
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "split_resume",
+        "boundary": "gap_at_limit",
+        "tail": "hhwww",
+        "pre_roll": 240,
+        "limit": 1,
+        "expected": [
+          [
+            true,
+            15872,
+            992
+          ],
+          [
+            false,
+            2560,
+            1184
+          ]
+        ],
+        "actual": [
+          [
+            true,
+            15872,
+            992
+          ]
+        ]
+      }
+    },
+    {
+      "name": "forget_dip_after_limit",
+      "frames": [
+        "gap_after_limit",
+        "www",
+        240
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "split_resume",
+        "boundary": "gap_after_limit",
+        "tail": "www",
+        "pre_roll": 240,
+        "limit": 1,
+        "expected": [
+          [
+            true,
+            16384,
+            1024
+          ],
+          [
+            false,
+            1536,
+            1152
+          ]
+        ],
+        "actual": [
+          [
+            true,
+            16384,
+            1024
+          ]
+        ]
+      }
+    },
+    {
+      "name": "drop_first_syllable",
+      "frames": [
+        "natural",
+        "hhsshhsshh",
+        0
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "split_resume",
+        "boundary": "natural",
+        "tail": "hhsshhsshh",
+        "pre_roll": 0,
+        "limit": 1,
+        "expected": [
+          [
+            false,
+            2560,
+            96
+          ],
+          [
+            false,
+            3072,
+            992
+          ]
+        ],
+        "actual": [
+          [
+            false,
+            2560,
+            96
+          ],
+          [
+            false,
+            2048,
+            992
+          ]
+        ]
+      }
+    },
+    {
+      "name": "forget_short_speech",
+      "frames": [
+        "gap_at_limit",
+        "hhsshhsshh",
+        240
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "split_resume",
+        "boundary": "gap_at_limit",
+        "tail": "hhsshhsshh",
+        "pre_roll": 240,
+        "limit": 1,
+        "expected": [
+          [
+            true,
+            15872,
+            992
+          ],
+          [
+            false,
+            3072,
+            1344
+          ]
+        ],
+        "actual": [
+          [
+            true,
+            15872,
+            992
+          ]
+        ]
+      }
+    },
+    {
+      "name": "combine_silent_runs",
+      "frames": [
+        "gap_15_at_limit",
+        "hhswww",
+        0,
+        2
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "split_resume",
+        "boundary": "gap_15_at_limit",
+        "tail": "hhswww",
+        "pre_roll": 0,
+        "limit": 2,
+        "expected": [
+          [
+            true,
+            31744,
+            1536
+          ],
+          [
+            false,
+            2560,
+            2208
+          ]
+        ],
+        "actual": [
+          [
+            true,
+            31744,
+            1536
+          ]
+        ]
+      }
+    },
+    {
+      "name": "keep_expired_onset",
+      "frames": [
+        "gap_at_limit",
+        "hhsssssssssssssssshh",
+        0
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "split_resume",
+        "boundary": "gap_at_limit",
+        "tail": "hhsssssssssssssssshh",
+        "pre_roll": 0,
+        "limit": 1,
+        "expected": [
+          [
+            true,
+            15872,
+            992
+          ]
+        ],
+        "actual": [
+          [
+            true,
+            15872,
+            992
+          ],
+          [
+            true,
+            512,
+            1600
+          ],
+          [
+            false,
+            1024,
+            1664
+          ]
+        ]
+      }
+    },
+    {
+      "name": "open_on_noise",
+      "frames": [
+        "gap_at_limit",
+        "hshsh",
+        240
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "split_resume",
+        "boundary": "gap_at_limit",
+        "tail": "hshsh",
+        "pre_roll": 240,
+        "limit": 1,
+        "expected": [
+          [
+            true,
+            15872,
+            992
+          ]
+        ],
+        "actual": [
+          [
+            true,
+            15872,
+            992
+          ],
+          [
+            false,
+            1536,
+            1184
+          ]
+        ]
+      }
+    },
+    {
+      "name": "move_weak_tail",
+      "frames": [
+        15,
+        1,
+        0.4
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "interrupted_silence",
+        "gap": 15,
+        "length": 1,
+        "probability": 0.4,
+        "expected": [
+          [
+            512,
+            96,
+            544
+          ]
+        ],
+        "actual": [
+          [
+            0,
+            96,
+            544
+          ]
+        ]
+      }
+    },
+    {
+      "name": "lose_end_time",
+      "frames": [
+        1,
+        2,
+        0.4
+      ],
+      "cuts": [],
+      "detected": true,
+      "restored_status": "PASS",
+      "violation": {
+        "property": "interrupted_silence",
+        "gap": 1,
+        "length": 2,
+        "probability": 0.4,
+        "expected": [
+          [
+            1024,
+            192,
+            480
+          ]
+        ],
+        "actual": [
+          [
+            1024,
+            96,
+            576
+          ]
+        ]
+      }
+    },
+    {
       "name": "keep_all_silence",
       "frames": "vsssv",
       "cuts": [],
       "detected": true,
+      "restored_status": "PASS",
       "violation": {
         "property": "silence_handoff",
         "expected": [
@@ -53,6 +548,7 @@
       "frames": "vsssv",
       "cuts": [],
       "detected": true,
+      "restored_status": "PASS",
       "violation": {
         "property": "pcm_partition",
         "segment": 2,
@@ -77,6 +573,7 @@
       "frames": "vvsvv",
       "cuts": [],
       "detected": true,
+      "restored_status": "PASS",
       "violation": {
         "property": "pcm_partition",
         "segment": 2,
@@ -101,6 +598,7 @@
       "frames": "vvsvv",
       "cuts": [],
       "detected": true,
+      "restored_status": "PASS",
       "violation": {
         "property": "pcm_partition",
         "segment": 2,
@@ -133,6 +631,7 @@
         1
       ],
       "detected": true,
+      "restored_status": "PASS",
       "violation": {
         "property": "pcm_partition",
         "segment": 1,
@@ -157,6 +656,7 @@
       "frames": "vvvqsv",
       "cuts": [],
       "detected": true,
+      "restored_status": "PASS",
       "violation": {
         "property": "pcm_partition",
         "segment": 2,
@@ -181,6 +681,7 @@
       "frames": "vvvvv",
       "cuts": [],
       "detected": true,
+      "restored_status": "PASS",
       "violation": {
         "property": "segment_size",
         "segment": 1,
@@ -198,6 +699,7 @@
       "frames": "v",
       "cuts": [],
       "detected": true,
+      "restored_status": "PASS",
       "violation": {
         "property": "pcm_partition",
         "expected": [

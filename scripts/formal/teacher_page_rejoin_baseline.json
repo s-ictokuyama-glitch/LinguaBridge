@@ -16,7 +16,7 @@
         "track": "live",
         "startEnabled": false,
         "voiced": 5,
-        "packets": 23
+        "packets": 24
       },
       "phases": [
         {
@@ -153,7 +153,7 @@
           }
         },
         {
-          "packets": 21,
+          "packets": 20,
           "voiced": 5,
           "cards": {
             "en": [
@@ -416,7 +416,7 @@
       },
       "phases": [
         {
-          "packets": 20,
+          "packets": 21,
           "voiced": 5,
           "cards": {
             "en": [
@@ -450,7 +450,7 @@
           }
         },
         {
-          "packets": 21,
+          "packets": 20,
           "voiced": 5,
           "cards": {
             "en": [
@@ -511,7 +511,7 @@
         "track": "ended",
         "startEnabled": true,
         "voiced": 5,
-        "packets": 23
+        "packets": 24
       },
       "phases": [
         {
@@ -846,7 +846,7 @@
           }
         },
         {
-          "packets": 20,
+          "packets": 21,
           "voiced": 5,
           "cards": {
             "en": [
@@ -911,7 +911,7 @@
       },
       "phases": [
         {
-          "packets": 21,
+          "packets": 20,
           "voiced": 5,
           "cards": {
             "en": [
@@ -994,8 +994,8 @@
       "violations": []
     }
   ],
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
-  "browser": "159.0.4402.72",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
+  "browser": "159.0.4402.78",
   "playwright": "1.64.1",
   "real_models": false,
   "mutations": [

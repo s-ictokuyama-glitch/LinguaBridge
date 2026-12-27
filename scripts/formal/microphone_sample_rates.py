@@ -141,6 +141,8 @@ def mutation_check(directory):
          "    this.linkChannels(inverted, b, -1, channels.length);", "", "pcm_sample"),
         (48000, "ignore_channel_gain", "const gain = norms[c] / norms[j];",
          "const gain = 1;", "pcm_sample"),
+        (48000, "omit_blend_gain", "const gain = this.blend[index] || 1;",
+         "const gain = 1;", "quiet_voice_energy"),
         (16000, "miss_shared_signal", "const history = this.correlations;",
          "const history = this.correlations; history.fill(0); this.lostFrames.fill(0);", "pcm_sample"),
         (48000, "miss_overlapping_pairs", "if (Math.abs(correlation) > 0.9) {",

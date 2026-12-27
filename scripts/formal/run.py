@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 
 
 @dataclass(frozen=True)
@@ -68,6 +68,7 @@ CHECKS: tuple[FormalCheck, ...] = (
         name="caption-recovery",
         script="scripts/formal/caption_recovery.py",
         targets=(
+            "server/ws_protocol.py",
             "server/caption_delivery.py",
             "server/pipeline.py",
             "server/lesson.py",
@@ -288,6 +289,8 @@ CHECKS: tuple[FormalCheck, ...] = (
         targets=(
             "scripts/formal/school_access_mutations.py",
             "scripts/formal/isolated_publication.py",
+            "scripts/make_cert.py",
+            "server/recording_windows.py",
             "server/config.py",
             "server/network.py",
             "server/publication.py",
@@ -409,6 +412,7 @@ CHECKS: tuple[FormalCheck, ...] = (
         script="scripts/formal/teacher_recording_retry.py",
         targets=(
             "scripts/formal/teacher_recording_retry.cjs",
+            "server/caption_delivery.py",
             "web/teacher.js",
             "server/connection.py",
             "server/lesson.py",

@@ -28,7 +28,7 @@
             "end_disabled": true,
             "end_confirm_hidden": true,
             "start_disabled": false,
-            "warning": "マイク取得済み。",
+            "warning": "マイクを停止しました。",
             "recording_warning": "サーバーからの警告: 授業記録を保存できませんでした。保存先を確認し、もう一度「終了」を押してください。",
             "recording_warning_hidden": false,
             "page_state": "ended",
@@ -49,11 +49,10 @@
             "start",
             "confirmed_turn",
             "click_end",
-            "warning",
             "retry"
           ],
           "expected": {
-            "warning": "サーバーからの警告: 別の警告",
+            "warning": "マイクを停止しました。",
             "recording_warning": "",
             "recording_warning_hidden": true
           },
@@ -62,7 +61,7 @@
             "recording_warning": "",
             "recording_warning_hidden": true
           },
-          "candidate_count": 4
+          "candidate_count": 13
         }
       },
       {
@@ -86,7 +85,7 @@
             "end_disabled": true,
             "end_confirm_hidden": true,
             "start_disabled": false,
-            "warning": "マイク取得済み。",
+            "warning": "マイクを停止しました。",
             "recording_warning": "",
             "recording_warning_hidden": true,
             "page_state": "ended",
@@ -116,7 +115,7 @@
             "end_disabled": true,
             "end_confirm_hidden": true,
             "start_disabled": false,
-            "warning": "マイク取得済み。",
+            "warning": "マイクを停止しました。",
             "recording_warning": "",
             "recording_warning_hidden": true,
             "page_state": "ended",
@@ -285,7 +284,7 @@
             "end_disabled": false,
             "end_confirm_hidden": true,
             "start_disabled": false,
-            "warning": "マイク取得済み。",
+            "warning": "マイクを停止しました。",
             "recording_warning": "",
             "recording_warning_hidden": true,
             "page_state": "ended",
@@ -309,8 +308,41 @@
             "attempt_start_while_save_fails",
             "repair_disk_then_click_end"
           ],
-          "expected": "<temp>\\teacher-recording-retry-l4b13609\\tmpv6j_yk8s\\2026-11-14_0900",
-          "actual": "<temp>\\teacher-recording-retry-l4b13609\\tmpv6j_yk8s\\2026-11-14_0900_1",
+          "expected": "<temp>\\teacher-recording-retry-3_wq8zlr\\tmpwwk8somt\\2026-11-14_0900",
+          "actual": "<temp>\\teacher-recording-retry-3_wq8zlr\\tmpwwk8somt\\2026-11-14_0900_1",
+          "candidate_count": 1
+        }
+      },
+      {
+        "mutation": "reuse_occupied_directory",
+        "property": "recording_ownership",
+        "exit_code": 1,
+        "detected": true,
+        "counterexample": {
+          "property": "recording_ownership",
+          "trace": [
+            "failure=before_write",
+            "start",
+            "confirmed_turn",
+            "click_end",
+            "attempt_start_while_save_fails",
+            "repair_disk_then_click_end",
+            "repeat_end_after_success",
+            "start_next_lesson"
+          ],
+          "expected": [
+            [
+              "first-lesson"
+            ],
+            [
+              "second-lesson"
+            ]
+          ],
+          "actual": [
+            [
+              "first-lesson"
+            ]
+          ],
           "candidate_count": 1
         }
       },
@@ -334,7 +366,9 @@
           "expected": "previous lesson unchanged",
           "actual": [
             "2026-11-14_0900\\transcript.ja.md",
-            "2026-11-14_0900\\transcript.jsonl"
+            "2026-11-14_0900\\transcript.jsonl",
+            "2026-11-14_0900_1\\transcript.ja.md",
+            "2026-11-14_0900_1\\transcript.jsonl"
           ],
           "candidate_count": 1
         }
@@ -357,7 +391,7 @@
             {
               "type": "session",
               "state": "ended",
-              "lesson_id": "4872b7ba8162"
+              "lesson_id": "5ce18da07426"
             },
             {
               "type": "error",
@@ -372,7 +406,7 @@
     "restored": "PASS",
     "restored_matches": true
   },
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
   "scope": {
     "depth": 3,
     "suite": "all",

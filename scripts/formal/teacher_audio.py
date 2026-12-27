@@ -15,7 +15,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 CAPTURE = Path(__file__).with_suffix(".cjs")
 
 
@@ -154,6 +154,8 @@ MUTATIONS = (
      "pendingAudioQueue.push({ buffer });\n"
      "  if (pendingAudioQueue.length > WS_SEND_QUEUE_MAX) finishAudioChunk(pendingAudioQueue.shift());\n"
      "  flushAudioQueue();"),
+    ("defer_end", None, "stop_order", "web/teacher.js",
+     'state.stopPending === "end" || (state.ws.bufferedAmount', '(state.ws.bufferedAmount'),
     ("wrong_pcm_packet_size", "initial", "pcm_framing", "web/audio-worklet.js",
      "const CHUNK_SAMPLES = 1600;", "const CHUNK_SAMPLES = 1601;"),
     ("wrong_pcm_samples", "initial", "pcm_samples", "web/audio-worklet.js",
