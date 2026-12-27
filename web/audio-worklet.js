@@ -77,6 +77,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.bandLoss = new Float64Array(32 * 32);
     this.bandChecked = new Float64Array(32 * 32);
     this.bandUntil = new Float64Array(32 * 32);
+    this.sameSource = new Uint8Array(32 * 32);
     this.cycleChannels = new Int8Array(3);
     this.opposed = new Uint32Array(32);
     this.cyclePole = Math.exp(-2 * Math.PI * 1000 / sampleRate);
@@ -269,8 +270,9 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       const x = u + p, y = v + q, z = u - p, w = v - q;
       leftPower += x * x + y * y - coeff * x * y;
       rightPower += z * z + w * w - coeff * z * w;
-      if (plus * 19 < minus) lostInSum += minus;
-      if (minus * 19 < plus) lostInDifference += plus;
+      // 9割の消失を超える分だけ数え、完全に消える音と弱まる音を区別する。
+      if (plus * 19 < minus) lostInSum += minus - 19 * plus;
+      if (minus * 19 < plus) lostInDifference += plus - 19 * minus;
     }
     // 大きい声に埋もれた逆相も見逃さないよう、小さい方の入力の電力に対する
     // 消失率で判定する。x,y と z,w は各入力の2倍なので電力の尺度は差と同じ。
@@ -278,6 +280,16 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.bandLoss[index] = quieter && lostInSum > lostInDifference && lostInSum > 0.1 * quieter
       ? Math.min(1, lostInSum / quieter) : 0;
     return this.bandLoss[index];
+  }
+
+  // 一つの音を両マイクで拾った後、別の声が加わると、全体の相関が正の
+  // ままでも一方の声だけが消える。符号にかかわらず再検査する。
+  sourceSeparated(index, cross, powerProduct) {
+    const same = cross * cross > 0.98 * powerProduct;
+    const separated = this.sameSource[index] && !same;
+    this.sameSource[index] = same ? 1 : 0;
+    if (separated) this.bandChecked[index] = 0;
+    return separated;
   }
 
   stereoPolarity(left, right) {
@@ -301,6 +313,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.opposedFrames = null;
       this.correlations[1] = 0;
       this.bandUntil[1] = 0;
+      this.sameSource[1] = 0;
       return 1;
     }
     if (this.needsPassbandCheck(difference, leftPower + rightPower + 2 * cross)) {
@@ -315,7 +328,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const weight = Math.min(1, left.length / this.correlationWindow);
     const mean = this.correlations[1] += (cross / left.length - this.correlations[1]) * weight;
     const first = this.opposedFrames === null;
-    if ((first || this.bandLoss[1] || this.opposedFrames >= minimum ||
+    if (this.sourceSeparated(1, cross, leftPower * rightPower) ||
+        (first || this.bandLoss[1] || this.opposedFrames >= minimum ||
         mean * left.length < -0.07 * Math.sqrt(leftPower * rightPower))
         && this.partialCancellation(leftPower, rightPower, cross)
         && (!first || Math.max(leftPower, rightPower) > 1.5 * Math.min(leftPower, rightPower))) {
@@ -432,6 +446,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
           this.lostFrames[index] = 0;
           this.bandUntil[index] = 0;
           this.bandLoss[index] = 0;
+          if (!comparable) this.sameSource[index] = 0;
           if (changed & (1 << c)) this.bandStart[c] = this.totalInput;
           if (changed & (1 << j)) this.bandStart[j] = this.totalInput;
           if (!comparable) continue;
@@ -457,13 +472,14 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         // 捨てる前に、直近の電力差が続く組については帯域の確認を完了させる。
         const a = this.recentPower[c], b = this.recentPower[j];
         const unequal = Math.max(a, b) > 1.5 * Math.min(a, b);
-        if ((prior > 0 && dot >= 0 && unequal) ||
+        const separated = this.sourceSeparated(index, dot, norms[c] ** 2 * norms[j] ** 2);
+        if (separated || (prior > 0 && dot >= 0 && unequal) ||
             ((correlation < -0.07 || prior >= minimum || unequal && correlation < 0.5)
               && this.partialCancellation(norms[c] ** 2, norms[j] ** 2, dot))) {
           this.bandUntil[index] = this.totalInput + this.correlationWindow;
         }
         const inspect = this.totalInput < this.bandUntil[index];
-        const sustained = prior >= minimum || average * count < -0.04 * norms[c] * norms[j]
+        const sustained = separated || prior >= minimum || average * count < -0.04 * norms[c] * norms[j]
           || unequal && (!this.bandChecked[index] || this.bandLoss[index]);
         const bandLoss = inspect && (sustained || this.bandEnd[c] === this.totalInput && this.bandEnd[j] === this.totalInput)
           ? this.losesBand(channel, previous, offset, end, c, j) : 0;
@@ -642,6 +658,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.bandEnd.fill(-1);
       this.bandChecked.fill(0);
       this.bandUntil.fill(0);
+      this.sameSource.fill(0);
       this.cycleMemory = 0;
       this.recentPower.fill(0);
       this.checkAfter = 0;
