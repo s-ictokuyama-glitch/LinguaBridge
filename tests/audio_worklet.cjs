@@ -189,7 +189,9 @@ for (const frequency of [12000, 18000]) {
   });
 }
 
-for (const [frequency, gain] of [[12000, 0.2], [12000, 0.75], [9750, 0.18], [9375, 0.2]]) {
+for (const [frequency, gain] of [
+  [12000, 0.2], [12000, 0.75], [9750, 0.18], [9750, 0.24], [9375, 0.2], [9375, 1 / 32],
+]) {
   const rate = 48000;
   const tone = (hz, amplitude) => Float32Array.from({ length: 2 * rate / 5 }, (_, i) =>
     amplitude * Math.sin(2 * Math.PI * hz * i / rate));
@@ -201,13 +203,19 @@ for (const [frequency, gain] of [[12000, 0.2], [12000, 0.75], [9750, 0.18], [937
 
   test(`independent voices under shared ${frequency} Hz noise at gain ${gain} keep the average`, () => {
     const right = otherVoice.map((v, i) => v + high[i]);
-    const expected = convert(rate, left.map((v, i) => (v + right[i]) / 3), [128]);
-    assert.deepEqual(convertChannels(rate, [left, right, silence], [128]), expected);
+    for (const channels of [[left, right], [left, right, silence]]) {
+      const expected = convert(rate, left.map((v, i) => (v + right[i]) / channels.length), [128]);
+      assert.deepEqual(convertChannels(rate, channels, [128]), expected);
+    }
   });
 
   for (const sign of [1, -1]) {
-    test(`three mics retain 375 Hz speech with ${frequency} Hz noise at gain ${gain} and speech polarity ${sign}`, () => {
+    test(`two and three mics retain 375 Hz speech with ${frequency} Hz noise at gain ${gain} and speech polarity ${sign}`, () => {
       const right = voice.map((v, i) => sign * (v - high[i]));
+      const stereo = convertChannels(rate, [left, right], [128]);
+      const mono = convert(rate, voice, [128]);
+      assert.equal(stereo.length, 6400);
+      assert.equal(stereo.findIndex((v, i) => Math.abs(v - mono[i]) > 1), -1);
       for (const other of [silence, otherVoice]) {
         const expected = convert(rate, voice.map((v, i) => (2 * v + other[i]) / 3), [128]);
         for (const channels of [[left, right, other], [other, left, right], [left, other, right]]) {
