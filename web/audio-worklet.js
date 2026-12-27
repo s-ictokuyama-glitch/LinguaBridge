@@ -72,6 +72,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.lostFrames = new Float64Array(32 * 32);
     this.bandStep = Math.max(1, Math.floor(this.ratio));
     this.bandHistory = new Float32Array(32 * 256);
+    this.bandInput = new Float32Array(32 * 64);
+    this.blend = new Uint8Array(32 * 32);
     this.bandEnd = new Float64Array(32);
     this.bandStart = new Float64Array(32);
     this.bandLoss = new Float64Array(32 * 32);
@@ -234,8 +236,21 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     if (this.bandEnd[c] === until) return;
     if (this.bandEnd[c] !== start) this.bandStart[c] = start;
     const step = this.bandStep;
-    for (let i = Math.ceil(start / step); i * step < until; i++) {
-      this.bandHistory[c * 256 + (i & 255)] = channel[offset + i * step - start];
+    // 判定用にも間引き前のローパスを通す。48kHz入力の15,625Hzなどを
+    // 375Hzの声に重ねない。直前ブロックの末尾も畳み込みに使う。
+    const filter = this.polarityFilter;
+    for (let i = start; i < until; i++) {
+      let sample = channel[offset + i - start];
+      if (step > 1) {
+        this.bandInput[c * 64 + (i & 63)] = sample;
+        if (i % step) continue;
+        sample = 0;
+        const taps = Math.min(filter.length, i - this.bandStart[c] + 1);
+        for (let k = 0; k < taps; k++) {
+          sample += this.bandInput[c * 64 + ((i - k) & 63)] * filter[k];
+        }
+      }
+      this.bandHistory[c * 256 + ((i / step) & 255)] = sample;
     }
     this.bandEnd[c] = until;
   }
@@ -277,7 +292,9 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     // 大きい声に埋もれた逆相も見逃さないよう、小さい方の入力の電力に対する
     // 消失率で判定する。x,y と z,w は各入力の2倍なので電力の尺度は差と同じ。
     const quieter = Math.min(leftPower, rightPower);
-    this.bandLoss[index] = quieter && lostInSum > lostInDifference && lostInSum > 0.1 * quieter
+    // 和と差のどちらでも別々の声が消える場合は、等しい重みを避ける。
+    this.blend[index] = Math.min(lostInSum, lostInDifference) > 0.1 * quieter ? 1 : 0;
+    this.bandLoss[index] = quieter && (this.blend[index] || lostInSum > lostInDifference) && lostInSum > 0.1 * quieter
       ? Math.min(1, lostInSum / quieter) : 0;
     return this.bandLoss[index];
   }
@@ -328,14 +345,16 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const weight = Math.min(1, left.length / this.correlationWindow);
     const mean = this.correlations[1] += (cross / left.length - this.correlations[1]) * weight;
     const first = this.opposedFrames === null;
-    if (this.sourceSeparated(1, cross, leftPower * rightPower) ||
+    if (this.sourceSeparated(1, cross, leftPower * rightPower) || first && cross >= 0 ||
         (first || this.bandLoss[1] || this.opposedFrames >= minimum ||
         mean * left.length < -0.07 * Math.sqrt(leftPower * rightPower))
         && this.partialCancellation(leftPower, rightPower, cross)
         && (!first || Math.max(leftPower, rightPower) > 1.5 * Math.min(leftPower, rightPower))) {
       this.bandUntil[1] = this.totalInput + this.correlationWindow;
     }
-    if (this.totalInput < this.bandUntil[1] && this.losesBand(left, right, 0, left.length, 0, 1)) return -1;
+    if (this.totalInput < this.bandUntil[1] && this.losesBand(left, right, 0, left.length, 0, 1)) {
+      return this.blend[1] ? 0.25 : -1;
+    }
     if (cross >= 0) {
       this.opposedFrames = 0;
       return 1;
@@ -473,17 +492,22 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         const a = this.recentPower[c], b = this.recentPower[j];
         const unequal = Math.max(a, b) > 1.5 * Math.min(a, b);
         const separated = this.sourceSeparated(index, dot, norms[c] ** 2 * norms[j] ** 2);
-        if (separated || (prior > 0 && dot >= 0 && unequal) ||
+        const initial = !this.totalInput && dot >= 0;
+        if (initial || separated || this.bandLoss[index] || (prior > 0 && dot >= 0 && unequal) ||
             ((correlation < -0.07 || prior >= minimum || unequal && correlation < 0.5)
               && this.partialCancellation(norms[c] ** 2, norms[j] ** 2, dot))) {
           this.bandUntil[index] = this.totalInput + this.correlationWindow;
         }
         const inspect = this.totalInput < this.bandUntil[index];
-        const sustained = separated || prior >= minimum || average * count < -0.04 * norms[c] * norms[j]
+        const sustained = initial || separated || prior >= minimum || average * count < -0.04 * norms[c] * norms[j]
           || unequal && (!this.bandChecked[index] || this.bandLoss[index]);
         const bandLoss = inspect && (sustained || this.bandEnd[c] === this.totalInput && this.bandEnd[j] === this.totalInput)
           ? this.losesBand(channel, previous, offset, end, c, j) : 0;
         if (inspect) opposing = true;
+        if (bandLoss && this.blend[index]) {
+          for (let i = offset; i < end; i++) this.mix[i - offset] += 0.6 * (previous[i] - channel[i]);
+          continue;
+        }
         const loss = Math.max(bandLoss, -2 * dot / power);
         const frames = loss > 0 ? prior + count * loss * loss : 0;
         this.lostFrames[index] = correlation < -0.9 ? 0 : frames;
@@ -658,6 +682,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.bandEnd.fill(-1);
       this.bandChecked.fill(0);
       this.bandUntil.fill(0);
+      this.bandLoss.fill(0);
       this.sameSource.fill(0);
       this.cycleMemory = 0;
       this.recentPower.fill(0);
@@ -679,8 +704,9 @@ class PCM16Downsampler extends AudioWorkletProcessor {
           this.writeIndex = (this.writeIndex + 1) & RING_MASK;
         }
       } else if (right) {
+        const scale = 1 / (1 + Math.abs(polarity));
         for (let i = offset; i < end; i++) {
-          ring[this.writeIndex] = (ch0[i] + polarity * right[i]) * 0.5;
+          ring[this.writeIndex] = (ch0[i] + polarity * right[i]) * scale;
           this.writeIndex = (this.writeIndex + 1) & RING_MASK;
         }
       } else {
