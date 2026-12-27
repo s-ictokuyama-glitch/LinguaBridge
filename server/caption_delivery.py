@@ -97,6 +97,15 @@ def _accepts_context(engine: TranslationEngine) -> bool:
     return len(positional) >= 3
 
 
+def _is_recorded_switch(client: Client, utterance: Utterance) -> bool:
+    # 再送開始後に旧接続が離脱すると、切替は発話側に残る。
+    # その分を引き継げるのは再参加時の言語で履歴を復元している接続だけ。
+    return utterance.seq in client.switch_seqs or (
+        client.resuming_history and client.lang is not None
+        and utterance.interrupted_switches[client.lang] > 0
+    )
+
+
 def _caption_payload(utterance: Utterance, translation: Translation, delay_ms: int) -> dict:
     return proto.Caption(
         seq=utterance.seq, ja=utterance.text_ja, text=translation.text,
@@ -222,7 +231,7 @@ class CaptionDelivery:
             if client is None or client.lang is None:
                 continue
             for utterance in pending:
-                if ((utterance.seq in client.switch_seqs or utterance.interrupted_switches[client.lang] > 0)
+                if (_is_recorded_switch(client, utterance)
                         and client.lang not in utterance.translations
                         and recorded(utterance.seq)):
                     self._recording_switches[client_id] = utterance.seq
@@ -658,8 +667,7 @@ class CaptionDelivery:
         lang = translation.lang
         self._remember_caption(client, utterance.seq, lang)
         # 終了前の要求を引き継いだ生徒の送信キューに入ってから、保存対象へ移す。
-        if (lang in utterance.replay_translations
-                and (utterance.seq in client.switch_seqs or utterance.interrupted_switches[lang] > 0)):
+        if lang in utterance.replay_translations and _is_recorded_switch(client, utterance):
             utterance.translations[lang] = utterance.replay_translations.pop(lang)
             self._notify_translation(utterance, lang)
 
