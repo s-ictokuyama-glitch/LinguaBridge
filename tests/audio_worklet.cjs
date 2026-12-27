@@ -369,6 +369,22 @@ for (const rate of [16000, 48000]) {
   const tones = frequencies.map(tone);
   const d = tone(3000).map((v) => v / 16);
 
+  test(`${rate} Hz a sustained cycle releases the first independent microphone block`, () => {
+    const [a, b, c] = tones;
+    const split = a.length / 2;
+    const inputs = [
+      a.map((v, i) => i < split ? v + b[i] : v),
+      b.map((v, i) => i < split ? c[i] - a[i] : v),
+      c.map((v, i) => i < split ? -v - b[i] : v),
+    ];
+    const mixed = convertChannels(rate, inputs, [128]);
+    const reference = convert(rate, a.map((x, i) => (x + b[i] + c[i]) / 3), [128]);
+    assert.equal(mixed.length, reference.length);
+    // 直前の区間が残る間引きフィルタの幅を除き、全標本が通常の平均に戻る。
+    assert.deepEqual(mixed.subarray(rate === 16000 ? 3200 : 3216),
+      reference.subarray(rate === 16000 ? 3200 : 3216));
+  });
+
   test(`${rate} Hz a loud inverted sum keeps both independent voices at their original gains`, () => {
     const a = tones[0];
     const loud = tones[2].map((v) => 4 * v);
