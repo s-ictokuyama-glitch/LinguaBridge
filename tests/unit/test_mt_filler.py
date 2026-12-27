@@ -334,7 +334,26 @@ def test_answer_label_can_omit_the_particle(label: str) -> None:
     assert strip_fillers_for_mt(f"一の{label}、えっと、黒板に書きます。") == f"一の{label}、黒板に書きます。"
 
 
+@pytest.mark.parametrize("ending", ["を入れます。", "と書きます。", "です。", "でした。", "でしょうか。", "である。"])
+@pytest.mark.parametrize("pause", ["、", "，", "　"])
+def test_answer_before_a_detached_particle_or_copula(ending: str, pause: str) -> None:
+    for answer in ("まあ", "うーん"):
+        spoken = f"空欄には{pause}{answer}{pause}{ending}"
+        assert strip_fillers_for_mt(spoken) == spoken
+        assert strip_fillers_for_mt("えっと、" + spoken + "まあ、次に進みます。") == spoken + "次に進みます。"
+
+
+@pytest.mark.parametrize("words", ["えー、びー、しー", "えー、Ｂ、Ｃ", "賛成です、うーん、反対です"])
+@pytest.mark.parametrize("link", ["の", "、の", "、", "，", "　"])
+def test_total_after_a_pause_counts_the_preceding_items(words: str, link: str) -> None:
+    for ending in ("三つの中から選んでください。", "３つです。"):
+        spoken = words + link + ending
+        assert strip_fillers_for_mt(spoken) == spoken
+
+
 @pytest.mark.parametrize("spoken", [
+    "最初の空欄には、まあ、を入れ、次の空欄には、うーん、を入れます。",
+    "第一問の正解は、まあ、です。第二問の正解は、うーん、です。",
     "前者は、うーん、中間は、まあ、後者は、はい。",
     "空欄に入る言葉は、うーん。次の空欄は、まあ。",
     "答えを言います。まあ。",
@@ -383,6 +402,11 @@ def test_announced_count_preserves_every_order_of_responses(reply: str, order: t
 
 
 @pytest.mark.parametrize("spoken, expected", [
+    ("答えは、まあ、とても簡単です。", "答えは、とても簡単です。"),
+    ("答えは、うーん、では次に確認します。", "答えは、では次に確認します。"),
+    ("えっと、ですから繰り返します。", "ですから繰り返します。"),
+    ("候補は、えっと、二つです。", "候補は、二つです。"),
+    ("えっと、Ａ、Ｂ、２つです。", "Ａ、Ｂ、２つです。"),
     ("三つの選択肢は、えっと、次のページにあります。", "三つの選択肢は、次のページにあります。"),
     ("選択肢は、うーん、少し待ってください。", "選択肢は、少し待ってください。"),
     ("選択肢は、えっと、１、２、３の三択です。", "選択肢は、１、２、３の三択です。"),
@@ -550,6 +574,14 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
         pytest.param("空欄に入る言葉は、うーん。", "空欄に入る言葉は、まあ。", id="unnumbered-answers"),
         pytest.param("前者は、うーん、後者は、はい。", "前者は、まあ、後者は、はい。", id="paired-answers"),
+        pytest.param(
+            "最初の空欄には、まあ、を入れ、次の空欄には、うーん、を入れます。",
+            "最初の空欄には、うーん、を入れ、次の空欄には、まあ、を入れます。", id="objects",
+        ),
+        pytest.param(
+            "第一問の正解は、まあ、です。第二問の正解は、うーん、です。",
+            "第一問の正解は、うーん、です。第二問の正解は、まあ、です。", id="copulas",
+        ),
         pytest.param("答えは、えー、びー、しー、の順です。", "答えは、びー、えー、しー、の順です。", id="order-12"),
         pytest.param("答えは、びー、えー、しー、の順です。", "答えは、びー、しー、えー、の順です。", id="order-23"),
         pytest.param(
