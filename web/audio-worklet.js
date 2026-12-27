@@ -74,6 +74,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.bandHistory = new Float32Array(32 * 256);
     this.bandInput = new Float32Array(32 * 64);
     this.blend = new Uint8Array(32 * 32);
+    this.blendMemory = new Float64Array(32 * 32);
+    this.blendEnd = new Float64Array(32 * 32);
     this.bandEnd = new Float64Array(32);
     this.bandStart = new Float64Array(32);
     this.bandLoss = new Float64Array(32 * 32);
@@ -345,7 +347,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       neighbors += y * y;
       slope += (x - (left[i - 1] + right[i - 1])) ** 2;
     }
-    return slope * this.ratio ** 2 < 0.2 * power &&
+    return slope * this.ratio ** 2 < 0.5 * power &&
       power * neighbors - cross * cross > 1e-5 * power * power;
   }
 
@@ -395,7 +397,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.bandUntil[1] = this.totalInput + this.correlationWindow;
     }
     if (this.totalInput < this.bandUntil[1] && this.losesBand(left, right, 0, left.length, 0, 1)) {
-      return this.blend[1] ? 0.25 : -1;
+      return this.blend[1] ? 0 : -1;
     }
     if (cross >= 0) {
       this.opposedFrames = 0;
@@ -550,7 +552,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
           ? this.losesBand(channel, previous, offset, end, c, j) : 0;
         if (inspect) opposing = true;
         if (bandLoss && this.blend[index]) {
-          for (let i = offset; i < end; i++) this.mix[i - offset] += 0.6 * (previous[i] - channel[i]);
+          this.blendPair(previous, channel, offset, end, index);
           continue;
         }
         const loss = Math.max(bandLoss, -2 * dot / power);
@@ -629,6 +631,21 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       }
     }
     return false;
+  }
+
+  // 固定した重みだけでは、同じ比率で逆相の声が消える。
+  // 和と差が別々の音を落とす場合だけ、片方の位相もずらす。
+  blendPair(left, right, offset, end, index) {
+    const pole = this.cyclePole;
+    let memory = this.blendEnd[index] === this.totalInput ? this.blendMemory[index] : 0;
+    for (let i = offset; i < end; i++) {
+      const shifted = memory - pole * right[i];
+      memory = right[i] + pole * shifted;
+      if (index === 1) this.mix[i - offset] = 1.6 * left[i] + 0.4 * shifted;
+      else this.mix[i - offset] += 0.6 * left[i] - right[i] + 0.4 * shifted;
+    }
+    this.blendMemory[index] = memory;
+    this.blendEnd[index] = this.totalInput + end - offset;
   }
 
   // 3組すべてが逆向きなら、符号だけでは必ず1組の共通音が消える。
@@ -753,6 +770,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.bandEnd.fill(-1);
       this.bandChecked.fill(0);
       this.bandUntil.fill(0);
+      this.blendEnd.fill(0);
       this.bandLoss.fill(0);
       this.sameSource.fill(0);
       this.meanCorrelation.fill(0);
@@ -777,16 +795,16 @@ class PCM16Downsampler extends AudioWorkletProcessor {
           ring[this.writeIndex] = ch0[i];
           this.writeIndex = (this.writeIndex + 1) & RING_MASK;
         }
-      } else if (right) {
-        const scale = 1 / (1 + Math.abs(polarity));
+      } else if (right && polarity) {
         for (let i = offset; i < end; i++) {
-          ring[this.writeIndex] = (ch0[i] + polarity * right[i]) * scale;
+          ring[this.writeIndex] = (ch0[i] + polarity * right[i]) * 0.5;
           this.writeIndex = (this.writeIndex + 1) & RING_MASK;
         }
       } else {
         const invCount = 1 / chCount;
         const mix = this.mix;
-        this.mixChannels(channels, offset, count);
+        if (right) this.blendPair(ch0, right, offset, end, 1);
+        else this.mixChannels(channels, offset, count);
         for (let i = 0; i < count; i++) {
           ring[this.writeIndex] = mix[i] * invCount;
           this.writeIndex = (this.writeIndex + 1) & RING_MASK;
