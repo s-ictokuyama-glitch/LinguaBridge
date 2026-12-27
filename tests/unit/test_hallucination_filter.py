@@ -157,6 +157,25 @@ class TestEngineAgnosticHallucinationFilter:
             loop = text * 2 + suffix
             assert hallucination_reason(ASRResult(text=loop), audio_s=10.0) == "repetition_loop"
 
+    @pytest.mark.parametrize(
+        "a, b", [("A", "B"), ("エー", "ビー"), ("えー", "びー"), ("左", "右"), ("ド", "レ")]
+    )
+    @pytest.mark.parametrize(
+        "order, expected",
+        [
+            ("AB、A、BA、B、AB、AB、AB。", None),
+            ("AB、A、B、A、BA、B、AB、AB。", None),
+            ("AB、A、BA、B、AB、A、B、AB。", None),
+            ("AB、A、BA、B、AB、A、BA、B。", "repetition_loop"),
+        ],
+    )
+    def test_reversed_answer_labels_keep_their_item_boundaries(self, a, b, order, expected):
+        text = order.translate(str.maketrans({"A": a, "B": b}))
+        assert hallucination_reason(ASRResult(text=text), audio_s=6.0) == expected
+        for suffix in ("", a + b + "。"):
+            loop = text * 2 + suffix
+            assert hallucination_reason(ASRResult(text=loop), audio_s=12.0) == "repetition_loop"
+
     @pytest.mark.parametrize("digit", list("二三四五六七八九"))
     def test_answer_lists_can_differ_even_with_only_two_item_lengths(self, digit):
         answers = "十二、十、二十、二、十二、十、二、十二。".replace("二", digit)
