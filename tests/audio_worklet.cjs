@@ -379,6 +379,27 @@ for (const rate of [16000, 48000]) {
     return Math.hypot(sine, cosine) / 1600;
   }
 
+  test(`${rate} Hz compensating a shared voice cannot cancel a different gain ratio`, () => {
+    const [a, b, high] = tones;
+    const c = tone(3 * frequencies[0]);
+    const voice = a.map((v, i) => (v + high[i] / 4) / 2);
+    const left = voice.map((v, i) => v + 2 * b[i] + c[i]);
+    for (const gain of [4, 3.8, 4.2]) {
+      const right = voice.map((v, i) => -gain * v - 2 * b[i] + c[i]);
+      for (const pair of [[left, right], [right, left]]) {
+        for (const channels of [pair, [...pair, new Float32Array(a.length)]]) {
+          const output = convertChannels(rate, channels, [128]);
+          assert.equal(output.length, 6400);
+          for (const [hz, amplitude] of [[frequencies[0], 2048], [frequencies[2], 512],
+            [frequencies[1], 8192], [3 * frequencies[0], 4096]]) {
+            assert.ok(tailAmplitude(output, hz) > amplitude / (2 * channels.length),
+              `${channels.length} inputs, gain ${gain}, ${hz} Hz`);
+          }
+        }
+      }
+    }
+  });
+
   test(`${rate} Hz a late opposing voice remains audible beneath independent background sound`, () => {
     const [a, b, c] = tones;
     const upper = tone(3 * frequencies[0]);
