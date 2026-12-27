@@ -109,8 +109,12 @@ _DEICTIC_WORD_RE = re.compile(_DEICTIC)
 _LIST_LABEL = r"(?:選択肢|候補|返事|例|感動詞)"
 _LIST_COUNTER = rf"(?:{_UNIT}|種類)"
 # 見出しには必ず項目名か、数字の末尾と助数詞がある。引用の探索はその場合だけ行う。
-_LIST_HEADING_CUE_RE = re.compile(rf"{_LIST_LABEL}|{_NUMBER_CHAR}(?:{_LIST_COUNTER}|番)|第{_NUMBER_CHAR}")
-_ITEM_NUMBER = rf"(?:{_ORDINAL}|{_NUMBER}番|第{_NUMBER})[はが]?[、，,：:\s]+"
+_LIST_HEADING_CUE_RE = re.compile(
+    rf"{_LIST_LABEL}|{_NUMBER_CHAR}(?:{_LIST_COUNTER}|番|問)|(?:第|問題?){_NUMBER_CHAR}"
+)
+_QUESTION_NUMBER = rf"(?:問題?{_NUMBER}|第{_NUMBER}問|{_NUMBER}問[目め])"
+_ITEM_NUMBER = rf"(?:{_QUESTION_NUMBER}|{_ORDINAL}|{_NUMBER}番|第{_NUMBER})(?:の(?:答え|解答))?[はが]?[、，,：:\s]+"
+_EXPLICIT_LIST_RE = re.compile(rf"{_LIST_LABEL}|次の{_NUMBER}")
 # 番号と次の番号の間、または一文を占める語を削ると、答えが空になる。
 _ANSWER = (
     rf"(?:{_ITEM_NUMBER}(?:{_FILLER_ALT})(?=\s*(?:[。．]|$)|{_LIST_SEP}{_ITEM_NUMBER})"
@@ -170,7 +174,8 @@ def _announced_list_end(text: str, heading: re.Match[str]) -> int | None:
         return None
     # 文の途中の数量は、次の文の普通の言い淀みだけを根拠に見出しにしない。
     embedded = heading.start() > 0 and not _HEADING_SEP_RE.match(text, heading.start() - 1)
-    if size is not None and embedded and sum(word not in FILLERS for word in words) < 2:
+    if (size is not None and embedded and not _EXPLICIT_LIST_RE.search(heading[0])
+            and sum(word not in FILLERS for word in words) < 2):
         return None
     if len(words) == 1:
         return end
