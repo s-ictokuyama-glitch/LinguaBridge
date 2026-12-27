@@ -172,6 +172,9 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
     "賛成です、反対です、うーんの三択です。",
     "まあ、表を見ましたか、分かりませんの３つです。",
     "うーん、「はい、そうです」、分からないの三つです。",
+    "返事は、 うーん、 問題ないです、 「はい、そうです。」の三つを読みます。",
+    "あの、質問がありますかの二つです。",
+    "返事は、うーん、賛成です、反対ですの中から選んでください。",
     "えー、２、３", "２、えー、３", "２、３、えー",
 ])
 def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None:
@@ -187,6 +190,7 @@ def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None
     "１、２、３の三択から選んでください。", "今から選びます。", "Ａ、Ｂの２択です。",
     "はい、いいえの二つを読みます。", "賛成です、反対ですの二択から選びます。",
     "２、３ページを開いてください。", "次の三文字を書きなさい。",
+    "写真の中から選びます。",
 ])
 def test_ordinary_instruction_with_a_number_or_a_noun_is_not_a_list(sentence: str) -> None:
     assert strip_fillers_for_mt("えっと、" + sentence) == sentence
