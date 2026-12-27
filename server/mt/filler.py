@@ -116,11 +116,13 @@ _ANSWER = (
     rf"(?:{_ITEM_NUMBER}(?:{_FILLER_ALT})(?=\s*(?:[。．]|$)|{_LIST_SEP}{_ITEM_NUMBER})"
     rf"|(?:^|(?<=[。．]))\s*(?:{_FILLER_ALT})\s*(?=[。．]|$))"
 )
+_HEADING_SEP = r"、，,。．：:！？!?・\s"
+_HEADING_SEP_RE = re.compile(rf"[{_HEADING_SEP}]")
 _LIST_HEADING_RE = re.compile(
     rf"{_QUOTE}|(?P<answer>{_ANSWER})|(?:"
-    rf"(?:{_LIST_LABEL}[はを])?(?:次の)?(?P<size>{_NUMBER}){_LIST_COUNTER}(?:の[一-龠々]+)?"
-    r"(?:は|です|を?読みます|から選(?:びます|んでください))?"
-    rf"|{_LIST_LABEL}は?)[、，,。．：:\s]+"
+    rf"(?:{_LIST_LABEL}[はを])?(?:次の)?(?<!第)(?<!{_NUMBER_CHAR})(?P<size>{_NUMBER}){_LIST_COUNTER}(?![目め])"
+    rf"[^{_HEADING_SEP}「『]*+"
+    rf"|{_LIST_LABEL}は?)[{_HEADING_SEP}]+"
 )
 
 # 「あの」自体を読む列挙・引用と区別できる場合だけ除く。
@@ -149,20 +151,34 @@ def _item_count(number: str) -> int:
 def _announced_list_end(text: str, heading: re.Match[str]) -> int | None:
     if heading["answer"]:
         return heading.end()
-    words = []
+    size = _item_count(heading["size"]) if heading["size"] else None
+    # 個数の後で一度区切り、指示を続けることがある。動詞や語尾で境界を決めない。
+    may_continue = size is not None and not heading[0].rstrip().endswith(("。", "．", "！", "？", "!", "?"))
+    words: list[str] = []
     end = len(text)
     for item in _LIST_ITEM_RE.finditer(text, heading.end()):
         if item[0] in ("。", "．"):
+            if may_continue and not any(word in FILLERS for word in words):
+                words.clear()
+                may_continue = False
+                continue
             end = item.end()
             break
         if item[0] not in _CONNECTORS:
             words.append(item[0])
     if not any(word in FILLERS for word in words):
         return None
+    # 文の途中の数量は、次の文の普通の言い淀みだけを根拠に見出しにしない。
+    embedded = heading.start() > 0 and not _HEADING_SEP_RE.match(text, heading.start() - 1)
+    if size is not None and embedded and sum(word not in FILLERS for word in words) < 2:
+        return None
     if len(words) == 1:
         return end
-    if heading["size"]:
-        if len(words) != _item_count(heading["size"]):
+    if size is not None:
+        # 明示された末尾の項目に含まれない言い淀みは保護しない。
+        if not size or len(words) < size:
+            return None
+        if len(words) > size and (not may_continue or any(word in FILLERS for word in words[:-size])):
             return None
     elif sum(word not in FILLERS for word in words) < 2 or _LIST_END_RE.search(words[-1]):
         return None
