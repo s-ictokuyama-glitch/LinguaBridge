@@ -266,7 +266,23 @@ def test_answer_after_question_number_is_content(label: str, digits: str) -> Non
         assert strip_fillers_for_mt(hesitation) == f"{first}は、次のページです。"
 
 
+@pytest.mark.parametrize("topic", [
+    "空欄に入る言葉は", "正しい読みが", "次の人の返事も", "最初の空欄の答えは",
+    "Ａに入る語は", "①に入る語は", "（１）に入る語は",
+])
+@pytest.mark.parametrize("reply", ["うーん", "まあ", "えー"])
+def test_only_reply_after_a_topic_is_content(topic: str, reply: str) -> None:
+    for separator, ending in (("、", "。"), ("，", "．"), ("　", ""), ("…", "。")):
+        spoken = topic + separator + reply + ending
+        assert strip_fillers_for_mt(spoken) == spoken
+    assert strip_fillers_for_mt(f"{topic}、{reply}、まだ分かりません。") == f"{topic}、まだ分かりません。"
+
+
 @pytest.mark.parametrize("spoken", [
+    "空欄に入る言葉は、うーん。次の空欄は、まあ。",
+    "答えを言います。まあ。",
+    "答えを言います。うーん。",
+    "声に出して読みます。えー。続けます。",
     "一番の正解は、えー。二番の正解は、びー。三番の正解は、えー。",
     "第一問に入る語は、うーん。第二問に入る語は、まあ。",
     "第一問、正解は、うーん。第二問、答えは、まあ。",
@@ -475,6 +491,7 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param("空欄に入る言葉は、うーん。", "空欄に入る言葉は、まあ。", id="unnumbered-answers"),
         pytest.param(
             "第一問の正解は、うーん。第二問の正解は、まあ。",
             "第一問の正解は、まあ。第二問の正解は、うーん。", id="ordered-replies",
