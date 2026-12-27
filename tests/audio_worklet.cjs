@@ -398,6 +398,26 @@ for (const rate of [16000, 44100, 48000]) {
   const wave = (f, i) => Math.sin(2 * Math.PI * f * i / rate);
   const signal = (fn) => Float32Array.from({ length: rate * 2 / 5 }, (_, i) => fn(i));
 
+  test(`${rate} Hz quiet independent voices reach energy VAD in either microphone order`, () => {
+    const voice = (f, gain) => signal((i) =>
+      gain * (wave(f, i) + 0.5 * wave(2 * f, i) + 0.25 * wave(3 * f, i)));
+    const a = voice(180, 0.008);
+    const b = voice(200, 0.03);
+    for (const pair of [[a, b], [b, a]]) {
+      for (const channels of [pair, [...pair.map((ch) => ch.map((v) => 1.5 * v)), new Float32Array(a.length)]]) {
+        const output = convertChannels(rate, channels, [128]);
+        assert.equal(output.length, 6400);
+        for (let start = 0; start < output.length; start += 1600) {
+          const energy = rms(output, start, start + 1600);
+          assert.ok(energy > 300, `${channels.length} channels, frame ${start / 1600}, RMS ${energy}`);
+        }
+        for (const [hz, level] of [[180, 0.008], [200, 0.03]]) {
+          assert.ok(tailAmplitude(output, hz) > level * 32767 / 8, `${hz} Hz`);
+        }
+      }
+    }
+  });
+
   test(`${rate} Hz different gains on the same voice keep the arithmetic mean`, () => {
     const left = signal((i) => (wave(250, i) + wave(750, i) / 4 + wave(1250, i) / 8) / 4);
     const right = signal((i) => left[i] * 0.9);
