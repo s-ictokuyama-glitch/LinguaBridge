@@ -296,7 +296,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     if (until - this.bandChecked[index] < span) return this.bandLoss[index];
     this.bandChecked[index] = until;
     const bands = Math.floor(length * Math.min(1, this.bandStep / this.ratio) / 2);
-    let lostInSum = 0, lostInDifference = 0, leftPower = 0, rightPower = 0, cross = 0;
+    let lostInSum = 0, lostInDifference = 0, leftPower = 0, rightPower = 0, cross = 0, absoluteCross = 0;
     for (let k = 1; k <= bands; k++) {
       const coeff = 2 * Math.cos(2 * Math.PI * k / length);
       let u = 0, v = 0, p = 0, q = 0;
@@ -312,6 +312,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       const plus = u * u + v * v - coeff * u * v;
       const minus = p * p + q * q - coeff * p * q;
       cross += plus - minus;
+      absoluteCross += Math.abs(plus - minus);
       const x = u + p, y = v + q, z = u - p, w = v - q;
       leftPower += x * x + y * y - coeff * x * y;
       rightPower += z * z + w * w - coeff * z * w;
@@ -336,8 +337,9 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const product = leftPower * rightPower;
     const separate = cross * cross < 0.9999 * product;
     // 基本音が近いと周波数ごとの比較だけでは和と差のどちらも選べない。
-    // 持続して相関し、和・差が別の複合音なら両方を残す。
-    const overlap = separate && (cross * cross > 0.04 * product || Math.abs(this.meanCorrelation[index]) > 0.2) &&
+    // 同相と逆相の声が同じ大きさのときは全体の相関が0になる。
+    // 帯域ごとに相関の絶対値を加算し、和と差が別の複合音なら両方を残す。
+    const overlap = separate && (absoluteCross ** 2 > 0.04 * product || Math.abs(this.meanCorrelation[index]) > 0.2) &&
       this.hasComplexSum(left, right, offset, end, -1) &&
       this.hasComplexSum(left, right, offset, end) &&
       this.hasComplexSum(left, left, offset, end) && this.hasComplexSum(right, right, offset, end) &&
