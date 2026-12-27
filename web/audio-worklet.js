@@ -405,7 +405,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         const correlation = dot / (norms[c] * norms[j]);
         // 和で失われる電力は -2 * dot。ステレオ同様、消失率の二乗で継続時間を重み付けする。
         const prior = this.lostFrames[index];
-        const bandLoss = (prior >= minimum || correlation < -0.1)
+        const bandLoss = (prior > 0 || correlation < -0.1)
           && this.partialCancellation(norms[c] ** 2, norms[j] ** 2, dot)
           ? this.losesBand(channel, previous, offset, end) : 0;
         if (bandLoss) opposing = true;
