@@ -85,10 +85,11 @@ _READING = rf"{_LIST_SEP}(?!{_FILLER_ITEM}*+{_TOPIC_START}){_READING_TAIL}"
 # 助詞の後の唯一の語や独立した一文を消すと、解答が空になる。次の文の区切りは残す。
 _REPLY_SEP = r"[、，,…\s]++"
 _REPLY_END = r"\s*(?:[。．]|$)"
+_REPLY_LABEL = r"(?:[はがも]|答え|正解|解答|回答)"
 # 「前者は、…、後者は、…」のように次の題が続くときも、直前の答えはそこで完結する。
-_NEXT_TOPIC_RE = re.compile(rf"[^、，,…\s。．！？!?]+[はがも]{_REPLY_SEP}[^、，,…\s。．！？!?]")
+_NEXT_TOPIC_RE = re.compile(rf"[^、，,…\s。．！？!?]*{_REPLY_LABEL}{_REPLY_SEP}[^、，,…\s。．！？!?]")
 _REPLY = (
-    rf"[はがも]{_REPLY_SEP}(?:{_FILLER_ALT})(?={_REPLY_END}|{_REPLY_SEP}{_NEXT_TOPIC_RE.pattern})"
+    rf"{_REPLY_LABEL}{_REPLY_SEP}(?:{_FILLER_ALT})(?={_REPLY_END}|{_REPLY_SEP}{_NEXT_TOPIC_RE.pattern})"
     rf"|[。．]\s*(?:{_FILLER_ALT})(?={_REPLY_END})"
 )
 _REMAINING_RE = re.compile(
