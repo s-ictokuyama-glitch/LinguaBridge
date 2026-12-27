@@ -93,7 +93,9 @@ _LIST_END_RE = re.compile(
 _QUOTE_OR_LIST_END_RE = re.compile(rf"{_QUOTE}|{_LIST_END_RE.pattern}")
 _LIST_ITEM_RE = re.compile(rf"[。．]|(?:{_QUOTE}|[^、，,。．・\s「『])+")
 _CONNECTORS = frozenset(("または", "あるいは", "もしくは", "それとも", "および", "そして"))
-_TOTAL_END_RE = re.compile(rf"(?:です|{_READING_END}|[。．！!？?]|$)")
+# 個数が操作の対象なら列の一部かもしれない。集合の指定、総数の断定、
+# または「二つを読みます」のように項目を一括して読み上げる完結文に限る。
+_TOTAL_END_RE = re.compile(r"(?:(?<=択)から|のうち|(?:です|(?<=[つ個])を読みます)(?:[。．！!]|$))")
 _NUMBER_RE = re.compile(_NUMBER)
 _TRAILING_FILLERS_RE = re.compile(rf"(?:^|(?<={_SEP})){_FILLER_ITEM}++$")
 _INSTRUCTION_RE = re.compile(_COUNT_INSTRUCTION)
