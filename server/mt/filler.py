@@ -34,7 +34,6 @@ _PUNCT_ONLY_RE = re.compile(r"^[\s、，,。．…・!！?？「」『』（）(
 # 短い仮名語、英字、引用の読み上げを保護する。助詞や「です」「ます」で終わる節は含めない。
 _SHORT_KANA = r"[ぁ-ゖァ-ヶー]{1,4}"
 _KANA_WORD = rf"{_SHORT_KANA}(?<![はがをにでの])(?<!です)(?<!ます)"
-_KANJI_RE = re.compile(r"[一-龠々]")
 _QUOTED_WORD = r"[^「」『』、，,。．・\s]{1,4}"
 _ITEM = rf"(?:{_KANA_WORD}|[A-Za-zＡ-Ｚａ-ｚ]|「{_QUOTED_WORD}」|『{_QUOTED_WORD}』)"
 _LIST_SEP = r"[、，,・\s]+"
@@ -44,7 +43,7 @@ _WORD_LIST_RE = re.compile(rf"{_WORDS}[。．！!]?")
 
 # 言い淀みに続く指示や質問は列挙に含めない。語を読む、書く、比べる指示は保護する。
 _QUOTE = r"(?:「[^「」]+」|『[^『』]+』)"
-_INTRO = rf"(?:(?:{_FILLER_ALT}){_LIST_SEP})++"
+_FILLER_ITEM = rf"(?:(?:{_FILLER_ALT}){_LIST_SEP})"
 _TOPIC_START = (
     rf"(?:{_SHORT_KANA}[？?]|[こそあど]の[一-龠々ァ-ヶ]"
     r"|(?:[こそあど](?:れら?|ちら|っち|う)|[こそど]こ|あそこ)[はがをにで]"
@@ -55,7 +54,7 @@ _CLAUSE_START = (
     rf"|{_KANA_WORD}[はがをにで](?![読書比並]|発音)[^、，,。．…・\s]*(?:ます|ください|ですか))"
 )
 _EMBEDDED_LIST = (
-    rf"(?:^|[、，,。．\s])\s*(?!{_INTRO}{_CLAUSE_START})"
+    rf"(?:^|[、，,。．\s])\s*(?!{_FILLER_ITEM}++{_CLAUSE_START})"
     rf"{_WORDS}(?=[はがをにでのと。．！？!?]|です|$)"
 )
 # 個数や選択・読み上げの指示を伴う列挙には数字、漢字や長い語も入る。
@@ -64,14 +63,17 @@ _READ_ITEM = (
     r"(?:[ぁ-ゖァ-ヶー]+|[一-龠々]+|[A-Za-zＡ-Ｚａ-ｚ0-9０-９]+"
     r"|「[^「」、，,。．・\s]+」|『[^『』、，,。．・\s]+』)"
 )
-_READING_TAIL = (
-    rf"(?:{_READ_ITEM}{_LIST_SEP})*+{_READ_ITEM}"
-    r"(?=の[〇零一二三四五六七八九十百0-9０-９]+(?:文字|語|音|つ|個)|から選|のうち|に丸|を(?:読|書|比|並|選ん|発音))"
+_READING_END = (
+    r"の[〇零一二三四五六七八九十百0-9０-９]+(?:文字|語|音|つ|個)"
+    r"|から選|のうち|に丸|を(?:読|書|比|並|選ん|発音)"
 )
-_READING_RE = re.compile(rf"(?!{_INTRO}{_TOPIC_START})(?:{_FILLER_ALT}){_LIST_SEP}{_READING_TAIL}")
+_READING_TAIL = rf"(?:{_READ_ITEM}{_LIST_SEP})*+{_READ_ITEM}(?={_READING_END})"
+# 漢字で始まる節なら、漢字の直後か列挙の末尾に読み上げの指示がある場合だけ保護する。
+_KANJI_CLAUSE_RE = re.compile(rf"[一-龠々]++(?!{_READING_END}|{_LIST_SEP}{_READING_TAIL})")
+_READING = rf"{_LIST_SEP}(?!{_FILLER_ITEM}*+{_TOPIC_START}){_READING_TAIL}"
 _REMAINING_RE = re.compile(
-    rf"({_EMBEDDED_LIST}|{_QUOTE}|(?:^|{_SEP}+){_READING_RE.pattern})"
-    rf"|(^|{_SEP}+)(?:{_FILLER_ALT})({_SEP}+|$)"
+    rf"(?:{_EMBEDDED_LIST}|{_QUOTE})"
+    rf"|(^|{_SEP}+)(?:{_FILLER_ALT})(?:{_READING}|({_SEP}+|$))"
 )
 
 # 「あの」自体を読む列挙・引用と区別できる場合だけ除く。
@@ -86,9 +88,9 @@ _LEADING_ANO_RE = re.compile(
 
 
 def _keep_separator(match: re.Match[str]) -> str:
-    protected, before_sep, after_sep = match.groups()
-    if protected:
-        return protected
+    before_sep, after_sep = match.groups()
+    if after_sep is None:
+        return match[0]
     if not before_sep:
         return ""
     if "。" in before_sep:
@@ -106,9 +108,11 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     """
     cleaned = text_ja.strip()
     match = _CANDIDATE_RE.search(cleaned)
-    if match and match.start() == 0 and _KANJI_RE.match(cleaned, match.end()) and not _READING_RE.match(cleaned):
+    if match and match.start() == 0 and _KANJI_CLAUSE_RE.match(cleaned, match.end()):
         cleaned = cleaned[match.end():]
         match = _CANDIDATE_RE.search(cleaned)
+        if not match:
+            return cleaned
     if match and _WORD_LIST_RE.fullmatch(cleaned):
         return text_ja
     while match:
@@ -118,8 +122,8 @@ def strip_fillers_for_mt(text_ja: str) -> str:
         cleaned = updated.strip()
         match = _CANDIDATE_RE.search(cleaned)
 
-    if cleaned.startswith("あの"):
-        cleaned = _LEADING_ANO_RE.sub("", cleaned)
+    if cleaned.startswith("あの") and (intro := _LEADING_ANO_RE.match(cleaned)):
+        return cleaned[intro.end():]
     if cleaned != text_ja and (not cleaned or _PUNCT_ONLY_RE.match(cleaned) or cleaned in FILLERS):
         return text_ja
     return cleaned
