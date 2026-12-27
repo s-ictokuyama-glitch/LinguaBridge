@@ -411,8 +411,10 @@ for (const rate of [16000, 44100, 48000]) {
 
   test(`${rate} Hz the quieter voice survives either polarity of overlapping harmonics`, () => {
     const source = (f, h, i) => wave(f, i) + h * wave(2 * f, i) + h / 2 * wave(3 * f, i);
-    for (const [f, g] of [[180, 215], [180, 220], [160, 200]]) {
-      const a = signal((i) => 0.25 * source(f, 0.3, i));
+    for (const [f, g, gain = 2] of [
+      [180, 215], [180, 220], [160, 200], [160, 200, 1], [160, 200, 0.9], [180, 215, 1],
+    ]) {
+      const a = signal((i) => gain * 0.125 * source(f, 0.3, i));
       const b = signal((i) => 0.125 * source(g, 0.5, i));
       const left = signal((i) => a[i] + b[i]);
       for (const sign of [1, -1]) {
@@ -420,9 +422,9 @@ for (const rate of [16000, 44100, 48000]) {
         for (const channels of [[left, right], [right, left, new Float32Array(a.length)]]) {
           const output = convertChannels(rate, channels, [128]);
           assert.equal(output.length, 6400);
-          for (const [hz, level] of [[f, 8192], [g, 4096], [2 * g, 2048], [3 * g, 1024]]) {
+          for (const [hz, level] of [[f, gain * 4096], [g, 4096], [2 * g, 2048], [3 * g, 1024]]) {
             assert.ok(tailAmplitude(output, hz) > level / (2 * channels.length),
-              `${f}, ${g}, sign ${sign}, ${channels.length} channels, ${hz} Hz`);
+              `${f}, ${g}, gain ${gain}, sign ${sign}, ${channels.length} channels, ${hz} Hz`);
           }
         }
       }
