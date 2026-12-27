@@ -71,12 +71,9 @@ def _is_repetition_loop(norm: str) -> bool:
 
 
 def _is_answer_list(distinct: set[str], width: int) -> bool:
-    if all(_ANSWER_LABEL.fullmatch(item) for item in distinct):
-        return True
-    # 「エービー、エー、ビー」のように一周期とその両部分が独立した項目なら、表記を問わず一問ずつ数える。
-    whole = max(distinct, key=len)
-    return len(whole) == width and any(
-        distinct == {whole, whole[:i], whole[i:]} for i in range(1, width)
+    # 各項目が一周期以内なら「左右、左、右左、右」のように周期をまたぐ項目も一問と数える。
+    return all(len(item) <= width for item in distinct) or all(
+        _ANSWER_LABEL.fullmatch(item) for item in distinct
     )
 
 
