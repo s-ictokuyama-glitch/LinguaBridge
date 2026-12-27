@@ -97,12 +97,20 @@ def _accepts_context(engine: TranslationEngine) -> bool:
     return len(positional) >= 3
 
 
+def _claim_interrupted_switches(client: Client, pending: Iterable[Utterance]) -> None:
+    if client.lang is None or not client.resuming_history:
+        return
+    for utterance in pending:
+        # 同じ発話を再送待ちの一接続が引き継げるのは一人分だけ。
+        if utterance.seq not in client.switch_seqs and utterance.interrupted_switches[client.lang] > 0:
+            utterance.interrupted_switches[client.lang] -= 1
+            client.switch_seqs.add(utterance.seq)
+
+
 def _is_recorded_switch(client: Client, utterance: Utterance) -> bool:
-    # 再送開始後に旧接続が離脱すると、切替は発話側に残る。
-    # その分を引き継げるのは再参加時の言語で履歴を復元している接続だけ。
-    return utterance.seq in client.switch_seqs or (
-        client.resuming_history and client.lang is not None
-        and utterance.interrupted_switches[client.lang] > 0
+    return (
+        client.lang is not None and utterance.seq in client.switch_seqs
+        and client.lang not in utterance.translations
     )
 
 
@@ -228,12 +236,10 @@ class CaptionDelivery:
         self._recording_switches.clear()
         for client_id, pending in self._pending_history():
             client = self.roster.get(client_id)
-            if client is None or client.lang is None:
+            if client is None:
                 continue
             for utterance in pending:
-                if (_is_recorded_switch(client, utterance)
-                        and client.lang not in utterance.translations
-                        and recorded(utterance.seq)):
+                if _is_recorded_switch(client, utterance) and recorded(utterance.seq):
                     self._recording_switches[client_id] = utterance.seq
         return bool(self._recording_switches)
 
@@ -738,6 +744,11 @@ class CaptionDelivery:
                             client.switch_seqs.remove(utterance.seq)
                             utterance.interrupted_switches[client.lang] += 1
             client.switch_seqs.clear()
+            # 旧接続の離脱より再参加が早い場合も、言語を戻す前に引継ぎを確定する。
+            for client_id, pending in self._pending_history():
+                peer = self.roster.get(client_id)
+                if peer is not None and peer.lang == client.lang:
+                    _claim_interrupted_switches(peer, pending)
         self._replays.pop(client.id, None)
         self._remove_refresh(client.id)
 
@@ -817,11 +828,7 @@ class CaptionDelivery:
             await self.roster.retry(client)
             return
         client.resuming_history = True
-        for utterance in missing:
-            # 同じ言語へ切り替えた人数分を残し、一人の取消で他の生徒の保存を失わない。
-            if utterance.interrupted_switches[client.lang] > 0:
-                utterance.interrupted_switches[client.lang] -= 1
-                client.switch_seqs.add(utterance.seq)
+        _claim_interrupted_switches(client, missing)
         self._replays[client.id] = deque(missing)
         self._mt_idle.clear()
         self._mt_work.set()
