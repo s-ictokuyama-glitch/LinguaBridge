@@ -206,6 +206,13 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
     "まあ、あら、おやの二語を比べてください。",
     "うーん、賛成です、反対ですの二つを選んでください。",
     "えー、びー、しーの二文字を読んで、残りを書きます。",
+    "えー、びー、しーから異なる二文字を選ぶと組み合わせは三通りです。",
+    "えー、Ｂ、Ｃから異なる２文字を選んでください。",
+    "えー、２、３から順序を考えずに取り出します。",
+    "２，えー，３の中から好きなものを選びましょう。",
+    "あら、おや、まあから最初の一語を使います。",
+    "うーん、賛成です、反対ですから一番近いものに丸を付けます。",
+    "まあ、「あら、おや」、さようならから一語ずつ書き写します。",
 ])
 def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None:
     assert strip_fillers_for_mt(spoken) == spoken
@@ -236,6 +243,10 @@ def test_list_introduction_preserves_complete_sentences(heading: str, items: str
     ("選択肢は、えっと、１、２、３の三択です。", "選択肢は、１、２、３の三択です。"),
     ("二つの選択肢は、えっと、賛成です、反対です。", "二つの選択肢は、賛成です、反対です。"),
     ("次の三つから選びます。えー、まず説明します。", "次の三つから選びます。まず説明します。"),
+    ("先生は、えっと、明日から実験を始めます。", "先生は、明日から実験を始めます。"),
+    ("まず、えー、ここから始めます。", "まず、ここから始めます。"),
+    ("えー、まあ、今から二文字を選びます。", "今から二文字を選びます。"),
+    ("えー、分からない人は後で聞いてください。", "分からない人は後で聞いてください。"),
 ])
 def test_list_introduction_still_allows_an_actual_hesitation(spoken: str, expected: str) -> None:
     assert strip_fillers_for_mt(spoken) == expected
@@ -374,6 +385,10 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param(
+            "びー、しーから異なる二文字を選ぶと組み合わせは三通りです。",
+            "えー、びー、しーから異なる二文字を選ぶと組み合わせは三通りです。", id="modified-selection",
+        ),
         pytest.param(
             "まあ、あら、おやの二語を選んで、残りの一語で文を作ります。",
             "うーん、あら、おやの二語を選んで、残りの一語で文を作ります。", id="choose-subset",
