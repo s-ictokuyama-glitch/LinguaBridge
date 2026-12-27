@@ -114,6 +114,14 @@ def _is_recorded_switch(client: Client, utterance: Utterance) -> bool:
     )
 
 
+def _available_translation(utterance: Utterance, lang: str, *, replay: bool) -> Translation | None:
+    # 再送中に元の言語に戻した場合も、閲覧用に完成した訳を使える。
+    translation = utterance.translations.get(lang)
+    if translation is None and replay:
+        return utterance.replay_translations.get(lang)
+    return translation
+
+
 def _caption_payload(utterance: Utterance, translation: Translation, delay_ms: int) -> dict:
     return proto.Caption(
         seq=utterance.seq, ja=utterance.text_ja, text=translation.text,
@@ -508,9 +516,7 @@ class CaptionDelivery:
         epoch = self._lesson_epoch if expected_epoch is None else expected_epoch
         if epoch != self._lesson_epoch:
             return None
-        translation = utterance.translations.get(lang)
-        if translation is None and replay:
-            translation = utterance.replay_translations.get(lang)
+        translation = _available_translation(utterance, lang, replay=replay)
         if translation is not None:  # 再接続復元ジョブは翻訳済みのことがある
             return translation
         mt_text, context, context_hash = self._prepared_mt_input(utterance, epoch)
@@ -631,7 +637,9 @@ class CaptionDelivery:
                 selected = client.lang
                 if client.caption_languages.get(job.utterance.seq) == selected:
                     continue
-                translated = translation if selected == lang else job.utterance.translations.get(selected)
+                translated = translation if selected == lang else _available_translation(
+                    job.utterance, selected, replay=live is None,
+                )
                 if translated is not None:
                     if selected not in captions:
                         captions[selected] = encode_payload(
