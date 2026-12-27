@@ -189,13 +189,14 @@ for (const frequency of [12000, 18000]) {
   });
 }
 
-for (const [frequency, gain] of [
+for (const [frequency, gain, amplitude = 0.125] of [
   [12000, 0.2], [12000, 0.75], [9750, 0.18], [9750, 0.24], [9375, 0.2], [9375, 1 / 32],
+  [8250, 0.5], [9000, 0.75], [9375, 0.5], [10500, 0.75], [9750, 0.2, 1 / 32],
 ]) {
   const rate = 48000;
   const tone = (hz, amplitude) => Float32Array.from({ length: 2 * rate / 5 }, (_, i) =>
     amplitude * Math.sin(2 * Math.PI * hz * i / rate));
-  const voice = tone(375, 0.125);
+  const voice = tone(375, amplitude);
   const high = tone(frequency, gain);
   const left = voice.map((v, i) => v + high[i]);
   const otherVoice = tone(750, 0.125);
@@ -304,21 +305,24 @@ for (const rate of [16000, 48000]) {
     }
   });
 
-  for (const extra of [null, 3000, ...frequencies]) {
+  for (const extra of [null, 3000, "separate", ...frequencies]) {
     const fourth = extra === 3000;
-    const label = fourth ? "with a fourth tone" : extra ? `with ${extra} Hz four times louder` : "at equal gains";
+    const separate = extra === "separate";
+    const label = separate ? "with an independent microphone" :
+      fourth ? "with a fourth tone" : extra ? `with ${extra} Hz four times louder` : "at equal gains";
     test(`${rate} Hz preserves each tone in a cycle of opposed microphones ${label}`, () => {
       const [a, b, c] = tones.map((ch, i) => frequencies[i] === extra ? ch.map((v) => 4 * v) : ch);
       const inputs = [
         a.map((v, i) => v + b[i] + (fourth ? d[i] : 0)),
         c.map((v, i) => v - a[i] + (fourth ? 3 * d[i] : 0)),
         b.map((v, i) => -v - c[i] - (fourth ? 4 * d[i] : 0)),
-        new Float32Array(a.length),
+        separate ? d.map((v) => v / 8) : new Float32Array(a.length),
       ];
       for (const order of ["012", "021", "102", "120", "201", "210", "3012", "0312", "0132", "0123"]) {
+        if (separate && order.length === 3) continue;
         const mixed = convertChannels(rate, Array.from(order, (k) => inputs[k]), [128]);
         assert.equal(mixed.length, 6400);
-        for (const hz of fourth ? [...frequencies, 3000] : frequencies) {
+        for (const hz of fourth || separate ? [...frequencies, 3000] : frequencies) {
           let sine = 0;
           let cosine = 0;
           for (let i = 3200; i < mixed.length; i++) {
@@ -327,7 +331,7 @@ for (const rate of [16000, 48000]) {
             cosine += mixed[i] * Math.cos(angle);
           }
           const amplitude = 2 * Math.hypot(sine, cosine) / 3200;
-          const inputAmplitude = hz === 3000 ? 256 : hz === extra ? 16384 : 4096;
+          const inputAmplitude = hz === 3000 ? (separate ? 32 : 256) : hz === extra ? 16384 : 4096;
           const singleMic = inputAmplitude / order.length;
           assert.ok(amplitude > singleMic / 4, `${order} ${hz} Hz amplitude ${amplitude}`);
         }
