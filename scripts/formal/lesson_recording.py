@@ -577,7 +577,14 @@ async def publication_switch_case(parent, action, lang):
             mt.complete()
             await settle(lambda: len(socket.captions) == 1, pipeline)
             await lesson.set_lang(client, target)
-            if action == "reverted":
+            if action == "reverted_after_rejoin":
+                await settle(lambda: mt.pending, pipeline)
+                replacement = await pipeline.roster.add(Student(), "student", target)
+                await pipeline.captions.replay_history(replacement, 0)
+                await lesson.leave(client)
+                client = replacement
+            reverted = action in ("reverted", "reverted_after_rejoin")
+            if reverted:
                 await lesson.set_lang(client, lang)
                 other = await pipeline.roster.add(Student(), "student", target)
                 await pipeline.captions.replay_history(other, 0)
@@ -637,7 +644,7 @@ async def publication_switch_case(parent, action, lang):
                 await room.control("start")
                 if lesson.state != "live":
                     return Violation("switch_restart", room.trace, [["live"]], [[lesson.state]])
-            expected = [[1, lang]] if action == "reverted" else [[1, lang], [1, target]]
+            expected = [[1, lang]] if reverted else [[1, lang], [1, target]]
             actual = [[seq, code] for seq, _, code, _ in socket.captions]
             if actual != expected:
                 return Violation("ending_delivery", room.trace, expected, actual)
@@ -809,7 +816,7 @@ async def explore(parent):
             if result:
                 failures.append(asdict(result))
         publication_actions = (
-            "reverted", "write_first", "translation_first", "second_rejoin",
+            "reverted", "reverted_after_rejoin", "write_first", "translation_first", "second_rejoin",
             "two_switches", "separate_rejoins", "overlapping_replays",
         )
         for action, lang in itertools.product(publication_actions, ("en", "zh")):
