@@ -216,10 +216,18 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       let a = left[center] * filter[middle];
       let b = right[center] * filter[middle];
       // 位相0の係数は中央の左右で等しい。末尾の窓端は0。
-      for (let t = 0; t < middle; t++) {
+      // 左右対称な係数を2組ずつ読む。丸めが変わらないよう加算順は保つ。
+      let t = 0;
+      for (; t + 1 < middle; t += 2) {
         const end = i + taps - 2 - t;
         a += (left[i + t] + left[end]) * filter[t];
         b += (right[i + t] + right[end]) * filter[t];
+        a += (left[i + t + 1] + left[end - 1]) * filter[t + 1];
+        b += (right[i + t + 1] + right[end - 1]) * filter[t + 1];
+      }
+      if (t < middle) {
+        a += (left[center - 1] + left[center + 1]) * filter[t];
+        b += (right[center - 1] + right[center + 1]) * filter[t];
       }
       power += a * a + b * b;
       cross += a * b;
