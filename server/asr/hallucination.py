@@ -79,11 +79,17 @@ def _has_distinct_short_items(text: str, norm: str) -> bool:
         return norm not in (norm + norm)[1:-1]
 
     items = [part.lower() for part in _STRIP_PATTERN.split(text) if part]
-    if len(set(items)) < 3:
+    distinct = set(items)
+    if len(distinct) < 3:
         return False
     # 漢数字と英数字の解答は区切りごとに一問と数える。音列だけは折り返しの重複を一拍にまとめる。
-    if not all(_ANSWER_LABEL.fullmatch(item) for item in items):
-        if any(len(item) % width for item in items):
+    if not all(_ANSWER_LABEL.fullmatch(item) for item in distinct):
+        # 「エービー、エー、ビー」のように一周期とその両部分が独立した項目なら区切りを残す。
+        whole = max(distinct, key=len)
+        whole_and_parts = len(whole) == width and any(
+            distinct == {whole, whole[:i], whole[i:]} for i in range(1, width)
+        )
+        if not whole_and_parts and any(len(item) % width for item in distinct):
             return False
         if len(items) % 2 == 0 and items == items[::-1]:
             items.pop(len(items) // 2)
