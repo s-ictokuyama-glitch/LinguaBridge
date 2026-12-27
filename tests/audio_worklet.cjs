@@ -369,6 +369,16 @@ for (const rate of [16000, 48000]) {
   const tones = frequencies.map(tone);
   const d = tone(3000).map((v) => v / 16);
 
+  function tailAmplitude(output, hz) {
+    let sine = 0, cosine = 0;
+    for (let i = 3200; i < output.length; i++) {
+      const angle = 2 * Math.PI * hz * i / 16000;
+      sine += output[i] * Math.sin(angle);
+      cosine += output[i] * Math.cos(angle);
+    }
+    return Math.hypot(sine, cosine) / 1600;
+  }
+
   test(`${rate} Hz a late opposing voice remains audible beneath independent background sound`, () => {
     const [a, b, c] = tones;
     const upper = tone(3 * frequencies[0]);
@@ -381,11 +391,7 @@ for (const rate of [16000, 48000]) {
         const output = convertChannels(rate, channels, [128]);
         assert.equal(output.length, 6400);
         for (const hz of frequencies.slice(0, 2)) {
-          let energy = 0;
-          for (let i = 3200; i < output.length; i++) {
-            energy += output[i] * Math.sin(2 * Math.PI * hz * i / 16000);
-          }
-          assert.ok(Math.abs(energy) / 1600 > 4096 / channels.length, `${delay} ${channels.length} ${hz}`);
+          assert.ok(tailAmplitude(output, hz) > 4096 / channels.length, `${delay} ${channels.length} ${hz}`);
         }
       }
     }

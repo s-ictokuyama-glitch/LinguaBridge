@@ -80,6 +80,9 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.bandChecked = new Float64Array(32 * 32);
     this.bandUntil = new Float64Array(32 * 32);
     this.sameSource = new Uint8Array(32 * 32);
+    this.meanCorrelation = new Float32Array(32 * 32);
+    this.checkedCorrelation = new Float32Array(32 * 32);
+    this.correlationAt = new Float64Array(32 * 32);
     this.cycleChannels = new Int8Array(3);
     this.opposed = new Uint32Array(32);
     this.cyclePole = Math.exp(-2 * Math.PI * 1000 / sampleRate);
@@ -308,11 +311,24 @@ class PCM16Downsampler extends AudioWorkletProcessor {
 
   // 一つの音を両マイクで拾った後、別の声が加わると、全体の相関が正の
   // ままでも一方の声だけが消える。符号にかかわらず再検査する。
-  sourceSeparated(index, cross, powerProduct) {
+  sourceSeparated(index, cross, powerProduct, count) {
     const same = cross * cross > 0.98 * powerProduct;
-    const separated = this.sameSource[index] && !same;
+    // 片方だけに環境音があるときは、発声前から完全な同相にならない。
+    // 短い揺れは平均し、最後に調べた相関からの変化で再検査する。
+    const elapsed = this.totalInput + count - this.correlationAt[index];
+    const weight = Math.min(1, 2 * elapsed / this.correlationWindow);
+    const mean = this.meanCorrelation[index] +=
+      (cross / Math.sqrt(powerProduct) - this.meanCorrelation[index]) * weight;
+    this.correlationAt[index] = this.totalInput + count;
+    const peak = Math.max(this.checkedCorrelation[index], mean);
+    this.checkedCorrelation[index] = peak;
+    const separated = this.sameSource[index] && !same ||
+      (peak > 0.2 && peak - mean > 0.12);
     this.sameSource[index] = same ? 1 : 0;
-    if (separated) this.bandChecked[index] = 0;
+    if (separated) {
+      this.checkedCorrelation[index] = mean;
+      this.bandChecked[index] = 0;
+    }
     return separated;
   }
 
@@ -370,7 +386,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const weight = Math.min(1, left.length / this.correlationWindow);
     const mean = this.correlations[1] += (cross / left.length - this.correlations[1]) * weight;
     const first = this.opposedFrames === null;
-    if (this.sourceSeparated(1, cross, leftPower * rightPower) || first && cross >= 0 ||
+    if (this.sourceSeparated(1, cross, leftPower * rightPower, left.length) || first && cross >= 0 ||
         (this.opposedFrames >= minimum && cross < 0 && this.hasComplexSum(left, right, 0, left.length)) ||
         (first || this.bandLoss[1] || this.opposedFrames >= minimum ||
         mean * left.length < -0.07 * Math.sqrt(leftPower * rightPower))
@@ -460,6 +476,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const history = this.correlations;
     const weight = Math.min(1, count / this.correlationWindow);
     let opposing = false;
+    let sharedInput = false;
     let opposedPairs = 0;
     let changed = 0;
     const minimum = this.sampleRate * 0.004;
@@ -510,6 +527,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
           }
         }
         const correlation = dot / (norms[c] * norms[j]);
+        if (this.meanCorrelation[index] > 0.2) sharedInput = true;
         // 和で失われる電力は -2 * dot。ステレオ同様、消失率の二乗で継続時間を重み付けする。
         const prior = this.lostFrames[index];
         const average = history[index] + (dot / count - history[index]) * weight;
@@ -517,7 +535,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         // 捨てる前に、直近の電力差が続く組については帯域の確認を完了させる。
         const a = this.recentPower[c], b = this.recentPower[j];
         const unequal = Math.max(a, b) > 1.5 * Math.min(a, b);
-        const separated = this.sourceSeparated(index, dot, norms[c] ** 2 * norms[j] ** 2);
+        const separated = this.sourceSeparated(index, dot, norms[c] ** 2 * norms[j] ** 2, count);
         const initial = !this.totalInput && dot >= 0;
         if (initial || separated || this.bandLoss[index] || (prior > 0 && dot >= 0 && unequal) ||
             (this.activeInputs <= 2 && prior >= minimum && dot < 0 && this.hasComplexSum(channel, previous, offset, end)) ||
@@ -583,7 +601,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.recentPower.fill(0);
       this.polarities.fill(1, 0, size);
       // 周期的な信号でも毎回同じ位相だけを調べない。
-      this.checkAfter = this.correlationWindow + count;
+      this.checkAfter = (sharedInput ? this.correlationWindow / 4 : this.correlationWindow) + count;
     } else {
       this.checkAfter = 0;
     }
@@ -737,6 +755,9 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.bandUntil.fill(0);
       this.bandLoss.fill(0);
       this.sameSource.fill(0);
+      this.meanCorrelation.fill(0);
+      this.checkedCorrelation.fill(0);
+      this.correlationAt.fill(0);
       this.cycleMemory = 0;
       this.recentPower.fill(0);
       this.checkAfter = 0;
