@@ -45,7 +45,8 @@ _WORD_LIST_RE = re.compile(rf"{_WORDS}[。．！!]?")
 # 発話の引用に選択肢の引用が含まれる場合も、外側の括弧までを一つとする。
 _QUOTE = r"(?:「(?:[^「」]++|「[^「」]*」)++」|『(?:[^『』]++|『[^『』]*』)++』)"
 _FILLER_ITEM = rf"(?:(?:{_FILLER_ALT}){_LIST_SEP})"
-_NUMBER = r"[〇零一二三四五六七八九十百0-9０-９]+"
+_NUMBER_CHAR = r"[〇零一二三四五六七八九十百0-9０-９]"
+_NUMBER = rf"{_NUMBER_CHAR}+"
 _UNIT = r"(?:文字|語|音|つ|個|択)"
 _COUNT = rf"{_NUMBER}{_UNIT}"
 _ORDINAL = rf"(?:第{_NUMBER}(?:{_UNIT}|番)|{_NUMBER}(?:{_UNIT}|番)[目め])"
@@ -103,9 +104,12 @@ _REFERENCE_RE = re.compile(_COUNT_REFERENCE)
 
 # 前置された個数は、後続の一文に実際に並ぶ項目と照合する。
 _LIST_LABEL = r"(?:選択肢|候補|返事|例|感動詞)"
+_LIST_COUNTER = rf"(?:{_UNIT}|種類)"
+# 見出しには必ず項目名か、数字の末尾と助数詞がある。引用の探索はその場合だけ行う。
+_LIST_HEADING_CUE_RE = re.compile(rf"{_LIST_LABEL}|{_NUMBER_CHAR}{_LIST_COUNTER}")
 _LIST_HEADING_RE = re.compile(
     rf"{_QUOTE}|(?:"
-    rf"(?:{_LIST_LABEL}[はを])?(?:次の)?(?P<size>{_NUMBER})(?:{_UNIT}|種類)(?:の[一-龠々]+)?"
+    rf"(?:{_LIST_LABEL}[はを])?(?:次の)?(?P<size>{_NUMBER}){_LIST_COUNTER}(?:の[一-龠々]+)?"
     r"(?:は|です|を?読みます|から選(?:びます|んでください))?"
     rf"|{_LIST_LABEL}は?)[、，,。．：:\s]+"
 )
@@ -243,7 +247,7 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     """
     cleaned = text_ja.strip()
     match = _CANDIDATE_RE.search(cleaned)
-    if match and _LIST_HEADING_RE.search(cleaned):
+    if match and _LIST_HEADING_CUE_RE.search(cleaned):
         announced = _strip_around_announced_lists(cleaned)
         if announced is not None:
             return announced
