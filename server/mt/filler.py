@@ -45,7 +45,8 @@ _WORD_LIST_RE = re.compile(rf"{_WORDS}[。．！!]?")
 # 発話の引用に選択肢の引用が含まれる場合も、外側の括弧までを一つとする。
 _QUOTE = r"(?:「(?:[^「」]++|「[^「」]*」)++」|『(?:[^『』]++|『[^『』]*』)++』)"
 _FILLER_ITEM = rf"(?:(?:{_FILLER_ALT}){_LIST_SEP})"
-_NUMBER_CHAR = r"[〇零一二三四五六七八九十百0-9０-９]"
+_NUMBER_CHARS = "〇零一二三四五六七八九十百0123456789０１２３４５６７８９"
+_NUMBER_CHAR = rf"[{_NUMBER_CHARS}]"
 _NUMBER = rf"{_NUMBER_CHAR}+"
 _UNIT = r"(?:文字|語|音|つ|個|択)"
 _COUNT = rf"{_NUMBER}{_UNIT}"
@@ -94,7 +95,10 @@ _REPLY_END = r"\s*(?:[。．]|$)"
 _REPLY_NOUN = r"(?:答え|正解|解答|回答)"
 # 漢字を含む列は、解答の見出しと列全体にかかる助詞がそろう場合に保護する。
 _ANSWER_LIST = rf"{_REPLY_NOUN}[はがも]?{_LIST_SEP}(?:{_READ_ITEM}{_LIST_SEP}){{2,}}+(?={_POSTPOSITION})"
-_REPLY_LABEL = rf"(?:[はがも]|{_REPLY_NOUN})"
+_NUMBER_LABEL_CHARS = _NUMBER_CHARS + "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
+_NUMBER_LABEL = rf"[{_NUMBER_LABEL_CHARS}]"
+_REPLY_CUES = "はがもえ解答す、，,…)）" + _NUMBER_LABEL_CHARS
+_REPLY_LABEL = rf"(?:[はがも]|{_REPLY_NOUN}|{_NUMBER_LABEL}[)）]?)"
 # 「前者は、…、後者は、…」のように次の題が続くときも、直前の答えはそこで完結する。
 _TOPIC_CHAR = r"[^、，,…\s。．！？!?]"
 _NEXT_TOPIC_RE = re.compile(
@@ -110,8 +114,14 @@ _DEPENDENT = (
     rf"{_REPLY_SEP}(?:を|[がにでとはのも](?=[一-龠々])"
     r"|(?:です|でした|でしょう|である|だ|だった|だろう)(?:か|よ|よね|ね)?(?=[、，,。．！？!?\s]|$))"
 )
+# 個数の指示が別の発話に分かれても、二つの名詞述語に挟まれた返事を残す。
+_NOMINAL_REPLY = r"[一-龠々ァ-ヶーＡ-Ｚａ-ｚA-Za-z]++です"
+_PARALLEL_REPLIES = (
+    rf"(?:^|(?<=[。．]))\s*{_NOMINAL_REPLY}{_REPLY_SEP}(?:{_FILLER_ALT})"
+    rf"{_REPLY_SEP}{_NOMINAL_REPLY}(?={_REPLY_END})"
+)
 _REMAINING_RE = re.compile(
-    rf"(?:{_EMBEDDED_LIST}|{_QUOTE}|{_ANSWER_LIST}|{_REPLY})"
+    rf"(?:{_EMBEDDED_LIST}|{_QUOTE}|{_ANSWER_LIST}|{_REPLY}|{_PARALLEL_REPLIES})"
     rf"|(^|{_SEP}+)(?:{_FILLER_ALT})(?:{_READING}|(?={_DEPENDENT})|({_SEP}+|$))"
 )
 
@@ -155,7 +165,8 @@ _EXPLICIT_LIST_RE = re.compile(rf"{_LIST_LABEL}|次の{_NUMBER}")
 _CHOICE_PROMPT_RE = re.compile(r"[^。．！？!?]*(?:どちら|どっち|いずれ|選[ばびぶべぼん])")
 # 番号と次の番号の間、または一文を占める語を削ると、答えが空になる。
 _ANSWER = (
-    rf"(?:{_ITEM_NUMBER}(?:{_FILLER_ALT})(?=\s*(?:[。．]|$)|{_LIST_SEP}{_ITEM_NUMBER})"
+    rf"(?:{_ITEM_NUMBER}(?:{_FILLER_ALT})(?=\s*(?:[。．]|$)"
+    rf"|{_LIST_SEP}(?:{_ITEM_NUMBER}|{_TOPIC_CHAR}*{_NUMBER_LABEL}[)）]?{_REPLY_SEP}))"
     rf"|(?:^|(?<=[。．]))\s*(?:{_FILLER_ALT})\s*(?=[。．]|$))"
 )
 _HEADING_SEP = r"、，,。．：:！？!?・\s"
@@ -261,14 +272,22 @@ def _strip_around_lists(text: str) -> str | None:
     for count in _QUOTE_OR_LIST_END_RE.finditer(text):
         if count[0].startswith(("「", "『")):
             continue
+        previous: list[re.Match[str]] = []
         items: list[re.Match[str]] = []
         for item in _LIST_ITEM_RE.finditer(text, offset, count.start()):
             if item[0] in ("。", "．"):
-                items.clear()
+                previous, items = items, []
             else:
                 items.append(item)
         if not items:
             continue
+        # 「以上の三つ」等は直前の一文を指す。実際に読み上げた項目数と照合する。
+        if (
+            count["size"] and previous and len(items) == 1
+            and (items[0][0] in ("以上", "上記") or _REFERENCE_RE.fullmatch(items[0][0]))
+            and len(previous) == _item_count(count["size"])
+        ):
+            items = previous
         # 「の」を省いた数量は、直前にその数の項目がそろった時だけ列挙として扱う。
         if count["size"] and not count[0].startswith("の"):
             available = len(items) - int(items[0][0].endswith("は"))
@@ -348,12 +367,13 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     """
     cleaned = text_ja.strip()
     match = _CANDIDATE_RE.search(cleaned)
-    heading = match and _HEADING_INITIAL_RE.search(cleaned) and _LIST_HEADING_CUE_RE.search(cleaned)
+    initial = match and _HEADING_INITIAL_RE.search(cleaned)
+    heading = initial and _LIST_HEADING_CUE_RE.search(cleaned)
     if heading:
         announced = _strip_around_announced_lists(cleaned)
         if announced is not None:
             return announced
-    if match and (heading or "の" in cleaned or "から" in cleaned) and _LIST_END_RE.search(cleaned):
+    if match and (heading or (initial and "の" in cleaned) or "から" in cleaned) and _LIST_END_RE.search(cleaned):
         result = _strip_around_lists(cleaned)
         if result is not None:
             return result
@@ -372,8 +392,8 @@ def strip_fillers_for_mt(text_ja: str) -> str:
             # 解答の見出しや連続した区切りの直後だけ、次の設問まで調べる。
             and (
                 start < 2
-                or (cleaned[start - 2] not in "はがもえ解答、，,…" and not cleaned[start - 2].isspace())
-                or not _NEXT_TOPIC_RE.match(cleaned, end)
+                or (cleaned[start - 2] not in _REPLY_CUES and not cleaned[start - 2].isspace())
+                or (not cleaned.endswith("です", 0, start - 1) and not _NEXT_TOPIC_RE.match(cleaned, end))
             )
         ):
             return cleaned[:start] + cleaned[end:]
