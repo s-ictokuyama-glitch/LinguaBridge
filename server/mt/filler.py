@@ -82,8 +82,10 @@ _READING_TAIL = rf"(?:{_READ_ITEM}{_LIST_SEP})*+{_READ_ITEM}(?={_READING_END})"
 # 漢字で始まる節なら、漢字の直後か列挙の末尾に読み上げの指示がある場合だけ保護する。
 _KANJI_CLAUSE_RE = re.compile(rf"[一-龠々]++(?!{_INFLECTION}|{_READING_END}|{_LIST_SEP}{_READING_TAIL})")
 _READING = rf"{_LIST_SEP}(?!{_FILLER_ITEM}*+{_TOPIC_START}){_READING_TAIL}"
+# 助詞の後の唯一の語や独立した一文を消すと、解答が空になる。次の文の区切りは残す。
+_REPLY = rf"(?:[はがも][、，,…\s]+|[。．]\s*)(?:{_FILLER_ALT})(?=\s*(?:[。．]|$))"
 _REMAINING_RE = re.compile(
-    rf"(?:{_EMBEDDED_LIST}|{_QUOTE})"
+    rf"(?:{_EMBEDDED_LIST}|{_QUOTE}|{_REPLY})"
     rf"|(^|{_SEP}+)(?:{_FILLER_ALT})(?:{_READING}|({_SEP}+|$))"
 )
 
