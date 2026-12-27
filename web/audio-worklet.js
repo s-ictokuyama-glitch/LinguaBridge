@@ -218,27 +218,32 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     return Math.abs(a - b) > -2 * cross && -cross < 0.9 * Math.min(a, b);
   }
 
-  // 音量差のある共通音に埋もれた逆相を調べる。和を前後の標本で
-  // 最小二乗予測し、同じ係数で両入力の主成分を除いた残差を比べる。
-  losesResidual(left, right, offset, end) {
-    const lag = Math.max(1, Math.round(this.sampleRate / 4000));
-    let sumPower = 0, sumCross = 0, sumNeighbors = 0;
-    let power = 0, cross = 0, neighbors = 0;
-    for (let i = offset + lag; i < end - lag; i++) {
-      const a = left[i], b = right[i];
-      const x = left[i - lag] + left[i + lag];
-      const y = right[i - lag] + right[i + lag];
-      sumPower += (a + b) ** 2;
-      sumCross += (a + b) * (x + y);
-      sumNeighbors += (x + y) ** 2;
-      power += a * a + b * b;
-      cross += a * x + b * y;
-      neighbors += x * x + y * y;
+  // 音量差で全体の相関からは判定できないときだけ、送信帯域を周波数別に調べる。
+  // Goertzel 法で和と差を比較し、一方でほぼ消える成分の電力が小さい方を選ぶ。
+  losesBand(left, right, offset, end) {
+    const length = Math.min(128, end - offset);
+    const bands = Math.floor(length * Math.min(1, TARGET_RATE / this.sampleRate) / 2);
+    let lostInSum = 0, lostInDifference = 0, total = 0;
+    for (let k = 1; k <= bands; k++) {
+      const coeff = 2 * Math.cos(2 * Math.PI * k / length);
+      let u = 0, v = 0, p = 0, q = 0;
+      for (let i = offset; i < offset + length; i++) {
+        const sum = left[i] + right[i] + coeff * u - v;
+        const difference = left[i] - right[i] + coeff * p - q;
+        v = u;
+        u = sum;
+        q = p;
+        p = difference;
+      }
+      const plus = u * u + v * v - coeff * u * v;
+      const minus = p * p + q * q - coeff * p * q;
+      total += plus + minus;
+      if (plus * 19 < minus) lostInSum += minus;
+      if (minus * 19 < plus) lostInDifference += plus;
     }
-    if (!sumPower) return false;
-    const gain = sumCross / sumPower;
-    const residual = neighbors - 2 * gain * cross + gain * gain * power;
-    return residual > 1e-8 * power && sumNeighbors - gain * sumCross < 0.1 * residual;
+    // 独立した雑音では一部のビンだけが偶然に打ち消し合う。対象の帯域が
+    // 全電力の1割を超え、かつ反転で失う電力の方が小さいことを求める。
+    return lostInSum > lostInDifference && lostInSum > 0.1 * total ? lostInSum / total : 0;
   }
 
   stereoPolarity(left, right) {
@@ -269,18 +274,21 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         return passband;
       }
     }
+    const minimum = this.sampleRate * 0.004;
     if (cross >= 0) {
+      // 倍音の重なりで区間全体の符号が一時的に変わっても、同じ帯域の
+      // 打ち消しが続く間は、確定した逆相を最初から判定し直さない。
+      if (this.opposedFrames >= minimum && this.losesBand(left, right, 0, left.length)) return -1;
       this.opposedFrames = 0;
       return 1;
     }
     // 共通音があっても、逆相が続けば反転する。偶然の弱い負相関を除くため、
     // 相関係数の二乗で重み付けし、完全な逆相の4ms分を目安にする。
     const confidence = cross * cross / (leftPower * rightPower);
-    const minimum = this.sampleRate * 0.004;
     if (this.opposedFrames === null && confidence > 0.81) this.opposedFrames = minimum;
     this.opposedFrames = (this.opposedFrames ?? 0) + confidence * left.length;
     if (this.opposedFrames >= minimum && this.partialCancellation(leftPower, rightPower, cross)
-        && !this.losesResidual(left, right, 0, left.length)) return 1;
+        && !this.losesBand(left, right, 0, left.length)) return 1;
     return confidence > 0.98 || this.opposedFrames >= minimum ? -1 : 1;
   }
 
@@ -396,8 +404,12 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         }
         const correlation = dot / (norms[c] * norms[j]);
         // 和で失われる電力は -2 * dot。ステレオ同様、消失率の二乗で継続時間を重み付けする。
-        const loss = dot < 0 ? -2 * dot / power : 0;
         const prior = this.lostFrames[index];
+        const bandLoss = (prior >= minimum || correlation < -0.1)
+          && this.partialCancellation(norms[c] ** 2, norms[j] ** 2, dot)
+          ? this.losesBand(channel, previous, offset, end) : 0;
+        if (bandLoss) opposing = true;
+        const loss = Math.max(bandLoss, -2 * dot / power);
         const frames = loss > 0 ? prior + count * loss * loss : 0;
         this.lostFrames[index] = correlation < -0.9 ? 0 : frames;
         const average = history[index] + (dot / count - history[index]) * weight;
@@ -420,9 +432,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
             opposedPairs++;
           }
           // 循環の判定には全ての辺を残し、単独の部分逆相による反転だけを抑える。
-          if (polarity > 0 || correlation < -0.9 ||
-              !this.partialCancellation(this.recentPower[c], this.recentPower[j], average) ||
-              this.losesResidual(channel, previous, offset, end)) {
+          if (polarity > 0 || correlation < -0.9 || bandLoss ||
+              !this.partialCancellation(this.recentPower[c], this.recentPower[j], average)) {
             this.linkChannels(c, j, polarity, size);
           }
         }
