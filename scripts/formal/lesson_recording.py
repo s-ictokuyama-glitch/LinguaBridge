@@ -587,17 +587,21 @@ async def publication_switch_case(parent, action, lang):
                 mt.complete()
                 if lesson.state != "live":
                     return Violation("ordinary_replay_blocked_start", room.trace, [["live"]], [[lesson.state]])
-            elif action == "two_switches":
+            elif action in ("two_switches", "separate_rejoins", "overlapping_replays"):
                 await settle(lambda: mt.pending, pipeline)
                 peer = await pipeline.roster.add(Student(), "student", lang)
-                await lesson.set_lang(peer, target)
+                if action != "overlapping_replays":
+                    await lesson.set_lang(peer, target)
                 await lesson.leave(peer)
                 await lesson.leave(client)
                 first = await pipeline.roster.add(Student(), "student", target)
                 await pipeline.captions.replay_history(first, 0)
+                if action == "separate_rejoins":
+                    await lesson.set_lang(first, lang)
                 second = await pipeline.roster.add(socket, "student", target)
                 await pipeline.captions.replay_history(second, 0)
-                await lesson.set_lang(first, lang)
+                if action != "separate_rejoins":
+                    await lesson.set_lang(first, lang)
                 if await lesson.control("end") is not None:
                     return Violation("second_switch_lost", room.trace, [["pending"]], [["saved"]])
                 mt.complete()
@@ -652,6 +656,12 @@ def mutation_check(parent):
             "for u in utterances:\n                u.interrupted_switches[lang] += 1",
             "ending",
             "ordinary_replay_blocked_start",
+        ),
+        "forget_overlapping_replay": (
+            "self._transfer_resumed_switches(client)",
+            "pass",
+            "ending",
+            "second_switch_lost",
         ),
         "merge_interrupted_switches": (
             "utterance.interrupted_switches[client.lang] += 1",
@@ -752,6 +762,7 @@ def mutation_check(parent):
             module = {
                 "keep_cancelled_switch": "caption_delivery.py",
                 "merge_interrupted_switches": "caption_delivery.py",
+                "forget_overlapping_replay": "caption_delivery.py",
                 "skip_late_append": "recorder.py",
                 "skip_publication_rollback": "recording_files.py",
                 "forget_switch_on_rejoin": "caption_delivery.py",
@@ -797,7 +808,10 @@ async def explore(parent):
             counts["ending"] += 1
             if result:
                 failures.append(asdict(result))
-        publication_actions = ("reverted", "write_first", "translation_first", "second_rejoin", "two_switches")
+        publication_actions = (
+            "reverted", "write_first", "translation_first", "second_rejoin",
+            "two_switches", "separate_rejoins", "overlapping_replays",
+        )
         for action, lang in itertools.product(publication_actions, ("en", "zh")):
             result = await asyncio.wait_for(publication_switch_case(parent, action, lang), 10)
             counts["ending"] += 1
