@@ -61,6 +61,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       }
       // 位相0の間引き行列の最大行和と最大列和の積は、出力電力と入力電力の比の上限。
       this.powerBound = row * column;
+      // 8kHzの正弦波で隣接標本の差分電力と入力電力の比を求める。
+      this.bandEdgeDifference = 4 * Math.sin(Math.PI / (2 * this.ratio)) ** 2;
     } else {
       this.taps = 2;
       this.firTable = null;
@@ -171,11 +173,11 @@ class PCM16Downsampler extends AudioWorkletProcessor {
 
   // 強い帯域外の音で左右の相関が逆転する場合に、送信帯域での極性を確かめる。
   // 確認用の畳み込みだけに位相0の係数を使い、送出する標本は元の入力から作る。
-  passbandPolarity(left, right, inputLeft, inputRight, inputCross) {
+  passbandPolarity(left, right, inputLeft, inputRight, inputCross, offset = 0, length = left.length) {
     const taps = this.taps;
     const step = Math.floor(this.ratio);
-    if (left.length < taps + 8 * step) return 0;
-    const last = Math.floor((left.length - taps) / step);
+    if (length < taps + 8 * step) return 0;
+    const last = Math.floor((length - taps) / step);
     // まず区間に散らした6点で、残りを調べても判定が変わらない場合だけ除く。
     // それ以外は先頭から元の順序で全点を確認する。
     for (let pass = 0; pass < 2; pass++) {
@@ -185,7 +187,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       let rightPower = 0;
       let cross = 0;
       for (let j = 0; j < count; j++) {
-        const i = j * stride;
+        const i = offset + j * stride;
         let a = 0;
         let b = 0;
         for (let t = 0; t < taps; t++) {
@@ -315,12 +317,21 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const weight = Math.min(1, count / this.correlationWindow);
     let opposing = false;
     let opposedPairs = 0;
+    let highChannels = 0;
     let changed = 0;
     const minimum = this.sampleRate * 0.004;
     for (let c = 0; c < size; c++) {
       const channel = channels[c];
       partners[c] = -1;
       const end = channel ? Math.min(channel.length, offset + count) : offset;
+      if (this.firTable && norms[c]) {
+        let difference = 0;
+        for (let i = offset + 1; i < end; i++) {
+          const delta = channel[i] - channel[i - 1];
+          difference += delta * delta;
+        }
+        if (difference > this.bandEdgeDifference * norms[c] ** 2) highChannels |= 1 << c;
+      }
       if (this.recentPower[c] && norms[c] && this.hasDiscontinuity(channel, offset, end, this.lastSamples[c])) {
         changed |= 1 << c;
         this.recentPower[c] = 0;
@@ -338,6 +349,16 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         }
         let dot = 0;
         for (let i = offset; i < end; i++) dot += channel[i] * previous[i];
+        if ((highChannels & (1 << c)) && (highChannels & (1 << j))) {
+          const sign = this.passbandPolarity(channel, previous, norms[c] ** 2, norms[j] ** 2, dot, offset, end - offset);
+          if (sign && sign * dot <= 0) {
+            history[index] = 0;
+            this.lostFrames[index] = 0;
+            this.linkChannels(c, j, sign, size);
+            opposing = true;
+            continue;
+          }
+        }
         const correlation = dot / (norms[c] * norms[j]);
         // 和で失われる電力は -2 * dot。ステレオ同様、消失率の二乗で継続時間を重み付けする。
         const power = norms[c] ** 2 + norms[j] ** 2;
