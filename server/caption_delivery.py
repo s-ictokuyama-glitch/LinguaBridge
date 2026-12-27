@@ -494,6 +494,8 @@ class CaptionDelivery:
         if epoch != self._lesson_epoch:
             return None
         translation = utterance.translations.get(lang)
+        if translation is None and replay:
+            translation = utterance.replay_translations.get(lang)
         if translation is not None:  # 再接続復元ジョブは翻訳済みのことがある
             return translation
         mt_text, context, context_hash = self._prepared_mt_input(utterance, epoch)
@@ -561,14 +563,10 @@ class CaptionDelivery:
             self._mt_cache.put(
                 self._cache_key(mt_text, lang, context, context_hash=context_hash), text
             )
-        # 保存失敗から再試行までの間も、終了後の閲覧だけでは記録を更新しない。
-        # 先に切り替えた生徒が再参加したときは、その訳を保存に含める。
+        # 保存再試行中も閲覧用の訳は同じ発話の再送で共有し、配信前に記録を変えない。
         if replay and self._recording_closed:
-            requested = utterance.interrupted_switches[lang] > 0 or any(
-                c.lang == lang and utterance.seq in c.switch_seqs for c in self.roster.students()
-            )
-            if not requested:
-                return translation
+            utterance.replay_translations[lang] = translation
+            return translation
         utterance.translations[lang] = translation
         self._notify_translation(utterance, lang)
         return translation
@@ -625,7 +623,7 @@ class CaptionDelivery:
                             _caption_payload(job.utterance, translated, delay_ms)
                         )
                     if self.roster.send(client, captions[selected]):
-                        self._remember_caption(client, job.utterance.seq, selected)
+                        self._remember_translation(client, job.utterance, translated)
                     if live is not None and selected not in live.previewed:
                         live.previewed.add(selected)
                         self.roster.send_teacher(
@@ -655,6 +653,15 @@ class CaptionDelivery:
             if next_lang is None:
                 return
             lang = next_lang
+
+    def _remember_translation(self, client: Client, utterance: Utterance, translation: Translation) -> None:
+        lang = translation.lang
+        self._remember_caption(client, utterance.seq, lang)
+        # 終了前の要求を引き継いだ生徒の送信キューに入ってから、保存対象へ移す。
+        if (lang in utterance.replay_translations
+                and (utterance.seq in client.switch_seqs or utterance.interrupted_switches[lang] > 0)):
+            utterance.translations[lang] = utterance.replay_translations.pop(lang)
+            self._notify_translation(utterance, lang)
 
     def _remember_caption(self, client: Client, seq: int, lang: str) -> None:
         if len(client.caption_languages) >= self._caption_receipt_limit:
@@ -771,7 +778,7 @@ class CaptionDelivery:
                         self._migrate_owed_refresh(client_id, refresh)
                     self._remove_refresh(client_id)
                     return
-                self._remember_caption(client, utterance.seq, refresh.lang)
+                self._remember_translation(client, utterance, translation)
             else:
                 fallback = encode_payload(
                     _fallback_caption_payload(utterance, refresh.lang, delay_ms=0)
