@@ -28,7 +28,7 @@ FILLERS: tuple[str, ...] = (
 # 中点は語を並べる記号なので、言い淀みの境界にしない。
 _SEP = r"[、，,。．…\s]"
 _FILLER_ALT = "|".join(re.escape(item) for item in FILLERS if item != "あの")
-_CANDIDATE_RE = re.compile(rf"(?:{_FILLER_ALT})(?:{_SEP}+|$)")
+_CANDIDATE_RE = re.compile(rf"(?:{_FILLER_ALT})({_SEP}+|$)")
 _PUNCT_ONLY_RE = re.compile(r"^[\s、，,。．…・!！?？「」『』（）()]+$")
 
 # 短い仮名語、英字、引用の読み上げを保護する。助詞や「です」「ます」で終わる節は含めない。
@@ -193,11 +193,20 @@ def strip_fillers_for_mt(text_ja: str) -> str:
         result = _strip_around_lists(cleaned)
         if result is not None:
             return result
-    if match and match.start() == 0 and _KANJI_CLAUSE_RE.match(cleaned, match.end()):
-        cleaned = cleaned[match.end():]
-        match = _CANDIDATE_RE.search(cleaned)
-        if not match:
-            return cleaned
+    if match and _KANJI_CLAUSE_RE.match(cleaned, match.end()):
+        start, end = match.span()
+        if not start:
+            cleaned = cleaned[end:]
+            match = _CANDIDATE_RE.search(cleaned)
+            if not match:
+                return cleaned
+        # 文中でも、引用外の候補が一つで直後が通常の節なら、直前の区切りをそのまま残せる。
+        elif (
+            cleaned[start - 1] in "、，,。．…" and match[1] in ("、", "，", ",")
+            and "「" not in cleaned and "『" not in cleaned and not cleaned.startswith("あの")
+            and not _CANDIDATE_RE.search(cleaned, end)
+        ):
+            return cleaned[:start] + cleaned[end:]
     if match and _WORD_LIST_RE.fullmatch(cleaned):
         return text_ja
     while match:
