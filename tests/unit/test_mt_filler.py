@@ -176,10 +176,26 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
     "あの、質問がありますかの二つです。",
     "返事は、うーん、賛成です、反対ですの中から選んでください。",
     "えー、２、３", "２、えー、３", "２、３、えー",
+    "えー、びー、しー、この三文字を順番に書きましょう。",
+    "国語の例です。まあ、あら、おや、これらの三語は感動詞です。",
+    "例は、まあ、あら、おや、これらの三語です。",
+    "うーん、賛成です、反対です、それらの３つから選びます。",
+    "まあ、あら、おや、あちらの三語です。",
 ])
 def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None:
     assert strip_fillers_for_mt(spoken) == spoken
     assert strip_fillers_for_mt("えっと、次の例です。" + spoken) == "次の例です。" + spoken
+
+
+@pytest.mark.parametrize("quoted", [
+    "『例は、まあ、あら、おや、これらの三語です。』",
+    "「例は、まあ、あら、おやの二語です。」",
+    "『A、えー、２、Ｂの二択です。次の語は「まあ」です。』",
+])
+def test_count_inside_a_quote_does_not_split_the_quote(quoted: str) -> None:
+    spoken = quoted + "を訳してください。"
+    assert strip_fillers_for_mt(spoken) == spoken
+    assert strip_fillers_for_mt("えっと、" + spoken) == spoken
 
 
 @pytest.mark.parametrize("sentence", [
@@ -191,6 +207,7 @@ def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None
     "はい、いいえの二つを読みます。", "賛成です、反対ですの二択から選びます。",
     "２、３ページを開いてください。", "次の三文字を書きなさい。",
     "写真の中から選びます。",
+    "この三文字を順番に書きましょう。", "これらの三語を読みます。",
 ])
 def test_ordinary_instruction_with_a_number_or_a_noun_is_not_a_list(sentence: str) -> None:
     assert strip_fillers_for_mt("えっと、" + sentence) == sentence
@@ -298,6 +315,10 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param(
+            "例は、まあ、あら、おや、これらの三語です。",
+            "例は、うーん、あら、おや、これらの三語です。", id="reference-after-list",
+        ),
         pytest.param(
             "返事は、うーん、そうですか、なるほどの三つを読みます。",
             "返事は、まあ、そうですか、なるほどの三つを読みます。", id="complete-items",
