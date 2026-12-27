@@ -73,7 +73,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.bandStep = Math.max(1, Math.floor(this.ratio));
     this.bandHistory = new Float32Array(32 * 256);
     this.bandInput = new Float32Array(32 * 64);
-    this.blend = new Uint8Array(32 * 32);
+    this.blend = new Float64Array(32 * 32);
     this.blendMemory = new Float64Array(32 * 32);
     this.blendEnd = new Float64Array(32 * 32);
     this.bandEnd = new Float64Array(32);
@@ -348,7 +348,13 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       (lostInSum > 0.001 * quieter || this.hasComplexSum(left, right, offset, end, -1)));
     const blend = shared || weak || Math.min(lostInSum, lostInDifference) > 0.1 * quieter;
     const lost = lostInSum > 0.1 * quieter && (blend || lostInSum > lostInDifference);
-    this.blend[index] = blend ? 1 : 0;
+    // 独立した声を非対称に混ぜると、強い側が弱まって検出できなくなる。
+    // 位相を切り替えず、通常の平均に比べて不足する電力だけを補う。
+    // 多チャンネルでは blendPair に渡す順がこの検査と逆。
+    const first = channels ? rightPower : leftPower;
+    const second = channels ? leftPower : rightPower;
+    const mixed = 1.6 ** 2 * first + 0.4 ** 2 * second;
+    this.blend[index] = blend ? (mixed < first + second ? Math.sqrt((first + second) / mixed) : 1) : 0;
     this.bandLoss[index] = weak ? 1 : lost && quieter ? Math.min(1, lostInSum / quieter) : 0;
     return this.bandLoss[index];
   }
@@ -699,13 +705,16 @@ class PCM16Downsampler extends AudioWorkletProcessor {
   // 固定した重みだけでは、同じ比率で逆相の声が消える。
   // 和と差が別々の音を落とす場合だけ、片方の位相もずらす。
   blendPair(left, right, offset, end, index) {
+    const gain = this.blend[index] || 1;
+    const direct = 1.6 * gain;
+    const delayed = 0.4 * gain;
     const pole = this.cyclePole;
     let memory = this.blendEnd[index] === this.totalInput ? this.blendMemory[index] : 0;
     for (let i = offset; i < end; i++) {
       const shifted = memory - pole * right[i];
       memory = right[i] + pole * shifted;
-      if (index === 1) this.mix[i - offset] = 1.6 * left[i] + 0.4 * shifted;
-      else this.mix[i - offset] += 0.6 * left[i] - right[i] + 0.4 * shifted;
+      if (index === 1) this.mix[i - offset] = direct * left[i] + delayed * shifted;
+      else this.mix[i - offset] += (direct - 1) * left[i] - right[i] + delayed * shifted;
     }
     this.blendMemory[index] = memory;
     this.blendEnd[index] = this.totalInput + end - offset;
