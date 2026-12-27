@@ -103,14 +103,21 @@ _NUMBER_RE = re.compile(_NUMBER)
 _TRAILING_FILLERS_RE = re.compile(rf"(?:^|(?<={_SEP})){_FILLER_ITEM}++$")
 _INSTRUCTION_RE = re.compile(_COUNT_INSTRUCTION)
 _REFERENCE_RE = re.compile(_COUNT_REFERENCE)
+_DEICTIC_WORD_RE = re.compile(_DEICTIC)
 
 # 前置された個数は、後続の一文に実際に並ぶ項目と照合する。
 _LIST_LABEL = r"(?:選択肢|候補|返事|例|感動詞)"
 _LIST_COUNTER = rf"(?:{_UNIT}|種類)"
 # 見出しには必ず項目名か、数字の末尾と助数詞がある。引用の探索はその場合だけ行う。
-_LIST_HEADING_CUE_RE = re.compile(rf"{_LIST_LABEL}|{_NUMBER_CHAR}{_LIST_COUNTER}")
+_LIST_HEADING_CUE_RE = re.compile(rf"{_LIST_LABEL}|{_NUMBER_CHAR}(?:{_LIST_COUNTER}|番)|第{_NUMBER_CHAR}")
+_ITEM_NUMBER = rf"(?:{_ORDINAL}|{_NUMBER}番|第{_NUMBER})[はが]?[、，,：:\s]+"
+# 番号と次の番号の間、または一文を占める語を削ると、答えが空になる。
+_ANSWER = (
+    rf"(?:{_ITEM_NUMBER}(?:{_FILLER_ALT})(?=\s*(?:[。．]|$)|{_LIST_SEP}{_ITEM_NUMBER})"
+    rf"|(?:^|(?<=[。．]))\s*(?:{_FILLER_ALT})\s*(?=[。．]|$))"
+)
 _LIST_HEADING_RE = re.compile(
-    rf"{_QUOTE}|(?:"
+    rf"{_QUOTE}|(?P<answer>{_ANSWER})|(?:"
     rf"(?:{_LIST_LABEL}[はを])?(?:次の)?(?P<size>{_NUMBER}){_LIST_COUNTER}(?:の[一-龠々]+)?"
     r"(?:は|です|を?読みます|から選(?:びます|んでください))?"
     rf"|{_LIST_LABEL}は?)[、，,。．：:\s]+"
@@ -139,26 +146,37 @@ def _item_count(number: str) -> int:
     return total + digits
 
 
+def _announced_list_end(text: str, heading: re.Match[str]) -> int | None:
+    if heading["answer"]:
+        return heading.end()
+    words = []
+    end = len(text)
+    for item in _LIST_ITEM_RE.finditer(text, heading.end()):
+        if item[0] in ("。", "．"):
+            end = item.end()
+            break
+        if item[0] not in _CONNECTORS:
+            words.append(item[0])
+    if not any(word in FILLERS for word in words):
+        return None
+    if len(words) == 1:
+        return end
+    if heading["size"]:
+        if len(words) != _item_count(heading["size"]):
+            return None
+    elif sum(word not in FILLERS for word in words) < 2 or _LIST_END_RE.search(words[-1]):
+        return None
+    return end
+
+
 def _strip_around_announced_lists(text: str) -> str | None:
     parts: list[str] = []
     offset = 0
     for heading in _LIST_HEADING_RE.finditer(text):
         if heading.start() < offset or heading[0].startswith(("「", "『")):
             continue
-        words = []
-        end = len(text)
-        for item in _LIST_ITEM_RE.finditer(text, heading.end()):
-            if item[0] in ("。", "．"):
-                end = item.end()
-                break
-            if item[0] not in _CONNECTORS:
-                words.append(item[0])
-        if len(words) < 2 or not any(word in FILLERS for word in words):
-            continue
-        if heading["size"]:
-            if len(words) != _item_count(heading["size"]):
-                continue
-        elif sum(word not in FILLERS for word in words) < 2 or _LIST_END_RE.search(words[-1]):
+        end = _announced_list_end(text, heading)
+        if end is None:
             continue
         prefix = _TRAILING_FILLERS_RE.sub("", text[offset:heading.start()])
         split = len(prefix.rstrip())
@@ -193,6 +211,12 @@ def _strip_around_lists(text: str) -> str | None:
             choices = items[1:] if items[0][0].endswith("は") else items
             if sum(item[0] not in FILLERS and item[0] not in _CONNECTORS for item in choices) < 2:
                 continue
+            size = len(items)
+        elif (
+            count["size"] and _DEICTIC_WORD_RE.fullmatch(items[-1][0])
+            and _item_count(count["size"]) == len(items)
+        ):
+            # 「まあ、あれの二語」では「あれ」自体も数に入る。
             size = len(items)
         elif _REFERENCE_RE.fullmatch(items[-1][0]):
             # 「この三文字」等は列挙の後に続く説明。参照先の始点は個数から逆算できない。
