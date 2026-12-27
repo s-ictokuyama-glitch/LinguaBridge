@@ -233,15 +233,17 @@ for (const [frequency, gain, amplitude = 0.125] of [
 for (const rate of [16000, 48000]) {
   test(`${rate} Hz unequal common levels cannot mask another speaker in opposite polarity`, () => {
     const hz = rate === 16000 ? 500 : 375;
-    for (const [a, b, gain, harmonics] of [
+    for (const [a, b, gain, harmonics, leftGain = 2, rightGain = 0.25, level = 0.125] of [
       [hz, 2 * hz, 1, false], [430, 1160, 0.98, false],
       [hz, 2 * hz, 1, true], [430, 1160, 0.98, true],
       [430, 1160, 0.98, 3],
       [300, 600, 1, false], [300, 600, 1, true], [300, 620, 1, true],
       [180, 360, 1, true], [220, 440, 1, false],
+      [hz, 2 * hz, 1, false, 1.2, 0.5, 0.2],
+      [hz, 2 * hz, 1, false, 4.5, 1 / 16],
     ]) {
       const tone = (hz) => Float32Array.from({ length: rate * 2 / 5 }, (_, i) =>
-        0.125 * Math.sin(2 * Math.PI * hz * i / rate));
+        level * Math.sin(2 * Math.PI * hz * i / rate));
       const upperA = tone(3 * a);
       const upperB = tone(2 * b);
       const fifth = tone(5 * a);
@@ -249,8 +251,8 @@ for (const rate of [16000, 48000]) {
         : harmonics ? v + 0.4 * upperA[i] : v);
       const common = tone(b).map((v, i) => harmonics === 3 ? v + 0.5 * upperB[i]
         : harmonics ? v + 0.25 * upperB[i] : v);
-      const left = voice.map((v, i) => v + 2 * common[i]);
-      const right = voice.map((v, i) => -gain * v + common[i] / 4);
+      const left = voice.map((v, i) => v + leftGain * common[i]);
+      const right = voice.map((v, i) => -gain * v + rightGain * common[i]);
       for (const channels of [[left, right], [left, right, new Float32Array(left.length)]]) {
         const mixed = convertChannels(rate, channels, [128]);
         assert.equal(mixed.length, 6400);
