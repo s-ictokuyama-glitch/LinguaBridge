@@ -1,6 +1,7 @@
 """言語の変更と再参加がライブ配信に重なる場合の字幕の完全性。"""
 
 import asyncio
+import json
 import time
 from contextlib import asynccontextmanager
 from functools import partial
@@ -18,8 +19,10 @@ from tests.helpers import JOIN_CODE, RecordingSocket, make_ws_test_config
 
 
 @asynccontextmanager
-async def classroom(*, depth=50, watermark=128, runner=None):
+async def classroom(*, depth=50, watermark=128, runner=None, recording_dir=None):
     config = make_ws_test_config()
+    if recording_dir is not None:
+        config.recording.out_dir = str(recording_dir)
     config.history_resend = depth
     config.limits.mt_replay_watermark = watermark
     roster = Roster(config.limits)
@@ -51,6 +54,12 @@ class GatedMT:
         self.started = asyncio.Event()
         self.release = asyncio.Event()
         self.calls = []
+
+    def release_and_hold_next(self, lang):
+        self.release.set()
+        self.hold = lang
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
 
     async def run(self, operation, *, timeout):
         if not isinstance(operation, partial):
@@ -155,6 +164,64 @@ def test_live_failure_is_reported_once_and_new_connection_can_retry(switch):
         assert next(m for m in socket.sent if m["type"] == "caption")["untranslated"]
         assert captions(retry) == [(1, lang)]
         assert not next(m for m in retry.sent if m["type"] == "caption")["untranslated"]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("first, second", [("en", "zh"), ("zh", "en")])
+@pytest.mark.parametrize("route, failure", [
+    ("replay", None),
+    ("replay", "first"),
+    ("replay", "second"),
+    ("post_end_replay", None),
+    ("refresh", None),
+])
+def test_returning_to_a_completed_history_translation_after_end(tmp_path, first, second, route, failure):
+    async def scenario():
+        fail = {"first": first, "second": second, None: None}[failure]
+        runner = GatedMT(hold=first, fail=fail)
+        async with classroom(runner=runner, recording_dir=tmp_path) as (delivery, _, lesson):
+            lesson.set_recording(True)
+            await lesson.control("start")
+            old, _ = await join(lesson, first)
+            await lesson.leave(old)
+            utterance = append(delivery, 1)
+            assert lesson.pipeline.on_utterance is not None
+            lesson.pipeline.on_utterance(utterance)
+            await delivery.publish(utterance, closed_at=time.monotonic())
+            if route != "replay":
+                saved = await lesson.control("end")
+            if route == "refresh":
+                client, socket = await join(lesson, second)
+                await lesson.set_lang(client, first)
+            else:
+                client, socket = await join(lesson, first, last_seq=0)
+            await asyncio.wait_for(runner.started.wait(), 2)
+            if route == "replay":
+                saved = await lesson.control("end")
+            await lesson.set_lang(client, second)
+            runner.release_and_hold_next(second)
+            await asyncio.wait_for(runner.started.wait(), 2)
+            await lesson.set_lang(client, first)
+            if fail != second:
+                _, peer = await join(lesson, second, last_seq=0)
+            runner.release.set()
+
+        assert runner.calls == [first, second]
+        assert captions(socket) == [(1, first)]
+        caption, = (m for m in socket.sent if m["type"] == "caption")
+        assert caption["untranslated"] == (fail == first)
+        if fail != first:
+            assert caption["text"] == f"[{first}] {utterance.text_ja}"
+        if fail != second:
+            assert captions(peer) == [(1, second)]
+            other, = (m for m in peer.sent if m["type"] == "caption")
+            assert not other["untranslated"]
+            assert other["text"] == f"[{second}] {utterance.text_ja}"
+        assert not utterance.translations
+        assert saved is not None
+        assert not json.loads((saved / "transcript.jsonl").read_text(encoding="utf-8"))["translations"]
+        assert not any((saved / f"transcript.{lang}.md").exists() for lang in (first, second))
 
     asyncio.run(scenario())
 
