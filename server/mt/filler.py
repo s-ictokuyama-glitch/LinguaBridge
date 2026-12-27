@@ -42,15 +42,19 @@ _WORDS = rf"(?:{_ITEM}{_LIST_SEP})++{_ITEM}"
 _WORD_LIST_RE = re.compile(rf"{_WORDS}[。．！!]?")
 
 # 言い淀みに続く指示や質問は列挙に含めない。語を読む、書く、比べる指示は保護する。
-_QUOTE = r"(?:「[^「」]+」|『[^『』]+』)"
+# 発話の引用に選択肢の引用が含まれる場合も、外側の括弧までを一つとする。
+_QUOTE = r"(?:「(?:[^「」]++|「[^「」]*」)++」|『(?:[^『』]++|『[^『』]*』)++』)"
 _FILLER_ITEM = rf"(?:(?:{_FILLER_ALT}){_LIST_SEP})"
 _NUMBER = r"[〇零一二三四五六七八九十百0-9０-９]+"
 _UNIT = r"(?:文字|語|音|つ|個|択)"
 _COUNT = rf"{_NUMBER}{_UNIT}"
+_DEICTIC = r"(?:[こそあど](?:れら?|ちら|っち|う)|[こそど]こ|あそこ)"
+_COUNT_REFERENCE = rf"(?:[こそあど]|{_DEICTIC})"
+_COUNT_INSTRUCTION = rf"(?:次|以下|つぎ|{_COUNT_REFERENCE})の{_COUNT}"
 _TOPIC_START = (
     rf"(?:{_SHORT_KANA}[？?]|[こそあど]の[一-龠々ァ-ヶ]"
-    rf"|(?:次|以下|つぎ|こちら|そちら)の{_COUNT}|(?:今|いま|これ|ここ|{_COUNT})から選"
-    r"|(?:[こそあど](?:れら?|ちら|っち|う)|[こそど]こ|あそこ)[はがをにで]"
+    rf"|{_COUNT_INSTRUCTION}|(?:今|いま|これ|ここ|{_COUNT})から選"
+    rf"|{_DEICTIC}[はがをにで]"
     r"|(?:きのう|きょう|あした|あす|いま|つぎ|こんど)は)"
 )
 _CLAUSE_START = (
@@ -82,10 +86,12 @@ _REMAINING_RE = re.compile(
 
 # 個数を明示した読み上げでは、項目が一文でも引用内に読点があっても一つと数える。
 _LIST_END_RE = re.compile(rf"の(?:({_NUMBER}){_UNIT}|中から選)")
-_LIST_ITEM_RE = re.compile(rf"{_QUOTE}|[。．]|[^、，,。．・\s]+")
+_QUOTE_OR_LIST_END_RE = re.compile(rf"{_QUOTE}|{_LIST_END_RE.pattern}")
+_LIST_ITEM_RE = re.compile(rf"[。．]|(?:{_QUOTE}|[^、，,。．・\s「『])+")
 _CONNECTORS = frozenset(("または", "あるいは", "もしくは", "それとも", "および", "そして"))
 _TRAILING_FILLERS_RE = re.compile(rf"(?:^|(?<={_SEP})){_FILLER_ITEM}++$")
-_INSTRUCTION_RE = re.compile(rf"(?:次|以下|つぎ|こちら|そちら)の{_COUNT}")
+_INSTRUCTION_RE = re.compile(_COUNT_INSTRUCTION)
+_REFERENCE_RE = re.compile(_COUNT_REFERENCE)
 
 # 「あの」自体を読む列挙・引用と区別できる場合だけ除く。
 # 「質問は…」「地図を…」のように名詞と助詞で始まる一節か、「あの人…」への言い直しに限る。
@@ -113,14 +119,24 @@ def _item_count(number: str) -> int:
 def _strip_around_lists(text: str) -> str | None:
     parts = []
     offset = 0
-    for count in _LIST_END_RE.finditer(text):
+    for count in _QUOTE_OR_LIST_END_RE.finditer(text):
+        if count[0].startswith(("「", "『")):
+            continue
         items: list[re.Match[str]] = []
         for item in _LIST_ITEM_RE.finditer(text, offset, count.start()):
             if item[0] in ("。", "．"):
                 items.clear()
             else:
                 items.append(item)
-        if count[1]:
+        if not items:
+            continue
+        if _REFERENCE_RE.fullmatch(items[-1][0]):
+            # 「この三文字」等は列挙の後に続く説明。参照先の始点は個数から逆算できない。
+            items.pop()
+            size = len(items)
+        elif _INSTRUCTION_RE.match(text, items[-1].start()):
+            continue
+        elif count[1]:
             size = _item_count(count[1])
             # 接続詞そのものを読む設問では、接続詞も一項目になる。
             if len(items) > size:
@@ -133,8 +149,6 @@ def _strip_around_lists(text: str) -> str | None:
         if not 2 <= size <= len(items):
             continue
         first = items[-size].start()
-        if _INSTRUCTION_RE.match(text, items[-1].start()):
-            continue
         prefix = _TRAILING_FILLERS_RE.sub("", text[offset:first])
         end = len(prefix.rstrip())
         parts.append(strip_fillers_for_mt(prefix[:end]) + prefix[end:])

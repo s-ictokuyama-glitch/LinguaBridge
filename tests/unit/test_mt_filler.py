@@ -191,6 +191,8 @@ def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None
     "『例は、まあ、あら、おや、これらの三語です。』",
     "「例は、まあ、あら、おやの二語です。」",
     "『A、えー、２、Ｂの二択です。次の語は「まあ」です。』",
+    "「例は、えー、「あら、おや」、代表の二択です。」",
+    "『例は、まあ、『難しいです。』、おやの二つです。』",
 ])
 def test_count_inside_a_quote_does_not_split_the_quote(quoted: str) -> None:
     spoken = quoted + "を訳してください。"
