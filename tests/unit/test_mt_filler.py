@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from itertools import permutations
 from pathlib import Path
 
 import numpy as np
@@ -250,6 +251,22 @@ def test_list_introduction_preserves_complete_sentences(heading: str, items: str
     assert strip_fillers_for_mt(lesson) == "次の問題です。" + spoken + "次に進みます。"
 
 
+@pytest.mark.parametrize("reply", ["うーん", "まあ"])
+@pytest.mark.parametrize("order", list(permutations(range(3))))
+def test_announced_count_preserves_every_order_of_responses(reply: str, order: tuple[int, ...]) -> None:
+    answers = ("賛成です", reply, "反対です")
+    for heading in (
+        "次の三つから選びなさい、", "次の三つから選んでください、",
+        "返事を３つ読み上げます。", "次の3つを一度ずつ復唱してください：",
+        "次の三つを、声に出して読みましょう、", "選択肢を三つ、順番に紹介します。",
+    ):
+        spoken = heading + "、".join(answers[i] for i in order) + "。"
+        assert strip_fillers_for_mt(spoken) == spoken
+        assert strip_fillers_for_mt("えっと、次の問題です。" + spoken + "えー、次です。") == (
+            "次の問題です。" + spoken + "次です。"
+        )
+
+
 @pytest.mark.parametrize("spoken, expected", [
     ("三つの選択肢は、えっと、次のページにあります。", "三つの選択肢は、次のページにあります。"),
     ("選択肢は、うーん、少し待ってください。", "選択肢は、少し待ってください。"),
@@ -263,6 +280,8 @@ def test_list_introduction_preserves_complete_sentences(heading: str, items: str
     ("一つ目は、えっと、次のページです。", "一つ目は、次のページです。"),
     ("二つ目は、うーん、少し待ってください。", "二つ目は、少し待ってください。"),
     ("感動詞を三つ読みます。えっと、まず説明します。", "感動詞を三つ読みます。まず説明します。"),
+    ("三つ読み上げます。えー、まず説明します。", "三つ読み上げます。まず説明します。"),
+    ("二つから選びなさい、えっと、賛成です、反対です。", "二つから選びなさい、賛成です、反対です。"),
 ])
 def test_list_introduction_still_allows_an_actual_hesitation(spoken: str, expected: str) -> None:
     assert strip_fillers_for_mt(spoken) == expected
@@ -401,6 +420,10 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param(
+            "次の三つから選びなさい、賛成です、うーん、反対です。",
+            "次の三つから選びなさい、賛成です、まあ、反対です。", id="announced-order",
+        ),
         pytest.param(
             "選択肢の一つ目は、うーん、二つ目は、はい。",
             "選択肢の一つ目は、まあ、二つ目は、はい。", id="numbered-answers",
