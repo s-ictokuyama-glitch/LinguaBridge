@@ -44,6 +44,7 @@ Preconditions:
 - **ブラウザー音声API。** `.venv/Scripts/python.exe scripts/qa_native_browser.py --scenario native_http_audio_worklet` は実getUserMedia・AudioWorklet・WSへChromiumの合成入力を通す。
 - **翻訳プレビュー。** 先生の `#translation-preview summary` を開き、英語と中国語の生徒がいる状態で発話する。各言語の `.preview-lang[data-lang="en"] .preview-item` または `zh` の `#発話番号 訳文` を、生徒の `.card` の `data-seq` と `.text` に照合する。表示は各言語の直近2件まで。
 - **状況と警告。** 「詳しい状況」を開く。配信中に `#mic-meter-bar`、`#stat-students`、`#stat-langs` と遅延内訳を読み、入力と参加者の変化に追従することを確認する。補助ケース `.venv/Scripts/python.exe scripts/qa_native_browser.py --scenario native_silence_warning_lifecycle_and_swap --scenario native_overload_audio_and_mt_then_clear` で無音・過負荷警告の表示と解除を確認する。閾値は実効 `monitoring` 設定を読む。
+- **翻訳キャッシュ。** 「詳しい状況」の `#stat-cache` を先生側のWebSocketで受け取った `stats` と照合する。`mt_cache_hits` が0なら `—`。1件以上なら `mt_cache_hit_rate` を百分率にして整数に四捨五入した値と節約件数が表示される。率が0.286で3件なら `29% (3件節約)` になる。
 - **暫定文字起こし。** `partial.enabled` がONの設定と、確定前に暫定認識できる音声が必要。先生の `#partial` が更新され、確定・停止・終了時に消えることを確認する。既定OFFでは到達できない。`.venv/Scripts/python.exe scripts/qa_native_browser.py --scenario native_partial_on_replaces_final_pause --scenario native_partial_off_is_default` はfake ASRによる表示契約と既定設定の補助確認で、実認識の証明ではない。
 
 ## Gotchas

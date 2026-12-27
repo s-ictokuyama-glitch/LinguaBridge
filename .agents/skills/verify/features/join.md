@@ -21,7 +21,7 @@ Preconditions:
 - 空runのdoctorが成功し、先生画面の `#start-btn` がenabledになっている。
 
 - **手入力とクエリ。** `.venv/Scripts/python.exe .agents/skills/verify/scripts/student_preferences.py --run-dir "$verifyRun"` を実行する。`result.json` の `actions[].action` に `manual_code_join` と `query_code_join` が揃い、先生の接続数が1になる。
-- **全角入力とURLの確認。** 言語ボタンの表示を待ってから、全角数字の参加コードを `#code-input` に入力し、半角4桁に変わることを確認する。別の生徒で `/?code=<4桁>&from=qr#join` を開き、入力欄にコードが残り、アドレスバーが `/?from=qr#join` になることを確認する。参加ボタンで入室する。
+- **全角入力とURLの確認。** 言語ボタンの表示を待ってから、全角数字の参加コードを `#code-input` に入力し、半角4桁に変わることを確認する。言語を保存していない別の生徒contextで `/?code=<4桁>&from=qr#join` を開き、入力欄にコードが残り、アドレスバーが `/?from=qr#join` になることを確認する。`#join-btn` が無効なことを確認する。`#lang-options button[data-code="zh"]` を選ぶとボタンが有効になる。押して `#caption-screen` の表示を確認する。
 - **誤コード。** 別の生徒contextで `#code-input` に先生のコードと異なる4桁をfillし、`#lang-options button[data-code="en"]`、`#join-btn` をclickする。`#join-error` は `Wrong join code`、字幕画面はhidden。入力欄が再び有効になったら正しいコードで再試行し、エラーが消えて先生の接続数が1人増えることを確認する。
 - **参加の連打。** 上の誤コード送信で、参加ボタンを1回押す代わりに次を実行する。サーバーの応答前に入力が無効になることと、拒否までに開いたWebSocketが1本であることを確認する。
 
