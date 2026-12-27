@@ -64,9 +64,11 @@ _CLAUSE_START = (
     rf"(?:{_TOPIC_START}"
     rf"|{_KANA_WORD}[はがをにで](?![読書比並]|発音)[^、，,。．…・\s]*(?:ます|ください|ですか))"
 )
+_POSTPOSITION = r"(?:[はがをにでのと]|です)"
 _EMBEDDED_LIST = (
     rf"(?:^|[、，,。．\s])\s*(?!{_FILLER_ITEM}++{_CLAUSE_START})"
-    rf"{_WORDS}(?=[はがをにでのと。．！？!?]|です|$)"
+    rf"(?:{_WORDS}(?={_POSTPOSITION}|[。．！？!?]|$)"
+    rf"|(?!{_FILLER_ITEM}++[はがにで])(?:{_ITEM}{_LIST_SEP}){{2,}}+(?={_POSTPOSITION}))"
 )
 # 個数や選択・読み上げの指示を伴う列挙には数字、漢字や長い語も入る。
 # 後ろに続く一文まで保護せず、語を区切った所からの読み直しも避ける。
@@ -78,14 +80,20 @@ _READ_ITEM = (
     r"|「[^「」、，,。．・\s]+」|『[^『』、，,。．・\s]+』)"
 )
 _READING_END = r"から選|のうち|に丸|を(?:読|書|比|並|選ん|発音)"
-_READING_TAIL = rf"(?:{_READ_ITEM}{_LIST_SEP})*+{_READ_ITEM}(?={_READING_END})"
+_READING_ITEMS = rf"(?:{_READ_ITEM}{_LIST_SEP})*+"
+_LAST_READING = rf"{_READ_ITEM}(?={_READING_END})"
 # 漢字で始まる節なら、漢字の直後か列挙の末尾に読み上げの指示がある場合だけ保護する。
-_KANJI_CLAUSE_RE = re.compile(rf"[一-龠々]++(?!{_INFLECTION}|{_READING_END}|{_LIST_SEP}{_READING_TAIL})")
-_READING = rf"{_LIST_SEP}(?!{_FILLER_ITEM}*+{_TOPIC_START}){_READING_TAIL}"
+_KANJI_CLAUSE_RE = re.compile(
+    rf"[一-龠々]++(?!{_INFLECTION}|{_READING_END}|{_LIST_SEP}"
+    rf"{_READING_ITEMS}(?:{_LAST_READING}|{_POSTPOSITION}))"
+)
+_READING = rf"{_LIST_SEP}(?!{_FILLER_ITEM}*+{_TOPIC_START}){_READING_ITEMS}{_LAST_READING}"
 # 助詞の後の唯一の語や独立した一文を消すと、解答が空になる。次の文の区切りは残す。
 _REPLY_SEP = r"[、，,…\s]++"
 _REPLY_END = r"\s*(?:[。．]|$)"
 _REPLY_NOUN = r"(?:答え|正解|解答|回答)"
+# 漢字を含む列は、解答の見出しと列全体にかかる助詞がそろう場合に保護する。
+_ANSWER_LIST = rf"{_REPLY_NOUN}[はがも]?{_LIST_SEP}(?:{_READ_ITEM}{_LIST_SEP}){{2,}}+(?={_POSTPOSITION})"
 _REPLY_LABEL = rf"(?:[はがも]|{_REPLY_NOUN})"
 # 「前者は、…、後者は、…」のように次の題が続くときも、直前の答えはそこで完結する。
 _TOPIC_CHAR = r"[^、，,…\s。．！？!?]"
@@ -98,7 +106,7 @@ _REPLY = (
     rf"|[。．]\s*(?:{_FILLER_ALT})(?={_REPLY_END})"
 )
 _REMAINING_RE = re.compile(
-    rf"(?:{_EMBEDDED_LIST}|{_QUOTE}|{_REPLY})"
+    rf"(?:{_EMBEDDED_LIST}|{_QUOTE}|{_ANSWER_LIST}|{_REPLY})"
     rf"|(^|{_SEP}+)(?:{_FILLER_ALT})(?:{_READING}|({_SEP}+|$))"
 )
 
