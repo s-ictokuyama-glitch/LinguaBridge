@@ -200,6 +200,12 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
     "まあ、あら、おやの二語を一組にしてください。",
     "次の三語、まあ、あら、おやの二語を読みます。",
     "うーん、賛成です、反対ですの一つを答えましょう。",
+    "えー、びー、しーの二文字を選んで、残りの一文字を答えなさい。",
+    "まあ、あら、おやの二語を選んで、残りの一語で文を作ります。",
+    "えー、Ｂ、Ｃの２つに丸を付けてください。",
+    "まあ、あら、おやの二語を比べてください。",
+    "うーん、賛成です、反対ですの二つを選んでください。",
+    "えー、びー、しーの二文字を読んで、残りを書きます。",
 ])
 def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None:
     assert strip_fillers_for_mt(spoken) == spoken
@@ -368,6 +374,10 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param(
+            "まあ、あら、おやの二語を選んで、残りの一語で文を作ります。",
+            "うーん、あら、おやの二語を選んで、残りの一語で文を作ります。", id="choose-subset",
+        ),
         pytest.param(
             "三つの選択肢は、うーん、賛成です、反対です。",
             "三つの選択肢は、まあ、賛成です、反対です。", id="intro-count",
