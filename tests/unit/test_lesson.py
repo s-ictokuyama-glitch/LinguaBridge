@@ -603,6 +603,81 @@ async def test_history_requested_after_end_during_publication_is_not_recorded(
     assert not saved.with_name("transcript.zh.md").exists()
 
 
+@pytest.mark.parametrize("viewer_rejoins", [False, True])
+@pytest.mark.parametrize("order", ["save_first", "viewer_only", "resume_during_view", "resume_after_view"])
+@run_async
+async def test_post_end_switch_does_not_claim_another_students_interrupted_switch(
+    tmp_path, monkeypatch, viewer_rejoins, order,
+):
+    from threading import Event
+
+    publishing, allow_write, translating, allow_translation = (Event() for _ in range(4))
+    async with classroom(recording_config(tmp_path), recording_wait_s=1) as lesson:
+        owner, student = await join(lesson)
+        viewer, screen = await join(lesson)
+        await lesson.control("start")
+        await speak(lesson)
+        for socket in (student, screen):
+            await wait_for(socket, "caption", seq=1, lang="en")
+        await lesson.set_lang(owner, "zh")
+        await lesson.leave(owner)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+        publish = lesson._recorder._write_markdown
+
+        def hold_write(*args, **kwargs):
+            publishing.set()
+            assert allow_write.wait(8)
+            return publish(*args, **kwargs)
+
+        def hold_translation(text, lang):
+            translating.set()
+            assert allow_translation.wait(8)
+            return translate(text, lang)
+
+        monkeypatch.setattr(lesson._recorder, "_write_markdown", hold_write)
+        monkeypatch.setattr(mt, "translate", hold_translation)
+        ending = asyncio.create_task(lesson.control("end"))
+        try:
+            assert await asyncio.to_thread(publishing.wait, 3)
+            if viewer_rejoins:
+                await lesson.leave(viewer)
+                viewer, screen = await join(lesson, lang="en", last_seq=0, lesson_id=lesson.lesson_id)
+            resumed = None
+            calls = lesson.pipeline.captions.metrics().calls
+            await lesson.set_lang(viewer, "zh")
+            assert await asyncio.to_thread(translating.wait, 3)
+            if order == "save_first":
+                allow_write.set()
+                assert await asyncio.wait_for(ending, 3) is not None
+            if order == "resume_during_view":
+                _, resumed = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+            allow_translation.set()
+            shown = await wait_for(screen, "caption", seq=1, lang="zh")
+            assert not shown["untranslated"]
+            if order == "resume_after_view":
+                _, resumed = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+            if resumed is not None:
+                switched = await wait_for(resumed, "caption", seq=1, lang="zh")
+                assert switched["text"] == shown["text"]
+            assert lesson.pipeline.captions.metrics().calls - calls == 1
+        finally:
+            allow_write.set()
+            allow_translation.set()
+            await asyncio.wait_for(ending, 3)
+            await asyncio.wait_for(asyncio.shield(lesson._recording_task), 3)
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    translations = json.loads(saved.read_text(encoding="utf-8"))["translations"]
+    markdown = saved.with_name("transcript.zh.md")
+    if order in ("save_first", "viewer_only"):
+        assert set(translations) == {"en"}
+        assert not markdown.exists()
+    else:
+        assert translations["zh"]["text"] == shown["text"]
+        assert shown["text"] in markdown.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("cache_size", [0, 512])
 @run_async
 async def test_post_end_viewers_share_translations_without_changing_recording(tmp_path, cache_size):
