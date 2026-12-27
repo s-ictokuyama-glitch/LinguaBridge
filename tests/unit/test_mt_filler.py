@@ -49,6 +49,9 @@ class FixedTextASR(FakeASREngine):
         ("まあ、そうです。", "そうです。"),
         ("えー、まあ、次はこれです。", "次はこれです。"),
         ("ここは、えっと、これです。", "ここは、これです。"),
+        ("光合成は、えっと、光が必要です。", "光合成は、光が必要です。"),
+        ("先生は、えっと、明日も教室にいます。", "先生は、明日も教室にいます。"),
+        ("えっと、第二問の正解はおやです。", "第二問の正解はおやです。"),
         ("えーと、赤・青・黄を選ぶ。", "赤・青・黄を選ぶ。"),
         ("うーん、なぜ？", "なぜ？"),
         ("えーと、まあ、これを見てください。", "これを見てください。"),
@@ -290,6 +293,20 @@ def test_parallel_topics_keep_their_own_answers(first: str, second: str, other: 
     assert strip_fillers_for_mt(f"{first}、うーん、後で確認します。") == f"{first}、後で確認します。"
 
 
+@pytest.mark.parametrize(("first", "second"), [
+    ("第一問の正解は", "第二問の正解は"), ("問１", "問２は"), ("１番の記号", "２番の記号は"),
+    ("一問目の答えが", "二問目の答えが"), ("最初の空欄は", "次の空欄は"),
+    ("前者は", "後者は"), ("①は", "②も"), ("一の解答", "二の解答は"),
+])
+@pytest.mark.parametrize("reply", ["まあ", "うーん"])
+def test_next_answer_need_not_pause_after_its_label(first: str, second: str, reply: str) -> None:
+    for pause in ("", "、"):
+        spoken = f"{first}、{reply}、{second}{pause}おやです。"
+        assert strip_fillers_for_mt(spoken) == spoken
+        assert strip_fillers_for_mt("えっと、" + spoken) == spoken
+    assert strip_fillers_for_mt(f"{first}、{reply}、まだ分かりません。") == f"{first}、まだ分かりません。"
+
+
 @pytest.mark.parametrize("label", ["答え", "正解", "解答", "回答"])
 def test_answer_label_can_omit_the_particle(label: str) -> None:
     for first, second in permutations(("うーん", "まあ")):
@@ -515,6 +532,10 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
         pytest.param("空欄に入る言葉は、うーん。", "空欄に入る言葉は、まあ。", id="unnumbered-answers"),
         pytest.param("前者は、うーん、後者は、はい。", "前者は、まあ、後者は、はい。", id="paired-answers"),
+        pytest.param(
+            "第一問の正解は、うーん、第二問の正解はおやです。",
+            "第一問の正解は、まあ、第二問の正解はおやです。", id="next-answer-without-pause",
+        ),
         pytest.param(
             "一の答え、まあ。二の答え、うーん。", "一の答え、うーん。二の答え、まあ。", id="answer-labels",
         ),
