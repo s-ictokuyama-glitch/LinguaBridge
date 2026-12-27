@@ -237,6 +237,8 @@ for (const rate of [16000, 48000]) {
       [hz, 2 * hz, 1, false], [430, 1160, 0.98, false],
       [hz, 2 * hz, 1, true], [430, 1160, 0.98, true],
       [430, 1160, 0.98, 3],
+      [300, 600, 1, false], [300, 600, 1, true], [300, 620, 1, true],
+      [180, 360, 1, true], [220, 440, 1, false],
     ]) {
       const tone = (hz) => Float32Array.from({ length: rate * 2 / 5 }, (_, i) =>
         0.125 * Math.sin(2 * Math.PI * hz * i / rate));
