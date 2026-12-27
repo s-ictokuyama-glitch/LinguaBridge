@@ -190,6 +190,12 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
     "感動詞は、まあ、あら、おやから一つ選びます。",
     "うーん、賛成です、反対ですから１つを選んでください。",
     "えー、２、Ｂの中から２個選びます。",
+    "次の三文字、えー、びー、しーの二文字ずつの組み合わせは何通りですか。",
+    "三種類の感動詞、まあ、おや、あらの二語ずつを使って文を作ってください。",
+    "えー、びー、しーの二文字で組み合わせを作ります。",
+    "まあ、あら、おやの二語を一組にしてください。",
+    "次の三語、まあ、あら、おやの二語を読みます。",
+    "うーん、賛成です、反対ですの一つを答えましょう。",
 ])
 def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None:
     assert strip_fillers_for_mt(spoken) == spoken
@@ -216,6 +222,7 @@ def test_count_inside_a_quote_does_not_split_the_quote(quoted: str) -> None:
     "分からないときは三択から選んでください。", "次の文を読みます。", "２ページを読みます。",
     "１、２、３の三択から選んでください。", "今から選びます。", "Ａ、Ｂの２択です。",
     "はい、いいえの二つを読みます。", "賛成です、反対ですの二択から選びます。",
+    "次の三文字を二文字ずつ読みます。", "二語ずつを使って文を作ってください。",
     "２、３ページを開いてください。", "次の三文字を書きなさい。",
     "写真の中から選びます。",
     "この三文字を順番に書きましょう。", "これらの三語を読みます。",
@@ -328,6 +335,10 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param(
+            "三種類の感動詞、まあ、おや、あらの二語ずつを使って文を作ってください。",
+            "三種類の感動詞、うーん、おや、あらの二語ずつを使って文を作ってください。", id="group-size",
+        ),
         pytest.param(
             "感動詞は、まあ、あら、おやから一つ選びます。",
             "感動詞は、うーん、あら、おやから一つ選びます。", id="selection-size",
