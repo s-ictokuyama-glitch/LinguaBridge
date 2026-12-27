@@ -96,9 +96,10 @@ _REPLY_NOUN = r"(?:答え|正解|解答|回答)"
 # 漢字を含む列は、解答の見出しと列全体にかかる助詞がそろう場合に保護する。
 _ANSWER_LIST = rf"{_REPLY_NOUN}[はがも]?{_LIST_SEP}(?:{_READ_ITEM}{_LIST_SEP}){{2,}}+(?={_POSTPOSITION})"
 _NUMBER_LABEL_CHARS = _NUMBER_CHARS + "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳"
-_NUMBER_LABEL = rf"[{_NUMBER_LABEL_CHARS}]"
+_LETTER_LABEL_PREFIXES = ("空欄", "設問")
+_INDEXED_LABEL = rf"(?:[{_NUMBER_LABEL_CHARS}][)）]?|(?:{'|'.join(_LETTER_LABEL_PREFIXES)})[ァ-ヶA-Za-zＡ-Ｚａ-ｚ])"
 _REPLY_CUES = "はがもえ解答す、，,…)）" + _NUMBER_LABEL_CHARS
-_REPLY_LABEL = rf"(?:[はがも]|{_REPLY_NOUN}|{_NUMBER_LABEL}[)）]?)"
+_REPLY_LABEL = rf"(?:[はがも]|{_REPLY_NOUN}|{_INDEXED_LABEL})"
 # 「前者は、…、後者は、…」のように次の題が続くときも、直前の答えはそこで完結する。
 _TOPIC_CHAR = r"[^、，,…\s。．！？!?]"
 _NEXT_TOPIC_RE = re.compile(
@@ -166,7 +167,7 @@ _CHOICE_PROMPT_RE = re.compile(r"[^。．！？!?]*(?:どちら|どっち|いず
 # 番号と次の番号の間、または一文を占める語を削ると、答えが空になる。
 _ANSWER = (
     rf"(?:{_ITEM_NUMBER}(?:{_FILLER_ALT})(?=\s*(?:[。．]|$)"
-    rf"|{_LIST_SEP}(?:{_ITEM_NUMBER}|{_TOPIC_CHAR}*{_NUMBER_LABEL}[)）]?{_REPLY_SEP}))"
+    rf"|{_LIST_SEP}(?:{_ITEM_NUMBER}|{_TOPIC_CHAR}*{_INDEXED_LABEL}{_REPLY_SEP}))"
     rf"|(?:^|(?<=[。．]))\s*(?:{_FILLER_ALT})\s*(?=[。．]|$))"
 )
 _HEADING_SEP = r"、，,。．：:！？!?・\s"
@@ -392,7 +393,10 @@ def strip_fillers_for_mt(text_ja: str) -> str:
             # 解答の見出しや連続した区切りの直後だけ、次の設問まで調べる。
             and (
                 start < 2
-                or (cleaned[start - 2] not in _REPLY_CUES and not cleaned[start - 2].isspace())
+                or (
+                    cleaned[start - 2] not in _REPLY_CUES and not cleaned[start - 2].isspace()
+                    and not cleaned.endswith(_LETTER_LABEL_PREFIXES, 0, start - 2)
+                )
                 or (not cleaned.endswith("です", 0, start - 1) and not _NEXT_TOPIC_RE.match(cleaned, end))
             )
         ):
