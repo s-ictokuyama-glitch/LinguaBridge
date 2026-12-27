@@ -151,6 +151,7 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
         (("うーん", "分からない"), "の二つから選びます。"),
         (("えっと", "思い出す", "答える"), "の３語を読みます。"),
         (("まあ", "難しい"), "を読みます。"),
+        (("うーん", "お手上げ"), "の二択です。"),
         (("えー", "Ｂ", "Ｃ"), "から選びます。"),
         (("まあ", "さようなら"), "の二語です。"),
         (("うーん", "電車"), "を比べましょう。"),
@@ -167,7 +168,7 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
     "これは、例の二語です。", "今は二語です。", "この図を読みます。", "地図を開いてください。",
     "三択から選んでください。", "次の二語を読みます。", "二つから選びます。",
     "分からないときは三択から選んでください。", "次の文を読みます。", "２ページを読みます。",
-    "１、２、３の三択から選んでください。",
+    "１、２、３の三択から選んでください。", "今から選びます。", "Ａ、Ｂの２択です。",
 ])
 def test_ordinary_instruction_with_a_number_or_a_noun_is_not_a_list(sentence: str) -> None:
     assert strip_fillers_for_mt("えっと、" + sentence) == sentence
