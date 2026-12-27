@@ -377,13 +377,18 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         history[index] = Math.abs(correlation) > 0.98 ? 0 : average;
         // 弱い声が合成音に含まれる場合は、その声の電力を基準にする。
         const threshold = Math.max(0.07 * norms[c] * norms[j], 0.45 * Math.min(norms[c], norms[j]) ** 2);
+        let polarity = 0;
         if (Math.abs(correlation) > 0.9) {
-          this.linkChannels(c, j, Math.sign(correlation), size);
+          polarity = Math.sign(correlation);
         } else if (prior > 0 && frames >= minimum) {
-          opposedPairs++;
-          this.linkChannels(c, j, -1, size);
+          polarity = -1;
         } else if (Math.abs(average) * count > threshold) {
-          this.linkChannels(c, j, Math.sign(average), size);
+          polarity = Math.sign(average);
+        }
+        if (polarity) {
+          // 音量差があると、強い組は即時に、弱い組は平均相関で逆相と確定する。
+          if (polarity < 0 && dot < 0 && (prior > 0 || correlation < -0.9)) opposedPairs++;
+          this.linkChannels(c, j, polarity, size);
         }
         // 判定に必要な量に近づいたら、定期検査から毎回の検査へ戻す。
         if (frames >= minimum * weight) opposing = true;
