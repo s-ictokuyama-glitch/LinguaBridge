@@ -369,6 +369,28 @@ for (const rate of [16000, 48000]) {
   const tones = frequencies.map(tone);
   const d = tone(3000).map((v) => v / 16);
 
+  test(`${rate} Hz a late opposing voice remains audible beneath independent background sound`, () => {
+    const [a, b, c] = tones;
+    const upper = tone(3 * frequencies[0]);
+    for (const delay of [0.08, 0.2]) {
+      const early = delay === 0.08;
+      const v = a.map((sample, i) => i < delay * rate ? 0 : sample + (early ? upper[i] / 4 : 0));
+      const left = v.map((sample, i) => sample + (early ? 1.25 * b[i] : 2 * b[i] + 0.4 * upper[i]));
+      const right = v.map((sample, i) => -sample + b[i] + (early ? c[i] / 4 : 0));
+      for (const channels of [[left, right], [left, right, new Float32Array(a.length)]]) {
+        const output = convertChannels(rate, channels, [128]);
+        assert.equal(output.length, 6400);
+        for (const hz of frequencies.slice(0, 2)) {
+          let energy = 0;
+          for (let i = 3200; i < output.length; i++) {
+            energy += output[i] * Math.sin(2 * Math.PI * hz * i / 16000);
+          }
+          assert.ok(Math.abs(energy) / 1600 > 4096 / channels.length, `${delay} ${channels.length} ${hz}`);
+        }
+      }
+    }
+  });
+
   test(`${rate} Hz a sustained cycle releases the first independent microphone block`, () => {
     const [a, b, c] = tones;
     const split = a.length / 2;
