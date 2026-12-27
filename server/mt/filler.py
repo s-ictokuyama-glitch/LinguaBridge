@@ -53,9 +53,10 @@ _ORDINAL = rf"(?:第{_NUMBER}(?:{_UNIT}|番)|{_NUMBER}(?:{_UNIT}|番)[目め])"
 _DEICTIC = r"(?:[こそあど](?:れら?|ちら|っち|う)|[こそど]こ|あそこ)"
 _COUNT_REFERENCE = rf"(?:[こそあど]|{_DEICTIC})"
 _COUNT_INSTRUCTION = rf"(?:次|以下|つぎ|{_COUNT_REFERENCE})の(?:{_ORDINAL}|{_COUNT})"
+_FROM_TOPIC = rf"(?:今|いま|これ|ここ|{_COUNT})"
 _TOPIC_START = (
     rf"(?:{_SHORT_KANA}[？?]|[こそあど]の[一-龠々ァ-ヶ]"
-    rf"|{_COUNT_INSTRUCTION}|(?:今|いま|これ|ここ|{_COUNT})から選"
+    rf"|{_COUNT_INSTRUCTION}|{_FROM_TOPIC}から選"
     rf"|{_DEICTIC}[はがをにで]"
     r"|(?:きのう|きょう|あした|あす|いま|つぎ|こんど)は)"
 )
@@ -89,8 +90,9 @@ _REMAINING_RE = re.compile(
 # 個数を明示した読み上げでは、項目が一文でも引用内に読点があっても一つと数える。
 _LIST_END_RE = re.compile(
     rf"の(?P<ordinal>{_ORDINAL})|の(?P<size>{_NUMBER}){_UNIT}"
-    rf"|(?:の中)?から{_COUNT}(?:だけ|ずつ)?を?選|の中から選"
+    r"|(?P<source>(?:の中)?から)"
 )
+_FROM_TOPIC_RE = re.compile(_FROM_TOPIC)
 _QUOTE_OR_LIST_END_RE = re.compile(rf"{_QUOTE}|{_LIST_END_RE.pattern}")
 _LIST_ITEM_RE = re.compile(rf"[。．]|(?:{_QUOTE}|[^、，,。．・\s「『])+")
 _CONNECTORS = frozenset(("または", "あるいは", "もしくは", "それとも", "および", "そして"))
@@ -183,7 +185,16 @@ def _strip_around_lists(text: str) -> str | None:
                 items.append(item)
         if not items:
             continue
-        if _REFERENCE_RE.fullmatch(items[-1][0]):
+        if count["source"]:
+            # 「から」の後の条件や動詞には依存せず、直前に選択肢が並んでいるかを見る。
+            # 「先生は、えっと、明日から」の話題や「ここから」の起点は数えない。
+            if _FROM_TOPIC_RE.fullmatch(items[-1][0]):
+                continue
+            choices = items[1:] if items[0][0].endswith("は") else items
+            if sum(item[0] not in FILLERS and item[0] not in _CONNECTORS for item in choices) < 2:
+                continue
+            size = len(items)
+        elif _REFERENCE_RE.fullmatch(items[-1][0]):
             # 「この三文字」等は列挙の後に続く説明。参照先の始点は個数から逆算できない。
             items.pop()
             size = len(items)
@@ -192,7 +203,7 @@ def _strip_around_lists(text: str) -> str | None:
         elif count["ordinal"]:
             # 序数は列内の位置を指し、列の長さは指定しない。
             size = len(items)
-        elif count["size"]:
+        else:
             # 個数は組の大きさも表す。総数の明示と、言い淀みを除いた独立項目の数が
             # 一致したときに限り、文頭または数量を含まない話題の直後を除く。
             size = len(items)
@@ -206,11 +217,6 @@ def _strip_around_lists(text: str) -> str | None:
                 and all(item[0] not in FILLERS and item[0] not in _CONNECTORS for item in items[-total:])
             ):
                 size = total
-        else:
-            # 選ぶ個数も列の長さではない。「写真の中から選ぶ」のような単一の対象は除く。
-            if sum(item[0] not in FILLERS for item in items) < 2:
-                continue
-            size = len(items)
         if not 2 <= size <= len(items):
             continue
         first = items[-size].start()
