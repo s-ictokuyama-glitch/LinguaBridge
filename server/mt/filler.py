@@ -93,6 +93,8 @@ _LIST_END_RE = re.compile(
 _QUOTE_OR_LIST_END_RE = re.compile(rf"{_QUOTE}|{_LIST_END_RE.pattern}")
 _LIST_ITEM_RE = re.compile(rf"[。．]|(?:{_QUOTE}|[^、，,。．・\s「『])+")
 _CONNECTORS = frozenset(("または", "あるいは", "もしくは", "それとも", "および", "そして"))
+_TOTAL_END_RE = re.compile(rf"(?:です|{_READING_END}|[。．！!？?]|$)")
+_NUMBER_RE = re.compile(_NUMBER)
 _TRAILING_FILLERS_RE = re.compile(rf"(?:^|(?<={_SEP})){_FILLER_ITEM}++$")
 _INSTRUCTION_RE = re.compile(_COUNT_INSTRUCTION)
 _REFERENCE_RE = re.compile(_COUNT_REFERENCE)
@@ -144,10 +146,19 @@ def _strip_around_lists(text: str) -> str | None:
             # 序数は列内の位置を指し、列の長さは指定しない。
             size = len(items)
         elif count["size"]:
-            size = _item_count(count["size"])
-            # 接続詞そのものを読む設問では、接続詞も一項目になる。
-            if len(items) > size:
-                items = [item for item in items if item[0] not in _CONNECTORS]
+            # 個数は組の大きさも表す。総数の明示と、言い淀みを除いた独立項目の数が
+            # 一致したときに限り、文頭または数量を含まない話題の直後を除く。
+            size = len(items)
+            total = _item_count(count["size"])
+            first_candidate = 1 if items[0][0].endswith("は") and not _NUMBER_RE.search(items[0][0]) else 0
+            if (
+                2 <= total < size - first_candidate
+                and _TOTAL_END_RE.match(text, count.end())
+                and "の" not in items[-1][0]
+                and all(item[0] in FILLERS for item in items[first_candidate:-total])
+                and all(item[0] not in FILLERS and item[0] not in _CONNECTORS for item in items[-total:])
+            ):
+                size = total
         else:
             # 選ぶ個数も列の長さではない。「写真の中から選ぶ」のような単一の対象は除く。
             if sum(item[0] not in FILLERS for item in items) < 2:
