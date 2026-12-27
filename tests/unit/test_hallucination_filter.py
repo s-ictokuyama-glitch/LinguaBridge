@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from itertools import permutations
+from itertools import combinations, permutations
 from pathlib import Path
 
 import pytest
@@ -144,12 +144,16 @@ class TestEngineAgnosticHallucinationFilter:
         [("A", "B"), ("Ａ", "Ｂ"), ("x", "y"), ("A", "2"), ("エー", "ビー"), ("えー", "びー"), ("左", "右")],
     )
     @pytest.mark.parametrize("separator", ["、", "・", " "])
-    def test_answer_labels_are_compared_as_items_before_rejecting_a_loop(self, a, b, separator):
-        # 血液型などの解答列。区切りを消すと同じ文字列が六回並ぶ。
-        both = a + b
-        text = separator.join((both, a, b, a, b, both, a, b, both)) + "。"
-        assert hallucination_reason(ASRResult(text=text), audio_s=6.0) is None
-        for suffix in ("", both + "。"):
+    @pytest.mark.parametrize("whole_positions", list(combinations(range(6), 3)))
+    def test_answer_labels_are_compared_as_items_before_rejecting_a_loop(
+        self, a, b, separator, whole_positions
+    ):
+        # 「AB」と「A、B」を各3組置く全20通り。交互に並ぶ2通りだけが項目単位でも反復する。
+        groups = [a + b if i in whole_positions else a + separator + b for i in range(6)]
+        text = separator.join(groups) + "。"
+        expected = "repetition_loop" if whole_positions in ((0, 2, 4), (1, 3, 5)) else None
+        assert hallucination_reason(ASRResult(text=text), audio_s=6.0) == expected
+        for suffix in ("", groups[0] + "。"):
             loop = text * 2 + suffix
             assert hallucination_reason(ASRResult(text=loop), audio_s=10.0) == "repetition_loop"
 
