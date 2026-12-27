@@ -44,8 +44,11 @@ _WORD_LIST_RE = re.compile(rf"{_WORDS}[。．！!]?")
 # 言い淀みに続く指示や質問は列挙に含めない。語を読む、書く、比べる指示は保護する。
 _QUOTE = r"(?:「[^「」]+」|『[^『』]+』)"
 _FILLER_ITEM = rf"(?:(?:{_FILLER_ALT}){_LIST_SEP})"
+_NUMBER = r"[〇零一二三四五六七八九十百0-9０-９]+"
+_COUNT = rf"{_NUMBER}(?:文字|語|音|つ|個|択)"
 _TOPIC_START = (
     rf"(?:{_SHORT_KANA}[？?]|[こそあど]の[一-龠々ァ-ヶ]"
+    rf"|(?:次|以下|つぎ|こちら|そちら)の{_COUNT}|(?:今|いま|これ|ここ|{_COUNT})から選"
     r"|(?:[こそあど](?:れら?|ちら|っち|う)|[こそど]こ|あそこ)[はがをにで]"
     r"|(?:きのう|きょう|あした|あす|いま|つぎ|こんど)は)"
 )
@@ -59,22 +62,25 @@ _EMBEDDED_LIST = (
 )
 # 個数や選択・読み上げの指示を伴う列挙には数字、漢字や長い語も入る。
 # 後ろに続く一文まで保護せず、語を区切った所からの読み直しも避ける。
+# 「思い出す」の送り仮名は含め、「北極と南極」「次の文」の助詞は越えない。
+_INFLECTION = r"(?:(?![はがをにでのと])[ぁ-ゖァ-ヶー])"
+_MIXED_WORD = rf"{_INFLECTION}*+[一-龠々]++(?:{_INFLECTION}|[一-龠々])*"
 _READ_ITEM = (
-    r"(?:[ぁ-ゖァ-ヶー]+|[一-龠々]+|[A-Za-zＡ-Ｚａ-ｚ0-9０-９]+"
+    rf"(?:[ぁ-ゖァ-ヶー]+|{_MIXED_WORD}|[A-Za-zＡ-Ｚａ-ｚ0-9０-９]+"
     r"|「[^「」、，,。．・\s]+」|『[^『』、，,。．・\s]+』)"
 )
-_READING_END = (
-    r"の[〇零一二三四五六七八九十百0-9０-９]+(?:文字|語|音|つ|個)"
-    r"|から選|のうち|に丸|を(?:読|書|比|並|選ん|発音)"
-)
+_READING_END = rf"の{_COUNT}|から選|のうち|に丸|を(?:読|書|比|並|選ん|発音)"
 _READING_TAIL = rf"(?:{_READ_ITEM}{_LIST_SEP})*+{_READ_ITEM}(?={_READING_END})"
 # 漢字で始まる節なら、漢字の直後か列挙の末尾に読み上げの指示がある場合だけ保護する。
-_KANJI_CLAUSE_RE = re.compile(rf"[一-龠々]++(?!{_READING_END}|{_LIST_SEP}{_READING_TAIL})")
+_KANJI_CLAUSE_RE = re.compile(rf"[一-龠々]++(?!{_INFLECTION}|{_READING_END}|{_LIST_SEP}{_READING_TAIL})")
 _READING = rf"{_LIST_SEP}(?!{_FILLER_ITEM}*+{_TOPIC_START}){_READING_TAIL}"
 _REMAINING_RE = re.compile(
     rf"(?:{_EMBEDDED_LIST}|{_QUOTE})"
     rf"|(^|{_SEP}+)(?:{_FILLER_ALT})(?:{_READING}|({_SEP}+|$))"
 )
+_CHOICE_COUNT_RE = re.compile(r"の([一二三四五六七八九十]|[0-9０-９]{1,3})択")
+_LEADING_CHOICE_RE = re.compile(rf"(^|{_SEP}+){_FILLER_ITEM}(.+)", re.DOTALL)
+_LIST_SEP_RE = re.compile(_LIST_SEP)
 
 # 「あの」自体を読む列挙・引用と区別できる場合だけ除く。
 # 「質問は…」「地図を…」のように名詞と助詞で始まる一節か、「あの人…」への言い直しに限る。
@@ -90,6 +96,13 @@ _LEADING_ANO_RE = re.compile(
 def _keep_separator(match: re.Match[str]) -> str:
     before_sep, after_sep = match.groups()
     if after_sep is None:
+        # 「えー、１、２、３の三択」では「えー」を除いた数が指示と一致する。
+        count = _CHOICE_COUNT_RE.match(match.string, match.end())
+        if count and (choices := _LEADING_CHOICE_RE.match(match[0])):
+            number = count[1]
+            size = int(number) if number.isdecimal() else "〇一二三四五六七八九十".index(number)
+            if size == len(_LIST_SEP_RE.split(choices[2])):
+                return choices[1] + choices[2]
         return match[0]
     if not before_sep:
         return ""
