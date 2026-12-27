@@ -147,14 +147,27 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const table = this.firTable;
     const lead = taps - 2;
     const step = this.ratio;
-    // 整数比の間引きでは全標本が位相0。
-    const integer = Number.isInteger(step);
+    // 整数比では全標本が位相0。窓の両側で等しい係数を1回だけ掛ける。
+    if (Number.isInteger(step)) {
+      const middle = (taps >> 1) - 1;
+      for (let base = k * step; base + 1 < total; base += step) {
+        const start = base - lead;
+        let acc = ring[(base - middle) & RING_MASK] * table[middle];
+        for (let t = 0; t < middle; t++) {
+          acc += (ring[(start + t) & RING_MASK] + ring[(base - t) & RING_MASK]) * table[t];
+        }
+        this.emitSample(acc);
+        k++;
+      }
+      this.outSampleIndex = k;
+      return;
+    }
     while (true) {
       const numerator = k * rate;
-      const base = integer ? k * step : Math.floor(numerator / TARGET_RATE);
+      const base = Math.floor(numerator / TARGET_RATE);
       if (base + 1 >= total) break;
-      const frac = integer ? 0 : (numerator - base * TARGET_RATE) / TARGET_RATE;
-      const rowOffset = integer ? 0 : Math.round(frac * PHASES) * taps;
+      const frac = (numerator - base * TARGET_RATE) / TARGET_RATE;
+      const rowOffset = Math.round(frac * PHASES) * taps;
       let acc = 0;
       const start = base - lead;
       for (let t = 0; t < taps; t++) {
@@ -181,11 +194,15 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     let power = 0;
     let cross = 0;
     for (let i = offset; i <= offset + length - taps; i += step) {
-      let a = 0;
-      let b = 0;
-      for (let t = 0; t < taps; t++) {
-        a += left[i + t] * filter[t];
-        b += right[i + t] * filter[t];
+      const middle = (taps >> 1) - 1;
+      const center = i + middle;
+      let a = left[center] * filter[middle];
+      let b = right[center] * filter[middle];
+      // 位相0の係数は中央の左右で等しい。末尾の窓端は0。
+      for (let t = 0; t < middle; t++) {
+        const end = i + taps - 2 - t;
+        a += (left[i + t] + left[end]) * filter[t];
+        b += (right[i + t] + right[end]) * filter[t];
       }
       power += a * a + b * b;
       cross += a * b;
