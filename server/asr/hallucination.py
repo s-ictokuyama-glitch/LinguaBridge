@@ -70,6 +70,16 @@ def _is_repetition_loop(norm: str) -> bool:
     return False
 
 
+def _is_answer_list(distinct: set[str], width: int) -> bool:
+    if all(_ANSWER_LABEL.fullmatch(item) for item in distinct):
+        return True
+    # 「エービー、エー、ビー」のように一周期とその両部分が独立した項目なら、表記を問わず一問ずつ数える。
+    whole = max(distinct, key=len)
+    return len(whole) == width and any(
+        distinct == {whole, whole[:i], whole[i:]} for i in range(1, width)
+    )
+
+
 def _has_distinct_short_items(text: str, norm: str) -> bool:
     """短い反復の前後に別の解答や号令があれば、読点がなくても残す。"""
     for width in range(1, min(6, len(norm) // 3) + 1):
@@ -82,14 +92,9 @@ def _has_distinct_short_items(text: str, norm: str) -> bool:
     distinct = set(items)
     if len(distinct) < 3:
         return False
-    # 漢数字と英数字の解答は区切りごとに一問と数える。音列だけは折り返しの重複を一拍にまとめる。
-    if not all(_ANSWER_LABEL.fullmatch(item) for item in distinct):
-        # 「エービー、エー、ビー」のように一周期とその両部分が独立した項目なら区切りを残す。
-        whole = max(distinct, key=len)
-        whole_and_parts = len(whole) == width and any(
-            distinct == {whole, whole[:i], whole[i:]} for i in range(1, width)
-        )
-        if not whole_and_parts and any(len(item) % width for item in distinct):
+    # 音列だけは折り返しの重複を一拍にまとめる。解答は隣り合っても別の設問として残す。
+    if not _is_answer_list(distinct, width):
+        if any(len(item) % width for item in distinct):
             return False
         if len(items) % 2 == 0 and items == items[::-1]:
             items.pop(len(items) // 2)
