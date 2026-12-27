@@ -106,9 +106,13 @@ _REFERENCE_RE = re.compile(_COUNT_REFERENCE)
 _DEICTIC_WORD_RE = re.compile(_DEICTIC)
 
 # 前置された個数は、後続の一文に実際に並ぶ項目と照合する。
-_LIST_LABEL = r"(?:選択肢|候補|返事|例|感動詞)"
+_LIST_LABELS = ("選択肢", "候補", "返事", "例", "感動詞")
+_LIST_LABEL = "(?:" + "|".join(_LIST_LABELS) + ")"
 _LIST_COUNTER = rf"(?:{_UNIT}|種類)"
 # 見出しには必ず項目名か、数字の末尾と助数詞がある。引用の探索はその場合だけ行う。
+_HEADING_INITIAL_RE = re.compile(
+    rf"[第問{''.join(label[0] for label in _LIST_LABELS)}]|{_NUMBER_CHAR}"
+)
 _LIST_HEADING_CUE_RE = re.compile(
     rf"{_LIST_LABEL}|{_NUMBER_CHAR}(?:{_LIST_COUNTER}|番|問)|(?:第|問題?){_NUMBER_CHAR}"
 )
@@ -310,7 +314,7 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     """
     cleaned = text_ja.strip()
     match = _CANDIDATE_RE.search(cleaned)
-    if match and _LIST_HEADING_CUE_RE.search(cleaned):
+    if match and _HEADING_INITIAL_RE.search(cleaned) and _LIST_HEADING_CUE_RE.search(cleaned):
         announced = _strip_around_announced_lists(cleaned)
         if announced is not None:
             return announced
