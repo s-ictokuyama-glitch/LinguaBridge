@@ -70,6 +70,13 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.partners = new Int8Array(32);
     this.correlations = new Float64Array(32 * 32);
     this.lostFrames = new Float64Array(32 * 32);
+    this.bandStep = Math.max(1, Math.floor(this.ratio));
+    this.bandHistory = new Float32Array(32 * 256);
+    this.bandEnd = new Float64Array(32);
+    this.bandStart = new Float64Array(32);
+    this.bandLoss = new Float64Array(32 * 32);
+    this.bandChecked = new Float64Array(32 * 32);
+    this.bandUntil = new Float64Array(32 * 32);
     this.cycleChannels = new Int8Array(3);
     this.opposed = new Uint32Array(32);
     this.cyclePole = Math.exp(-2 * Math.PI * 1000 / sampleRate);
@@ -218,18 +225,40 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     return Math.abs(a - b) > -2 * cross && -cross < 0.9 * Math.min(a, b);
   }
 
-  // 音量差で全体の相関からは判定できないときだけ、送信帯域を周波数別に調べる。
+  // 48 kHz の128標本だけでは、例えば300 Hzと600 Hzを分離できない。
+  // 音量差で判定が曖昧な入力だけ、複数ブロックにわたり最大16 ms分を保持する。
+  rememberBand(c, channel, offset, end) {
+    const start = this.totalInput;
+    const until = start + end - offset;
+    if (this.bandEnd[c] === until) return;
+    if (this.bandEnd[c] !== start) this.bandStart[c] = start;
+    const step = this.bandStep;
+    for (let i = Math.ceil(start / step); i * step < until; i++) {
+      this.bandHistory[c * 256 + (i & 255)] = channel[offset + i * step - start];
+    }
+    this.bandEnd[c] = until;
+  }
+
   // Goertzel 法で和と差を比較し、一方でほぼ消える成分の電力が小さい方を選ぶ。
-  losesBand(left, right, offset, end) {
-    const length = Math.min(128, end - offset);
-    const bands = Math.floor(length * Math.min(1, TARGET_RATE / this.sampleRate) / 2);
+  losesBand(left, right, offset, end, c, j) {
+    this.rememberBand(c, left, offset, end);
+    this.rememberBand(j, right, offset, end);
+    const index = c * 32 + j;
+    const length = 256;
+    const span = this.bandStep * length;
+    const until = this.bandEnd[c];
+    if (until - Math.max(this.bandStart[c], this.bandStart[j]) < span) return 0;
+    if (until - this.bandChecked[index] < span) return this.bandLoss[index];
+    this.bandChecked[index] = until;
+    const bands = Math.floor(length * Math.min(1, this.bandStep / this.ratio) / 2);
     let lostInSum = 0, lostInDifference = 0, total = 0;
     for (let k = 1; k <= bands; k++) {
       const coeff = 2 * Math.cos(2 * Math.PI * k / length);
       let u = 0, v = 0, p = 0, q = 0;
-      for (let i = offset; i < offset + length; i++) {
-        const sum = left[i] + right[i] + coeff * u - v;
-        const difference = left[i] - right[i] + coeff * p - q;
+      for (let i = 0; i < length; i++) {
+        const a = this.bandHistory[c * length + i], b = this.bandHistory[j * length + i];
+        const sum = a + b + coeff * u - v;
+        const difference = a - b + coeff * p - q;
         v = u;
         u = sum;
         q = p;
@@ -243,7 +272,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     }
     // 独立した雑音では一部のビンだけが偶然に打ち消し合う。対象の帯域が
     // 全電力の1割を超え、かつ反転で失う電力の方が小さいことを求める。
-    return lostInSum > lostInDifference && lostInSum > 0.1 * total ? lostInSum / total : 0;
+    this.bandLoss[index] = lostInSum > lostInDifference && lostInSum > 0.1 * total ? lostInSum / total : 0;
+    return this.bandLoss[index];
   }
 
   stereoPolarity(left, right) {
@@ -275,10 +305,11 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       }
     }
     const minimum = this.sampleRate * 0.004;
+    if (cross < 0 && Math.max(leftPower, rightPower) > 2 * Math.min(leftPower, rightPower)) {
+      this.bandUntil[1] = this.totalInput + this.correlationWindow;
+    }
+    if (this.totalInput < this.bandUntil[1] && this.losesBand(left, right, 0, left.length, 0, 1)) return -1;
     if (cross >= 0) {
-      // 倍音の重なりで区間全体の符号が一時的に変わっても、同じ帯域の
-      // 打ち消しが続く間は、確定した逆相を最初から判定し直さない。
-      if (this.opposedFrames >= minimum && this.losesBand(left, right, 0, left.length)) return -1;
       this.opposedFrames = 0;
       return 1;
     }
@@ -287,8 +318,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const confidence = cross * cross / (leftPower * rightPower);
     if (this.opposedFrames === null && confidence > 0.81) this.opposedFrames = minimum;
     this.opposedFrames = (this.opposedFrames ?? 0) + confidence * left.length;
-    if (this.opposedFrames >= minimum && this.partialCancellation(leftPower, rightPower, cross)
-        && !this.losesBand(left, right, 0, left.length)) return 1;
+    if (this.opposedFrames >= minimum && this.partialCancellation(leftPower, rightPower, cross)) return 1;
     return confidence > 0.98 || this.opposedFrames >= minimum ? -1 : 1;
   }
 
@@ -387,6 +417,10 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         if (!comparable || (changed & ((1 << c) | (1 << j)))) {
           history[index] = 0;
           this.lostFrames[index] = 0;
+          this.bandUntil[index] = 0;
+          this.bandLoss[index] = 0;
+          if (changed & (1 << c)) this.bandStart[c] = this.totalInput;
+          if (changed & (1 << j)) this.bandStart[j] = this.totalInput;
           if (!comparable) continue;
         }
         let dot = 0;
@@ -405,10 +439,12 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         const correlation = dot / (norms[c] * norms[j]);
         // 和で失われる電力は -2 * dot。ステレオ同様、消失率の二乗で継続時間を重み付けする。
         const prior = this.lostFrames[index];
-        const bandLoss = (prior > 0 || correlation < -0.1)
-          && this.partialCancellation(norms[c] ** 2, norms[j] ** 2, dot)
-          ? this.losesBand(channel, previous, offset, end) : 0;
-        if (bandLoss) opposing = true;
+        if (Math.max(norms[c], norms[j]) ** 2 > 2 * Math.min(norms[c], norms[j]) ** 2) {
+          this.bandUntil[index] = this.totalInput + this.correlationWindow;
+        }
+        const inspect = this.totalInput < this.bandUntil[index];
+        const bandLoss = inspect ? this.losesBand(channel, previous, offset, end, c, j) : 0;
+        if (inspect) opposing = true;
         const loss = Math.max(bandLoss, -2 * dot / power);
         const frames = loss > 0 ? prior + count * loss * loss : 0;
         this.lostFrames[index] = correlation < -0.9 ? 0 : frames;
@@ -418,7 +454,9 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         // 弱い声が合成音に含まれる場合は、その声の電力を基準にする。
         const threshold = Math.max(0.07 * norms[c] * norms[j], 0.45 * Math.min(norms[c], norms[j]) ** 2);
         let polarity = 0;
-        if (Math.abs(correlation) > 0.9) {
+        if (bandLoss) {
+          polarity = -1;
+        } else if (Math.abs(correlation) > 0.9) {
           polarity = Math.sign(correlation);
         } else if (prior > 0 && frames >= minimum) {
           polarity = -1;
@@ -579,6 +617,9 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.channelCount = chCount;
       this.correlations.fill(0);
       this.lostFrames.fill(0);
+      this.bandEnd.fill(-1);
+      this.bandChecked.fill(0);
+      this.bandUntil.fill(0);
       this.cycleMemory = 0;
       this.recentPower.fill(0);
       this.checkAfter = 0;
