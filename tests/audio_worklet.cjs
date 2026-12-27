@@ -236,13 +236,17 @@ for (const rate of [16000, 48000]) {
     for (const [a, b, gain, harmonics] of [
       [hz, 2 * hz, 1, false], [430, 1160, 0.98, false],
       [hz, 2 * hz, 1, true], [430, 1160, 0.98, true],
+      [430, 1160, 0.98, 3],
     ]) {
       const tone = (hz) => Float32Array.from({ length: rate * 2 / 5 }, (_, i) =>
         0.125 * Math.sin(2 * Math.PI * hz * i / rate));
       const upperA = tone(3 * a);
       const upperB = tone(2 * b);
-      const voice = tone(a).map((v, i) => harmonics ? v + 0.4 * upperA[i] : v);
-      const common = tone(b).map((v, i) => harmonics ? v + 0.25 * upperB[i] : v);
+      const fifth = tone(5 * a);
+      const voice = tone(a).map((v, i) => harmonics === 3 ? v + 0.5 * upperA[i] + 0.25 * fifth[i]
+        : harmonics ? v + 0.4 * upperA[i] : v);
+      const common = tone(b).map((v, i) => harmonics === 3 ? v + 0.5 * upperB[i]
+        : harmonics ? v + 0.25 * upperB[i] : v);
       const left = voice.map((v, i) => v + 2 * common[i]);
       const right = voice.map((v, i) => -gain * v + common[i] / 4);
       for (const channels of [[left, right], [left, right, new Float32Array(left.length)]]) {
