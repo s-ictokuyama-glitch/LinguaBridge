@@ -325,8 +325,17 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       (!channels || !this.hasInvertedSum(channels, offset, end, c, j));
     // 同じ音のゲイン差を、差にしか残らない声と区別する。
     // 4倍の内積は和と差の電力差。各マイクの電力も4倍で求めている。
-    const weak = lostInDifference > 0.4 * quieter && cross * cross < 0.9999 * leftPower * rightPower &&
-      (lostInSum > 0.001 * quieter || this.hasComplexSum(left, right, offset, end, -1));
+    const product = leftPower * rightPower;
+    const separate = cross * cross < 0.9999 * product;
+    // 基本音が近いと周波数ごとの比較だけでは和と差のどちらも選べない。
+    // 持続して相関し、和・差が別の複合音なら両方を残す。
+    const overlap = separate && (cross * cross > 0.04 * product || Math.abs(this.meanCorrelation[index]) > 0.2) &&
+      this.hasComplexSum(left, right, offset, end, -1) &&
+      this.hasComplexSum(left, right, offset, end) &&
+      this.hasComplexSum(left, left, offset, end) && this.hasComplexSum(right, right, offset, end) &&
+      (!channels || !this.hasInvertedSum(channels, offset, end, c, j));
+    const weak = overlap || (lostInDifference > 0.4 * quieter && separate &&
+      (lostInSum > 0.001 * quieter || this.hasComplexSum(left, right, offset, end, -1)));
     const blend = shared || weak || Math.min(lostInSum, lostInDifference) > 0.1 * quieter;
     const lost = lostInSum > 0.1 * quieter && (blend || lostInSum > lostInDifference);
     this.blend[index] = blend ? 1 : 0;
