@@ -278,7 +278,20 @@ def test_only_reply_after_a_topic_is_content(topic: str, reply: str) -> None:
     assert strip_fillers_for_mt(f"{topic}、{reply}、まだ分かりません。") == f"{topic}、まだ分かりません。"
 
 
+@pytest.mark.parametrize(("first", "second"), [
+    ("最初の空欄の答えは", "次の空欄の答えは"), ("前者は", "後者は"),
+    ("空欄１が", "空欄２が"), ("①は", "②も"), ("甲も", "乙も"),
+])
+@pytest.mark.parametrize("other", ["まあ", "はい", "反対です"])
+def test_parallel_topics_keep_their_own_answers(first: str, second: str, other: str) -> None:
+    for sep in ("、", "，", ", ", "　", "…"):
+        spoken = sep.join((first, "うーん", second, other)) + "。"
+        assert strip_fillers_for_mt(spoken) == spoken
+    assert strip_fillers_for_mt(f"{first}、うーん、後で確認します。") == f"{first}、後で確認します。"
+
+
 @pytest.mark.parametrize("spoken", [
+    "前者は、うーん、中間は、まあ、後者は、はい。",
     "空欄に入る言葉は、うーん。次の空欄は、まあ。",
     "答えを言います。まあ。",
     "答えを言います。うーん。",
@@ -492,6 +505,7 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
         pytest.param("空欄に入る言葉は、うーん。", "空欄に入る言葉は、まあ。", id="unnumbered-answers"),
+        pytest.param("前者は、うーん、後者は、はい。", "前者は、まあ、後者は、はい。", id="paired-answers"),
         pytest.param(
             "第一問の正解は、うーん。第二問の正解は、まあ。",
             "第一問の正解は、まあ。第二問の正解は、うーん。", id="ordered-replies",
