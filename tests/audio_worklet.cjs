@@ -376,6 +376,17 @@ for (const rate of [16000, 44100, 48000]) {
   const wave = (f, i) => Math.sin(2 * Math.PI * f * i / rate);
   const signal = (fn) => Float32Array.from({ length: rate * 2 / 5 }, (_, i) => fn(i));
 
+  test(`${rate} Hz different gains on the same voice keep the arithmetic mean`, () => {
+    const left = signal((i) => (wave(250, i) + wave(750, i) / 4 + wave(1250, i) / 8) / 4);
+    const right = signal((i) => left[i] * 0.9);
+    for (const channels of [[left, right], [left, right, new Float32Array(left.length)]]) {
+      const reference = convert(rate, signal((i) => (left[i] + right[i]) / channels.length), [128]);
+      const output = convertChannels(rate, channels, [128]);
+      assert.equal(output.length, reference.length);
+      assert.equal(output.findIndex((v, i) => v !== reference[i]), -1);
+    }
+  });
+
   test(`${rate} Hz a quiet third microphone cannot disable protection for two voices`, () => {
     const source = (f, h, i) => wave(f, i) + h * wave(2 * f, i) + h / 2 * wave(3 * f, i);
     const a = signal((i) => 0.25 * source(215, 0.3, i));
