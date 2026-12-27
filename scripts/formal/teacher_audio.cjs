@@ -363,19 +363,48 @@ async function checkRecovery(sourceRoot, queued, bufferedAmount, timerFirst) {
   }
 }
 
+async function checkStop(sourceRoot, queued, action) {
+  const teacher = await page(sourceRoot, undefined, undefined, 16000);
+  await teacher.click("start");
+  const socket = teacher.state().ws;
+  const sent = [];
+  socket.send = (data) => {
+    sent.push(typeof data === "string" ? JSON.parse(data) : new Int16Array(data)[0]);
+  };
+  socket.bufferedAmount = 35200;
+  const markers = Array.from({ length: queued }, (_, i) => i + 1);
+  for (const marker of markers) teacher.pump(FRAME_BYTES / 2, () => (marker + 0.25) / 32767);
+  const blocked = sent.length;
+  await teacher.click(action);
+  const immediate = sent.length;
+  socket.bufferedAmount = 0;
+  teacher.runTimers(50);
+  const expected = {
+    blocked: 0, immediate: action === "end" ? queued + 1 : 0,
+    sent: [...markers, { type: "control", action }],
+  };
+  const actual = { blocked, immediate, sent };
+  if (!isDeepStrictEqual(actual, expected)) {
+    return { property: "stop_order", queued, action, expected, actual };
+  }
+}
+
 async function recoveries(sourceRoot) {
   const result = { cases: 0, failed: 0 };
+  function record(violation) {
+    if (violation) {
+      result.failed++;
+      result.firstViolation ??= violation;
+    }
+    result.cases++;
+  }
   for (const queued of [6, 7, 8]) {
     for (const bytes of [0, 3200, 25600, 28800, 31999, 32000, 32001, 35200]) {
       for (const timerFirst of [false, true]) {
-        const violation = await checkRecovery(sourceRoot, queued, bytes, timerFirst);
-        if (violation) {
-          result.failed++;
-          result.firstViolation ??= violation;
-        }
-        result.cases++;
+        record(await checkRecovery(sourceRoot, queued, bytes, timerFirst));
       }
     }
+    for (const action of ["end", "pause"]) record(await checkStop(sourceRoot, queued, action));
   }
   return result;
 }

@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
   "tools": {
     "python": "3.12.10",
     "node": "v24.22.3"
@@ -13,6 +13,10 @@
       "passed": 24,
       "failed": 0,
       "violations": []
+    },
+    "recovery": {
+      "cases": 54,
+      "failed": 0
     },
     "sustained": {
       "status": "PASS",
@@ -166,6 +170,90 @@
         }
       },
       {
+        "name": "drop_before_drain",
+        "healthy": "PASS",
+        "detected": true,
+        "violation": {
+          "property": "queued_pcm",
+          "queued": 8,
+          "bufferedAmount": 0,
+          "timerFirst": false,
+          "expected": {
+            "blocked": 0,
+            "beforeInput": 0,
+            "immediate": 9,
+            "sent": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9
+            ]
+          },
+          "actual": {
+            "blocked": 0,
+            "beforeInput": 0,
+            "immediate": 8,
+            "sent": [
+              2,
+              3,
+              4,
+              5,
+              6,
+              7,
+              8,
+              9
+            ]
+          }
+        }
+      },
+      {
+        "name": "defer_end",
+        "healthy": "PASS",
+        "detected": true,
+        "violation": {
+          "property": "stop_order",
+          "queued": 6,
+          "action": "end",
+          "expected": {
+            "blocked": 0,
+            "immediate": 7,
+            "sent": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              {
+                "type": "control",
+                "action": "end"
+              }
+            ]
+          },
+          "actual": {
+            "blocked": 0,
+            "immediate": 0,
+            "sent": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              {
+                "type": "control",
+                "action": "end"
+              }
+            ]
+          }
+        }
+      },
+      {
         "name": "wrong_pcm_packet_size",
         "healthy": "PASS",
         "detected": true,
@@ -242,14 +330,15 @@
     ],
     "restored": "PASS",
     "restored_bounded_matches": true,
+    "restored_recovery_matches": true,
     "restored_translation": "PASS"
   },
   "source_sha256": {
-    "web/teacher.js": "0d587edc00f3546edca067c75f1a5412d8f61c79d08b08ae2c28ccfd38327a60",
-    "web/audio-worklet.js": "f9fb824bd3a07adec230a3d8c68a7b8924e1aabc763dda55571325cd086a3157",
+    "web/teacher.js": "6749094b5664ef68ae407f86e1510eaada8b7b755a704d864e0cb2cb77f515ba",
+    "web/audio-worklet.js": "33781f79540d2d2b49ee2203fd1820006f3ee1b5bf5179c1a3d25dfa8984b467",
     "server/connection.py": "cc82f9ba93c12d868025464c72f73f874f554940acf9094bc54f164c11995bf5",
-    "server/lesson.py": "17bd58284d1f47e1dad0239dee43237d06967a8554fc93674e97893bf8e969b8",
-    "server/pipeline.py": "ad75f749bdcf5aeb02185663f25627d28799686e499d810e3207bfcdbc356e2e",
-    "server/caption_delivery.py": "ed7ed6bba06cb5f5d55ae127a08d5e71a393928eb251e248347b8c1a9b706771"
+    "server/lesson.py": "a2c0d8407f696938fbc5d9483e7074be6206ffe488f08808784c6e7985fa4924",
+    "server/pipeline.py": "155abe196b612ad73283cdb9255e94aea3e2ea146c3e826cbaae92d8cf2aeabf",
+    "server/caption_delivery.py": "507c0af5ddfdd4147d3843ba1c02bce01ee2a35c30d37e8517403795fcbe0940"
   }
 }

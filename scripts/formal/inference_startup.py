@@ -19,7 +19,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 OPERATIONS = ("deadline", "cancel")
 PHASES = ("factory", "warmup")
 KINDS = ("asr", "mt")
@@ -297,7 +297,8 @@ async def native_case(directory, kind, phase, release):
     target = directory / kind
     trace = ["warm up both models", "audio 0 reaches English and Chinese students",
              f"hold {kind} operation for audio 1", "expire operation deadline",
-             f"next request starts replacement; its {phase} blocks", "feed audio 2"]
+             "feed audio 2" if kind == "asr" else "translate audio 1 for the other language",
+             f"next request starts replacement; its {phase} blocks"]
     result = dict(kind=kind, phase=phase, release_startup=release, timeout_s=REQUEST_TIMEOUT,
                   startup_timeout_s=STARTUP_TIMEOUT,
                   property="startup_recovery", trace=trace)
@@ -330,15 +331,17 @@ async def native_case(directory, kind, phase, release):
         await observe((target / "startup").exists)
         result["startup_pid"] = int((target / "startup").read_text(encoding="ascii"))
         blocked_pid = result["startup_pid"]
+        await callbacks()
+        require(scenario.pipeline.repreparing, "recovery_readiness", True, False, trace)
         if release:
             await asyncio.sleep(REQUEST_TIMEOUT + 0.2)
-            result["startup_alive_after_audio_2"] = pid_exists(blocked_pid)
+            result["startup_alive_while_held"] = pid_exists(blocked_pid)
             (target / "release-startup").touch()
             trace.append("release slow startup after request deadline window")
             await observe(lambda: runners[kind]._generation.startup.done())
             await asyncio.wait_for(scenario.pipeline.drain(timeout=None), 5)
         else:
-            result["startup_alive_after_audio_2"] = pid_exists(blocked_pid)
+            result["startup_alive_while_held"] = pid_exists(blocked_pid)
             trace.append("wait for startup deadline and child reaping without new requests")
             observation_deadline = time.monotonic() + STARTUP_TIMEOUT + 2
             while pid_exists(blocked_pid) and time.monotonic() < observation_deadline:
@@ -348,6 +351,11 @@ async def native_case(directory, kind, phase, release):
                 raise Violation("startup_recovery", dict(reaped_without_new_requests=True),
                                 dict(reaped_without_new_requests=False), trace)
             await asyncio.wait_for(scenario.pipeline.drain(timeout=None), 5)
+        await callbacks()
+        expected_states = ["repreparing", "ready"] if release else ["repreparing"]
+        states = [f["state"] for f in scenario.teacher.frames if f["type"] == "inference_status"]
+        result["before_retry"] = states
+        require(states == expected_states, "recovery_readiness", expected_states, states, trace)
         trace.append("feed audio 3 and 4 and observe both student languages")
         for identity in (3, 4):
             await scenario.feed(identity)
@@ -369,6 +377,10 @@ async def native_case(directory, kind, phase, release):
                     dict(reaped_without_new_requests=True, captions=expected),
                     dict(reaped_without_new_requests=False, captions=actual), trace)
         require(actual == expected, "startup_recovery", expected, actual, trace)
+        states = [f["state"] for f in scenario.teacher.frames if f["type"] == "inference_status"]
+        result["after_recovery"] = states
+        require(states == ["repreparing", "ready"], "recovery_readiness",
+                ["repreparing", "ready"], states, trace)
         if release:
             require(runners[kind]._generation.process.pid == blocked_pid, "startup_waiter_isolation",
                     "slow startup reused after release", "replacement generation", trace)
@@ -473,12 +485,14 @@ def mutations(source_root):
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         target = scratch / "server/inference_process.py"
         original = target.read_text(encoding="utf-8")
-        for name, before, after, phases in (
-            ("disable_startup_deadline",
+        for name, property_name, before, after, phases in (
+            ("disable_startup_deadline", "startup_recovery",
              "deadline = asyncio.get_running_loop().time() + self._startup_timeout_s",
              "deadline = float('inf')", PHASES),
-            ("charge_recovery_to_request",
+            ("charge_recovery_to_request", "startup_recovery",
              "recovery_started = asyncio.get_running_loop().time()", "recovery_started = None", ("warmup",)),
+            ("ready_after_failure", "recovery_readiness", "if budget.expired():",
+             "self._set_repreparing(False)\n            if budget.expired():", ("warmup",)),
         ):
             if original.count(before) != 1:
                 raise RuntimeError(f"mutation site changed: {name}")
@@ -489,7 +503,7 @@ def mutations(source_root):
                 target.write_text(original, encoding="utf-8")
                 restored = child_run(scratch, "native", kind=kind, phase=phase)
                 if (broken["status"] != "FAIL" or restored["status"] != "PASS"
-                        or broken["violation"]["property"] != "startup_recovery"):
+                        or broken["violation"]["property"] != property_name):
                     raise RuntimeError(f"{name} mutation failed: {broken}, {restored}")
                 if name == "charge_recovery_to_request":
                     expected = broken["expected"]

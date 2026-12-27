@@ -1,5 +1,5 @@
 {
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
   "python": "3.12.10",
   "coverage": {
     "deadline_cases": 6,
@@ -207,8 +207,8 @@
       "expected": "second utterance reaches both languages and every child is reaped",
       "pipeline_stop_returned": true,
       "scope": "real process backend; finite test watchdogs, not a recovery latency SLO",
-      "initial_startup_s": 0.437,
-      "old_pid": 29116,
+      "initial_startup_s": 0.469,
+      "old_pid": 12656,
       "old_pid_reaped_after_timeout": null,
       "actual": {
         "en": true,
@@ -261,11 +261,11 @@
       ],
       "notices": [],
       "stop_while_blocked": true,
-      "stop_hang_pid": 29116,
+      "stop_hang_pid": 12656,
       "stop_hang_pid_alive": true,
       "child_pids": [
-        8488,
-        29116
+        12656,
+        30628
       ],
       "all_children_reaped": true,
       "process_exit": {
@@ -285,14 +285,14 @@
       "expected": "second utterance reaches both languages and every child is reaped",
       "pipeline_stop_returned": true,
       "scope": "real process backend; finite test watchdogs, not a recovery latency SLO",
-      "initial_startup_s": 0.5,
-      "old_pid": 29648,
+      "initial_startup_s": 0.438,
+      "old_pid": 32616,
       "old_pid_reaped_after_timeout": true,
       "actual": {
         "en": true,
         "zh": true
       },
-      "recovery_elapsed_s": 0.61,
+      "recovery_elapsed_s": 0.688,
       "expected_captions": {
         "en": [
           {
@@ -341,12 +341,12 @@
         "asr_timeout"
       ],
       "stop_while_blocked": true,
-      "stop_hang_pid": 25400,
+      "stop_hang_pid": 27376,
       "stop_hang_pid_alive": true,
       "child_pids": [
-        25400,
-        28632,
-        29648
+        12192,
+        27376,
+        32616
       ],
       "all_children_reaped": true,
       "process_exit": {
@@ -366,8 +366,8 @@
       "expected": "second utterance reaches both languages and every child is reaped",
       "pipeline_stop_returned": true,
       "scope": "real process backend; finite test watchdogs, not a recovery latency SLO",
-      "initial_startup_s": 0.469,
-      "old_pid": 26752,
+      "initial_startup_s": 0.594,
+      "old_pid": 6028,
       "old_pid_reaped_after_timeout": null,
       "actual": {
         "en": true,
@@ -420,11 +420,11 @@
       ],
       "notices": [],
       "stop_while_blocked": true,
-      "stop_hang_pid": 26752,
+      "stop_hang_pid": 6028,
       "stop_hang_pid_alive": true,
       "child_pids": [
-        14460,
-        26752
+        6028,
+        10616
       ],
       "all_children_reaped": true,
       "process_exit": {
@@ -444,14 +444,14 @@
       "expected": "second utterance reaches both languages and every child is reaped",
       "pipeline_stop_returned": true,
       "scope": "real process backend; finite test watchdogs, not a recovery latency SLO",
-      "initial_startup_s": 0.407,
-      "old_pid": 26648,
+      "initial_startup_s": 0.391,
+      "old_pid": 21284,
       "old_pid_reaped_after_timeout": true,
       "actual": {
         "en": true,
         "zh": true
       },
-      "recovery_elapsed_s": 0.344,
+      "recovery_elapsed_s": 0.359,
       "expected_captions": {
         "en": [
           {
@@ -500,12 +500,12 @@
         "mt_timeout"
       ],
       "stop_while_blocked": true,
-      "stop_hang_pid": 24136,
+      "stop_hang_pid": 2988,
       "stop_hang_pid_alive": true,
       "child_pids": [
-        20064,
-        24136,
-        26648
+        2988,
+        21284,
+        26112
       ],
       "all_children_reaped": true,
       "process_exit": {

@@ -16,11 +16,12 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 RETRIES = ("retry_A", "retry_B")
 SERIAL = ("join_A", "join_B", "leave_A", "leave_B", "start", "pause", "end", *RETRIES)
 OVERLAP = ("join_C", "leave_C", "start", "pause", "end", "release_A", *RETRIES)
 PREFIX = ("join_A", "start", "join_B_while_closing_A")
+FLUSH_CASES = (("join_A", "start", "end_with_join_B"), ("join_A", "start", "pause_with_join_B"))
 
 
 class Violation(Exception):
@@ -165,6 +166,28 @@ async def scenario(operations, *, overlap=False):
                 trace.append(operation)
                 await lesson.control(operation)
                 expected.control(operation)
+            elif operation.endswith("_with_join_B"):
+                action = operation.split("_")[0]
+                trace.extend([action, "join_B_during_flush"])
+                flush = pipeline.flush_audio
+                arriving = asyncio.Event()
+
+                async def replacement():
+                    arriving.set()
+                    return await join("B")
+
+                async def replace_during_flush():
+                    nonlocal joining
+                    joining = asyncio.create_task(replacement())
+                    await arriving.wait()
+                    await flush()
+
+                pipeline.flush_audio = replace_during_flush
+                await lesson.control(action)
+                expected.control(action)
+                socket = await asyncio.wait_for(joining, timeout=5)
+                await remember_join(socket)
+                require("handover_state", trace, expected.state, socket.sent[0]["session_state"])
             elif operation.startswith("join_"):
                 name = operation[-1]
                 if overlap and joined_c:
@@ -218,11 +241,12 @@ async def check(depth, *, case=None, overlap=False):
     suites = ((overlap, [tuple(case.split(","))]),) if case is not None else (
         (False, (seq for size in range(depth + 1) for seq in itertools.product(SERIAL, repeat=size))),
         (True, (seq for size in range(depth + 1) for seq in itertools.product(OVERLAP, repeat=size))),
+        (False, FLUSH_CASES),
     )
     for concurrent, sequences in suites:
         alphabet = OVERLAP if concurrent else SERIAL
         for sequence in sequences:
-            if any(op not in alphabet for op in sequence):
+            if any(op not in alphabet for op in sequence) and (concurrent or sequence not in FLUSH_CASES):
                 raise ValueError("operation does not belong to this suite")
             counts["attempted"] += 1
             try:
@@ -243,6 +267,9 @@ def mutation_check():
     mutations = (
         ("block_on_replaced_teacher", "independent_join", "pause,release_A", "roster.py",
          "self._spawn_close(retired, previous_sender, code)", "await self._close(retired, previous_sender, code)"),
+        ("join_before_flush", "handover_state", "join_A,start,end_with_join_B", "lesson.py",
+         "async with self._transition_lock:\n                session_state = self.state",
+         "session_state = self.state"),
         ("keep_old_teacher", "teacher_owner", "join_A,start,join_B", "roster.py",
          'old = self.teacher() if role == "teacher" else None', 'old = None'),
         ("stale_leave_pauses", "session_state", "join_A,start,join_B,leave_A", "lesson.py",

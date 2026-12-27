@@ -16,7 +16,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 OPERATIONS = ("set_en", "set_zh", "live_turn", "disconnect", "rejoin")
 WITNESSES = ("retarget", "isolation", "language", "admission", "resume")
 

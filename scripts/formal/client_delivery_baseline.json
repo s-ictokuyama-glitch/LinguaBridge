@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
   "depth": 4,
   "case": null,
   "counts": {
@@ -13,14 +13,34 @@
     "isolation": "PASS",
     "stall_before_drain": "PASS",
     "stall_during_drain": "PASS",
-    "encoded": "PASS"
+    "encoded": "PASS",
+    "teacher_priority": "PASS"
   },
   "violations": [],
   "mutations": [
     {
+      "name": "disconnect_on_preview_backlog",
+      "healthy": "PASS",
+      "detected": true,
+      "restored": "PASS",
+      "violations": [
+        {
+          "property": "teacher_priority",
+          "trace": [
+            "capacity=2",
+            "notices=(True,)",
+            "extra=1"
+          ],
+          "expected": true,
+          "actual": false
+        }
+      ]
+    },
+    {
       "name": "wrong_encoded_text",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "encoded_delivery",
@@ -112,6 +132,7 @@
       "name": "unbounded_close",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "close_deadline",
@@ -131,6 +152,7 @@
       "name": "skip_close_join",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "close_reaped",
@@ -149,6 +171,7 @@
       "name": "unbounded_queue",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "capacity",
@@ -166,6 +189,7 @@
       "name": "fill_reserved_slot",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "history_reservation",
@@ -182,6 +206,7 @@
       "name": "disconnect_on_history_drop",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "history_reservation",
@@ -198,6 +223,7 @@
       "name": "reverse_queue",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "fifo",
@@ -216,6 +242,7 @@
       "name": "accept_after_close",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "admission",
@@ -233,6 +260,7 @@
       "name": "forget_retry",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "retry_close",
@@ -252,6 +280,7 @@
       "name": "lose_drain",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "drain",
@@ -271,6 +300,7 @@
       "name": "ignore_timeout",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "timeout",
@@ -286,6 +316,7 @@
       "name": "ignore_transport_error",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "admission",
@@ -304,6 +335,7 @@
       "name": "shared_sender",
       "healthy": "PASS",
       "detected": true,
+      "restored": "PASS",
       "violations": [
         {
           "property": "isolation",

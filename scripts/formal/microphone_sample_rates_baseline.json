@@ -2,7 +2,7 @@
   "status": "PASS",
   "bounded": {
     "status": "PASS",
-    "cases": 200,
+    "cases": 2106,
     "failed": 0
   },
   "lesson": {
@@ -28,9 +28,188 @@
     }
   },
   "mutations": {
+    "wait_for_next_sample": {
+      "property": "packet_count",
+      "rate": 16000,
+      "gains": [
+        1
+      ],
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 4800,
+      "outputSample": 3200,
+      "expected": 3,
+      "actual": 2
+    },
+    "cancel_stereo": {
+      "property": "pcm_sample",
+      "rate": 48000,
+      "gains": [
+        1,
+        -1
+      ],
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 4926,
+      "outputSample": 1,
+      "expected": -143,
+      "actual": 0
+    },
+    "miss_common_noise": {
+      "property": "pcm_sample",
+      "rate": 48000,
+      "name": "common_noise",
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 4926,
+      "outputSample": 1,
+      "expected": -25,
+      "actual": 0
+    },
+    "cancel_multichannel": {
+      "property": "pcm_sample",
+      "rate": 16000,
+      "gains": [
+        1,
+        0,
+        -1
+      ],
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 1727,
+      "outputSample": 0,
+      "expected": -29127,
+      "actual": 0
+    },
+    "miss_inverted_sum": {
+      "property": "pcm_sample",
+      "rate": 16000,
+      "name": "inverted_sum",
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 1727,
+      "outputSample": 0,
+      "expected": -5461,
+      "actual": 0
+    },
+    "ignore_channel_gain": {
+      "property": "pcm_sample",
+      "rate": 48000,
+      "name": "gain_switch",
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 4926,
+      "outputSample": 1025,
+      "expected": 1719,
+      "actual": 1723
+    },
+    "omit_blend_gain": {
+      "property": "quiet_voice_energy",
+      "rate": 48000,
+      "reversed": false,
+      "energy": [
+        261.1368367350727,
+        232.47810649607416,
+        232.47810649607416,
+        232.47810649607416
+      ]
+    },
+    "miss_shared_signal": {
+      "property": "pcm_sample",
+      "rate": 16000,
+      "name": "shared_signal",
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 3201,
+      "outputSample": 1600,
+      "expected": -2901,
+      "actual": -1536
+    },
+    "miss_overlapping_pairs": {
+      "property": "pcm_sample",
+      "rate": 48000,
+      "name": "overlapping_pairs",
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 9600,
+      "outputSample": 1600,
+      "expected": 2237,
+      "actual": 4327
+    },
+    "miss_weaker_voice": {
+      "property": "pcm_sample",
+      "rate": 44100,
+      "name": "weaker_voice",
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 8820,
+      "outputSample": 1600,
+      "expected": 1033,
+      "actual": -832
+    },
+    "miss_inverted_array": {
+      "property": "pcm_sample",
+      "rate": 16000,
+      "name": "inverted_array",
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 3201,
+      "outputSample": 1600,
+      "expected": 6826,
+      "actual": 0
+    },
+    "miss_sustained_loss": {
+      "property": "pcm_sample",
+      "rate": 16000,
+      "name": "sustained_loss",
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 3201,
+      "outputSample": 1600,
+      "expected": -2730,
+      "actual": -1706
+    },
+    "miss_weak_residual": {
+      "property": "pcm_sample",
+      "rate": 48000,
+      "name": "weak_residual",
+      "offsets": [
+        -1,
+        1
+      ],
+      "inputSamples": 9600,
+      "outputSample": 1600,
+      "expected": -2876,
+      "actual": 2786
+    },
     "round_ratio": {
       "property": "packet_count",
       "rate": 44100,
+      "gains": [
+        1
+      ],
       "offsets": [
         -1,
         1
@@ -43,6 +222,9 @@
     "discard_fraction": {
       "property": "pcm_sample",
       "rate": 44100,
+      "gains": [
+        1
+      ],
       "offsets": [
         -1,
         1
@@ -55,6 +237,9 @@
     "lose_position": {
       "property": "pcm_sample",
       "rate": 44100,
+      "gains": [
+        1
+      ],
       "offsets": [
         -1,
         1
@@ -67,6 +252,9 @@
     "truncate_packet": {
       "property": "packet_bytes",
       "rate": 44100,
+      "gains": [
+        1
+      ],
       "offsets": [
         -1,
         1
@@ -106,5 +294,5 @@
     }
   },
   "restored_matches": true,
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 }

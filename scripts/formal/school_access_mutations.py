@@ -55,6 +55,8 @@ MUTATIONS = (
      'peer.is_loopback', "disclosure", "teacher_disclosure"),
     ("public_equal_disclosed", "main.py", "app.add_middleware(SourceAccess)", "pass",
      "disclosure", "teacher_disclosure"),
+    ("missing_student_url", "main.py", '"student_url": publication.http_url(),', "",
+     "disclosure", "student_url"),
     ("failure_not_counted", "rate_limit.py", "count += 1", "count += 0",
      "limits", "limit_accounting"),
     ("roles_cross_blocked", "rate_limit.py", "return (ip, role) in self._blocked_until",

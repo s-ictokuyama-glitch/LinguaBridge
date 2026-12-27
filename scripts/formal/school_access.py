@@ -17,7 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 JOIN, TEACHER = "4831", "604831"
 DEPTH = 8
 TIMES = (0.0, 59.9, 60.0, 60.1, 120.1)
@@ -205,6 +205,10 @@ async def check_disclosure():
                         dict(status=status, disclose="teacher_code" in data, join_code="code" in data))
                 require(expected or (TEACHER.encode() not in body and JOIN.encode() not in body), "teacher_body",
                         [peer, server, scheme], "no teacher/join code anywhere in body", body.decode())
+                if permitted(peer):
+                    student_url = f"http://192.168.5.25:{publication.http_port}/"
+                    require(data.get("student_url") == student_url, "student_url",
+                            [peer, server, scheme, headers], student_url, data.get("student_url"))
                 count += 1
     return dict(cases=count)
 
@@ -237,14 +241,10 @@ async def check_limits():
     async def send_now(socket, payload):
         outcome.append(payload)
 
-    async def catch_up_inflight(_client):
-        return None
-
     roster.add = add
     pipeline = SimpleNamespace(roster=roster, speaking=False, on_teacher_joined=lambda: None,
         captions=SimpleNamespace(history=SimpleNamespace(seq_head=0, history_from=1),
-                                 cancel_history=lambda c: None,
-                                 catch_up_inflight=catch_up_inflight))
+                                 cancel_history=lambda c: None))
     lesson = Lesson(pipeline, AppConfig(), join_code=JOIN, teacher_code=TEACHER, limiter=limiter)
     lesson.send_now = send_now
     sockets = [object(), object()]
