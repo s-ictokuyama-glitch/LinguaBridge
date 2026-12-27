@@ -169,6 +169,7 @@ class CaptionDelivery:
         self._live_busy = False
         self._history_refreshes: OrderedDict[str, HistoryRefresh] = OrderedDict()
         self._ending_recorded: Callable[[int], bool] | None = None
+        self._recording_closed = False
         self._recording_switches: dict[str, int] = {}
         self._switches_finished = asyncio.Event()
         self._caption_receipt_limit = 2 * config.history_resend
@@ -231,6 +232,7 @@ class CaptionDelivery:
     async def finish_recorded_switches(self, recorded: Callable[[int], bool]) -> AsyncIterator[None]:
         """ライブ処理中から切替訳を優先し、終了中に再参加した接続の引継ぎも待つ。"""
         self._ending_recorded = recorded
+        self._recording_closed = True
         try:
             yield
         finally:
@@ -290,11 +292,13 @@ class CaptionDelivery:
         self._replays.clear()
         self._active_replay = None
         self._clear_refreshes()
+        self._recording_closed = False
         self._sync_live_idle()
         self.reset_latency()
         for client in self.roster.clients:
             client.caption_languages.clear()
             client.switch_seqs.clear()
+            client.resuming_history = False
 
     def metrics(self) -> CaptionMetrics:
         return CaptionMetrics(
@@ -557,9 +561,9 @@ class CaptionDelivery:
             self._mt_cache.put(
                 self._cache_key(mt_text, lang, context, context_hash=context_hash), text
             )
-        # 確定中の通常の履歴閲覧は配信だけに使い、記録と共有する発話を更新しない。
+        # 保存失敗から再試行までの間も、終了後の閲覧だけでは記録を更新しない。
         # 先に切り替えた生徒が再参加したときは、その訳を保存に含める。
-        if replay and self._ending_recorded is not None:
+        if replay and self._recording_closed:
             requested = utterance.interrupted_switches[lang] > 0 or any(
                 c.lang == lang and utterance.seq in c.switch_seqs for c in self.roster.students()
             )
@@ -660,9 +664,28 @@ class CaptionDelivery:
             }
         client.caption_languages[seq] = lang
 
+    def _transfer_resumed_switches(self, client: Client) -> None:
+        # 再参加は匿名。先着した閲覧者が別の生徒の切替を取り消さないよう、
+        # 同じ言語で同じ発話を再送待ちの接続に、引き継いだ分だけを移す。
+        if not client.resuming_history or not client.switch_seqs:
+            return
+        for client_id, pending in self._pending_history():
+            peer = self.roster.get(client_id)
+            if peer is None or peer is client or not peer.resuming_history or peer.lang != client.lang:
+                continue
+            for utterance in pending:
+                seq = utterance.seq
+                if seq in client.switch_seqs and seq not in peer.switch_seqs and peer.lang not in utterance.translations:
+                    peer.switch_seqs.add(seq)
+                    client.switch_seqs.remove(seq)
+            if not client.switch_seqs:
+                return
+
     def set_language(self, client: Client, lang: str, *, before_end: bool = True) -> None:
         if client.lang == lang:
             return
+        self._transfer_resumed_switches(client)
+        client.resuming_history = False
         client.lang = lang
         client.caption_languages.clear()
         client.switch_seqs.clear()
@@ -690,6 +713,7 @@ class CaptionDelivery:
             client.switch_seqs.update(u.seq for u in utterances)
 
     def cancel_history(self, client: Client) -> None:
+        client.resuming_history = False
         if client.lang is not None and client.switch_seqs:
             for client_id, pending in self._pending_history():
                 if client_id == client.id:
@@ -775,6 +799,7 @@ class CaptionDelivery:
         if self._mt_queue.qsize() + len(self._replays) >= self._limits.mt_replay_watermark:
             await self.roster.retry(client)
             return
+        client.resuming_history = True
         for utterance in missing:
             # 同じ言語へ切り替えた人数分を残し、一人の取消で他の生徒の保存を失わない。
             if utterance.interrupted_switches[client.lang] > 0:
