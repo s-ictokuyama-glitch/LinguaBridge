@@ -195,6 +195,12 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     return 2 * Math.abs(cross) > 0.9 * power ? Math.sign(cross) : 0;
   }
 
+  // 音量差の方が和で失う電力より大きい組は、部分的な逆相が続くだけでは
+  // 反転しない。小さい方が反転和にほぼ全て含まれる場合は補正を続ける。
+  partialCancellation(a, b, cross) {
+    return Math.abs(a - b) > -2 * cross && -cross < 0.9 * Math.min(a, b);
+  }
+
   stereoPolarity(left, right) {
     let leftPower = 0;
     let rightPower = 0;
@@ -223,7 +229,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         return passband;
       }
     }
-    if (cross >= 0) {
+    if (cross >= 0 || this.partialCancellation(leftPower, rightPower, cross)) {
       this.opposedFrames = 0;
       return 1;
     }
@@ -371,7 +377,11 @@ class PCM16Downsampler extends AudioWorkletProcessor {
             this.opposed[c] |= 1 << j;
             opposedPairs++;
           }
-          this.linkChannels(c, j, polarity, size);
+          // 循環の判定には全ての辺を残し、単独の部分逆相による反転だけを抑える。
+          if (polarity > 0 || correlation < -0.9 ||
+              !this.partialCancellation(this.recentPower[c], this.recentPower[j], average)) {
+            this.linkChannels(c, j, polarity, size);
+          }
         }
         // 判定に必要な量に近づいたら、定期検査から毎回の検査へ戻す。
         if (frames >= minimum * weight) opposing = true;
