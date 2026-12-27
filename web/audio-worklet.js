@@ -63,6 +63,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.partners = new Int8Array(32);
     this.correlations = new Float64Array(32 * 32);
     this.lostFrames = new Float64Array(32 * 32);
+    this.cyclePole = Math.exp(-2 * Math.PI * 1000 / sampleRate);
+    this.cycleMemory = 0;
     this.lastSamples = new Float32Array(32);
     this.correlationWindow = sampleRate * 0.04;
     this.checkAfter = 0;
@@ -276,6 +278,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const history = this.correlations;
     const weight = Math.min(1, count / this.correlationWindow);
     let opposing = false;
+    let opposedPairs = 0;
     let changed = 0;
     const minimum = this.sampleRate * 0.004;
     for (let c = 0; c < size; c++) {
@@ -314,6 +317,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         if (Math.abs(correlation) > 0.9) {
           this.linkChannels(c, j, Math.sign(correlation), size);
         } else if (prior > 0 && frames >= minimum) {
+          opposedPairs++;
           this.linkChannels(c, j, -1, size);
         } else if (Math.abs(average) * count > threshold) {
           this.linkChannels(c, j, Math.sign(average), size);
@@ -341,6 +345,26 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     } else {
       this.checkAfter = 0;
     }
+    if (size !== 3 || opposedPairs !== 3) return false;
+    // 元の和に Float32 の丸め誤差を超える音が残る場合は通常の補正を使う。
+    let residual = 0;
+    for (let i = 0; i < count; i++) residual += this.mix[i] ** 2;
+    return residual <= 1e-12 * (norms[0] ** 2 + norms[1] ** 2 + norms[2] ** 2);
+  }
+
+  // 3組すべてが逆向きなら、符号だけでは必ず1組の共通音が消える。
+  // 3本目は一次全域通過フィルタで振幅を保ち、1kHz付近で約90度ずらす。
+  mixCycle(channels, offset, count) {
+    const pole = this.cyclePole;
+    let memory = this.cycleMemory;
+    for (let i = 0; i < count; i++) {
+      const j = offset + i;
+      const input = channels[2][j];
+      const shifted = memory - pole * input;
+      memory = input + pole * shifted;
+      this.mix[i] = channels[0][j] - channels[1][j] - shifted;
+    }
+    this.cycleMemory = memory;
   }
 
   mixChannels(channels, offset, count) {
@@ -363,7 +387,11 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     // 独立した入力では完全な逆相だけを毎回調べ、共通音を含む組も定期的に見直す。
     this.checkAfter -= count;
     if (this.checkAfter > 0 && !this.hasOppositePair(channels, offset, count)) return;
-    this.alignChannels(channels, offset, count);
+    if (this.alignChannels(channels, offset, count)) {
+      this.mixCycle(channels, offset, count);
+      return;
+    }
+    this.cycleMemory = 0;
     for (let c = 0; c < channels.length; c++) {
       if (this.polarities[c] === 1) continue;
       const ch = channels[c];
@@ -414,6 +442,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       this.channelCount = chCount;
       this.correlations.fill(0);
       this.lostFrames.fill(0);
+      this.cycleMemory = 0;
       this.recentPower.fill(0);
       this.checkAfter = 0;
     }
