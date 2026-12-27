@@ -181,6 +181,15 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
     "例は、まあ、あら、おや、これらの三語です。",
     "うーん、賛成です、反対です、それらの３つから選びます。",
     "まあ、あら、おや、あちらの三語です。",
+    "えー、びー、しーの二文字目を答えてください。",
+    "まあ、あら、おやの二語目を答えなさい。",
+    "えー、Ｂ、Ｃ、Ｄの三文字目は何ですか。",
+    "うーん、賛成です、反対ですの２つめを読みます。",
+    "うーん、賛成です、反対ですの二番目を選びます。",
+    "うーん、賛成です、反対ですの第２語です。",
+    "感動詞は、まあ、あら、おやから一つ選びます。",
+    "うーん、賛成です、反対ですから１つを選んでください。",
+    "えー、２、Ｂの中から２個選びます。",
 ])
 def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None:
     assert strip_fillers_for_mt(spoken) == spoken
@@ -210,6 +219,8 @@ def test_count_inside_a_quote_does_not_split_the_quote(quoted: str) -> None:
     "２、３ページを開いてください。", "次の三文字を書きなさい。",
     "写真の中から選びます。",
     "この三文字を順番に書きましょう。", "これらの三語を読みます。",
+    "次の二文字目を答えてください。", "２つ目の資料を開いてください。",
+    "今から一つ選びます。", "三択から一つ選びます。", "写真の中から一つ選びます。",
 ])
 def test_ordinary_instruction_with_a_number_or_a_noun_is_not_a_list(sentence: str) -> None:
     assert strip_fillers_for_mt("えっと、" + sentence) == sentence
@@ -317,6 +328,14 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param(
+            "感動詞は、まあ、あら、おやから一つ選びます。",
+            "感動詞は、うーん、あら、おやから一つ選びます。", id="selection-size",
+        ),
+        pytest.param(
+            "びー、しーの二文字目を答えてください。",
+            "えー、びー、しーの二文字目を答えてください。", id="ordinal",
+        ),
         pytest.param(
             "例は、まあ、あら、おや、これらの三語です。",
             "例は、うーん、あら、おや、これらの三語です。", id="reference-after-list",
