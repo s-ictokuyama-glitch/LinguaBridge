@@ -189,6 +189,29 @@ for (const frequency of [12000, 18000]) {
   });
 }
 
+for (const gain of [0.2, 0.75]) {
+  for (const sign of [1, -1]) {
+    test(`three mics retain 375 Hz speech with 12 kHz noise at gain ${gain} and speech polarity ${sign}`, () => {
+      const rate = 48000;
+      const tone = (hz, amplitude) => Float32Array.from({ length: rate / 5 }, (_, i) =>
+        amplitude * Math.sin(2 * Math.PI * hz * i / rate));
+      const voice = tone(375, 0.125);
+      const high = tone(12000, gain);
+      const left = voice.map((v, i) => v + high[i]);
+      const right = voice.map((v, i) => sign * (v - high[i]));
+      for (const other of [new Float32Array(voice.length), tone(750, 0.125)]) {
+        const expected = convert(rate, voice.map((v, i) => (2 * v + other[i]) / 3), [128]);
+        for (const channels of [[left, right, other], [other, left, right], [left, other, right]]) {
+          const mixed = convertChannels(rate, channels, [128]);
+          assert.equal(mixed.length, 3200);
+          const mismatch = mixed.findIndex((v, i) => Math.abs(v - expected[i]) > 1);
+          assert.equal(mismatch, -1, `PCM[${mismatch}] = ${mixed[mismatch]}, expected ${expected[mismatch]}`);
+        }
+      }
+    });
+  }
+}
+
 for (const gain of [-1, -0.98]) {
   test(`opposite-polarity stereo preserves speech with right gain ${gain}`, () => {
     const rate = 48000;
