@@ -256,9 +256,10 @@ def _strip_around_announced_lists(text: str) -> str | None:
         end = _announced_list_end(text, heading)
         if end is None:
             continue
-        prefix = _TRAILING_FILLERS_RE.sub("", text[offset:heading.start()])
-        split = len(prefix.rstrip())
-        parts.append(strip_fillers_for_mt(prefix[:split]) + prefix[split:])
+        if offset < heading.start():
+            prefix = _TRAILING_FILLERS_RE.sub("", text[offset:heading.start()])
+            split = len(prefix.rstrip())
+            parts.append(strip_fillers_for_mt(prefix[:split]) + prefix[split:])
         parts.append(text[heading.start():end])
         offset = end
     if not parts:
@@ -394,8 +395,9 @@ def strip_fillers_for_mt(text_ja: str) -> str:
             and (
                 start < 2
                 or (
-                    cleaned[start - 2] not in _REPLY_CUES and not cleaned[start - 2].isspace()
-                    and not cleaned.endswith(_LETTER_LABEL_PREFIXES, 0, start - 2)
+                    (prior := cleaned[start - 2]) not in _REPLY_CUES and not prior.isspace()
+                    # 「空欄ア、」のように見出しと区切りで最低4文字必要。
+                    and (start < 4 or not cleaned.endswith(_LETTER_LABEL_PREFIXES, 0, start - 2))
                 )
                 or (not cleaned.endswith("です", 0, start - 1) and not _NEXT_TOPIC_RE.match(cleaned, end))
             )
