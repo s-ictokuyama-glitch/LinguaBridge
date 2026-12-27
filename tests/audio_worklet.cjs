@@ -230,6 +230,27 @@ for (const [frequency, gain, amplitude = 0.125] of [
   }
 }
 
+for (const rate of [16000, 48000]) {
+  test(`${rate} Hz partial cancellation with unequal levels keeps the common voice`, () => {
+    const tone = (hz) => Float32Array.from({ length: rate * 2 / 5 }, (_, i) =>
+      0.125 * Math.sin(2 * Math.PI * hz * i / rate));
+    const hz = rate === 16000 ? 500 : 375;
+    const a = tone(hz);
+    const b = tone(2 * hz);
+    const c = tone(4 * hz);
+    const left = a.map((v, i) => 2 * v + b[i]);
+    const right = a.map((v, i) => -v + b[i]);
+    for (const channels of [[left, right], [left, right, c], [right, c, left]]) {
+      const mean = left.map((v, i) =>
+        (v + right[i] + (channels.length === 3 ? c[i] : 0)) / channels.length);
+      const mixed = convertChannels(rate, channels, [128]);
+      const expected = convert(rate, mean, [128]);
+      assert.equal(mixed.length, expected.length);
+      assert.equal(mixed.findIndex((v, i) => v !== expected[i]), -1);
+    }
+  });
+}
+
 for (const gain of [-1, -0.98]) {
   test(`opposite-polarity stereo preserves speech with right gain ${gain}`, () => {
     const rate = 48000;
