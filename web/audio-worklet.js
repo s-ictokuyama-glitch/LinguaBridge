@@ -201,6 +201,29 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     return Math.abs(a - b) > -2 * cross && -cross < 0.9 * Math.min(a, b);
   }
 
+  // 音量差のある共通音に埋もれた逆相を調べる。和を前後の標本で
+  // 最小二乗予測し、同じ係数で両入力の主成分を除いた残差を比べる。
+  losesResidual(left, right, offset, end) {
+    const lag = Math.max(1, Math.round(this.sampleRate / 4000));
+    let sumPower = 0, sumCross = 0, sumNeighbors = 0;
+    let power = 0, cross = 0, neighbors = 0;
+    for (let i = offset + lag; i < end - lag; i++) {
+      const a = left[i], b = right[i];
+      const x = left[i - lag] + left[i + lag];
+      const y = right[i - lag] + right[i + lag];
+      sumPower += (a + b) ** 2;
+      sumCross += (a + b) * (x + y);
+      sumNeighbors += (x + y) ** 2;
+      power += a * a + b * b;
+      cross += a * x + b * y;
+      neighbors += x * x + y * y;
+    }
+    if (!sumPower) return false;
+    const gain = sumCross / sumPower;
+    const residual = neighbors - 2 * gain * cross + gain * gain * power;
+    return residual > 1e-8 * power && sumNeighbors - gain * sumCross < 0.1 * residual;
+  }
+
   stereoPolarity(left, right) {
     let leftPower = 0;
     let rightPower = 0;
@@ -229,7 +252,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         return passband;
       }
     }
-    if (cross >= 0 || this.partialCancellation(leftPower, rightPower, cross)) {
+    if (cross >= 0) {
       this.opposedFrames = 0;
       return 1;
     }
@@ -239,6 +262,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const minimum = this.sampleRate * 0.004;
     if (this.opposedFrames === null && confidence > 0.81) this.opposedFrames = minimum;
     this.opposedFrames = (this.opposedFrames ?? 0) + confidence * left.length;
+    if (this.opposedFrames >= minimum && this.partialCancellation(leftPower, rightPower, cross)
+        && !this.losesResidual(left, right, 0, left.length)) return 1;
     return confidence > 0.98 || this.opposedFrames >= minimum ? -1 : 1;
   }
 
@@ -379,7 +404,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
           }
           // 循環の判定には全ての辺を残し、単独の部分逆相による反転だけを抑える。
           if (polarity > 0 || correlation < -0.9 ||
-              !this.partialCancellation(this.recentPower[c], this.recentPower[j], average)) {
+              !this.partialCancellation(this.recentPower[c], this.recentPower[j], average) ||
+              this.losesResidual(channel, previous, offset, end)) {
             this.linkChannels(c, j, polarity, size);
           }
         }
