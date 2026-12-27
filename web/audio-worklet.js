@@ -209,6 +209,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     if (length < taps + 8 * step) return 0;
     let power = 0;
     let cross = 0;
+    let lastSum = 0, lastDiff = 0, sumSlope = 0, diffSlope = 0, imbalance = 0;
     for (let i = offset; i <= offset + length - taps; i += step) {
       const middle = (taps >> 1) - 1;
       const center = i + middle;
@@ -222,10 +223,24 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       }
       power += a * a + b * b;
       cross += a * b;
+      imbalance += a * a - b * b;
+      if (i !== offset) {
+        sumSlope += (a + b - lastSum) ** 2;
+        diffSlope += (a - b - lastDiff) ** 2;
+      }
+      lastSum = a + b;
+      lastDiff = a - b;
       if (i === offset + 5 * step && 2 * Math.abs(cross) < 0.5 * power) return 0;
     }
     // 和か差で送信帯域の電力の9割以上を失う場合に、残る方の符号を返す。
-    return 2 * Math.abs(cross) > 0.9 * power ? Math.sign(cross) : 0;
+    if (2 * Math.abs(cross) <= 0.9 * power) return 0;
+    // 反転で弱い声を失う場合だけ、両方の帯域を混ぜる。残った高域ノイズや
+    // 同じ声の音量差は、隣接標本の差と和・差の相関で区別する。
+    const residual = power - 2 * Math.abs(cross);
+    const slope = cross < 0 ? sumSlope : diffSlope;
+    if (slope < 0.5 * residual && residual > 0.0001 * power &&
+        imbalance ** 2 < 0.95 * residual * (power + 2 * Math.abs(cross))) return 2 * Math.sign(cross);
+    return Math.sign(cross);
   }
 
   // 音量差の方が和で失う電力より大きい組は、部分的な逆相が続くだけでは
@@ -262,7 +277,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
   }
 
   // Goertzel 法で和と差を比較し、一方でほぼ消える成分の電力が小さい方を選ぶ。
-  losesBand(left, right, offset, end, c, j) {
+  losesBand(left, right, offset, end, c, j, channels = null) {
     this.rememberBand(c, left, offset, end);
     this.rememberBand(j, right, offset, end);
     const index = c * 32 + j;
@@ -306,7 +321,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     // 片方が単音なら、別のマイクと合わせて反転和を構成する可能性を残す。
     const shared = lostInSum > 0.1 * quieter && (this.activeInputs <= 2 ||
       this.hasComplexSum(left, left, offset, end) && this.hasComplexSum(right, right, offset, end)) &&
-      this.hasComplexSum(left, right, offset, end);
+      this.hasComplexSum(left, right, offset, end) &&
+      (!channels || !this.hasInvertedSum(channels, offset, end, c, j));
     // 同じ音のゲイン差を、差にしか残らない声と区別する。
     // 4倍の内積は和と差の電力差。各マイクの電力も4倍で求めている。
     const weak = lostInDifference > 0.4 * quieter && cross * cross < 0.9999 * leftPower * rightPower &&
@@ -316,6 +332,20 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.blend[index] = blend ? 1 : 0;
     this.bandLoss[index] = weak ? 1 : lost && quieter ? Math.min(1, lostInSum / quieter) : 0;
     return this.bandLoss[index];
+  }
+
+  // ほかのマイクがこの組の反転和なら、ペア補正で循環を切らない。
+  hasInvertedSum(channels, offset, end, c, j) {
+    for (let k = 0; k < channels.length; k++) {
+      if (k === c || k === j || !this.channelNorms[k]) continue;
+      const limit = 0.1 * this.channelNorms[k] ** 2;
+      let residual = 0;
+      for (let i = offset; i < end && residual <= limit; i++) {
+        residual += (channels[c][i] + channels[j][i] + channels[k][i]) ** 2;
+      }
+      if (residual <= limit) return true;
+    }
+    return false;
   }
 
   // 一つの音を両マイクで拾った後、別の声が加わると、全体の相関が正の
@@ -345,16 +375,21 @@ class PCM16Downsampler extends AudioWorkletProcessor {
   // 強い逆相の声の下でも、滑らかで複数の周波数を含む声は帯域検査に残す。
   hasComplexSum(left, right, offset, end, sign = 1) {
     const lag = Math.max(1, Math.round(this.sampleRate / 4000));
-    let power = 0, cross = 0, neighbors = 0, slope = 0;
+    let power = 0, cross = 0, neighbors = 0, slope = 0, curvature = 0;
+    let previousDelta = 0;
     for (let i = offset + lag; i < end - lag; i++) {
       const x = left[i] + sign * right[i];
       const y = left[i - lag] + sign * right[i - lag] + left[i + lag] + sign * right[i + lag];
       power += x * x;
       cross += x * y;
       neighbors += y * y;
-      slope += (x - (left[i - 1] + sign * right[i - 1])) ** 2;
+      const delta = x - (left[i - 1] + sign * right[i - 1]);
+      slope += delta * delta;
+      if (i > offset + lag) curvature += (delta - previousDelta) ** 2;
+      previousDelta = delta;
     }
-    return slope * this.ratio ** 2 < 0.5 * power &&
+    // 矩形波の鋭い立ち上がりだけで複数の声と判定しない。
+    return curvature < slope && slope * this.ratio ** 2 < 0.5 * power &&
       power * neighbors - cross * cross > 1e-5 * power * power;
   }
 
@@ -385,9 +420,9 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     }
     if (this.needsPassbandCheck(difference, leftPower + rightPower + 2 * cross)) {
       const passband = this.passbandPolarity(left, right, 0, left.length);
-      if (passband && passband * cross < 0.9 * Math.sqrt(leftPower * rightPower)) {
+      if (passband && Math.sign(passband) * cross < 0.9 * Math.sqrt(leftPower * rightPower)) {
         this.opposedFrames = 0;
-        return passband;
+        return Math.abs(passband) === 2 ? 0 : passband;
       }
     }
     const minimum = this.sampleRate * 0.004;
@@ -528,10 +563,11 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         const power = norms[c] ** 2 + norms[j] ** 2;
         if (this.needsPassbandCheck(this.differencePower[c] + this.differencePower[j], power + 2 * dot)) {
           const sign = this.passbandPolarity(channel, previous, offset, end - offset);
-          if (sign && sign * dot < 0.9 * norms[c] * norms[j]) {
+          if (sign && Math.sign(sign) * dot < 0.9 * norms[c] * norms[j]) {
             history[index] = 0;
             this.lostFrames[index] = 0;
-            this.linkChannels(c, j, sign, size);
+            if (Math.abs(sign) === 2) this.blendPair(previous, channel, offset, end, index);
+            else this.linkChannels(c, j, sign, size);
             opposing = true;
             continue;
           }
@@ -557,7 +593,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         const sustained = initial || separated || prior >= minimum || average * count < -0.04 * norms[c] * norms[j]
           || unequal && (!this.bandChecked[index] || this.bandLoss[index]);
         const bandLoss = inspect && (sustained || this.bandEnd[c] === this.totalInput && this.bandEnd[j] === this.totalInput)
-          ? this.losesBand(channel, previous, offset, end, c, j) : 0;
+          ? this.losesBand(channel, previous, offset, end, c, j, channels) : 0;
         if (inspect) opposing = true;
         if (bandLoss && this.blend[index]) {
           this.blendPair(previous, channel, offset, end, index);
