@@ -50,6 +50,17 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       const fir = buildPolyphaseSincTable(this.ratio);
       this.taps = fir.taps;
       this.firTable = fir.table;
+      const step = Math.floor(this.ratio);
+      let row = 0;
+      let column = 0;
+      for (let j = 0; j < step && j < this.taps; ++j) {
+        let sum = 0;
+        for (let i = j; i < this.taps; i += step) sum += Math.abs(this.firTable[i]);
+        row += sum;
+        column = Math.max(column, sum);
+      }
+      // 位相0の間引き行列の最大行和と最大列和の積は、出力電力と入力電力の比の上限。
+      this.powerBound = row * column;
     } else {
       this.taps = 2;
       this.firTable = null;
@@ -138,13 +149,15 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const taps = this.taps;
     const table = this.firTable;
     const lead = taps - 2;
+    const step = this.ratio;
+    // 整数比の間引きでは全標本が位相0。
+    const integer = Number.isInteger(step);
     while (true) {
       const numerator = k * rate;
-      const base = Math.floor(numerator / TARGET_RATE);
+      const base = integer ? k * step : Math.floor(numerator / TARGET_RATE);
       if (base + 1 >= total) break;
-      const frac = (numerator - base * TARGET_RATE) / TARGET_RATE;
-      const phase = Math.round(frac * PHASES);
-      const rowOffset = phase * taps;
+      const frac = integer ? 0 : (numerator - base * TARGET_RATE) / TARGET_RATE;
+      const rowOffset = integer ? 0 : Math.round(frac * PHASES) * taps;
       let acc = 0;
       const start = base - lead;
       for (let t = 0; t < taps; t++) {
@@ -158,26 +171,48 @@ class PCM16Downsampler extends AudioWorkletProcessor {
 
   // 強い帯域外の音で左右の相関が逆転する場合に、送信帯域での極性を確かめる。
   // 確認用の畳み込みだけに位相0の係数を使い、送出する標本は元の入力から作る。
-  passbandPolarity(left, right) {
+  passbandPolarity(left, right, inputLeft, inputRight, inputCross) {
     const taps = this.taps;
     const step = Math.floor(this.ratio);
     if (left.length < taps + 8 * step) return 0;
-    let leftPower = 0;
-    let rightPower = 0;
-    let cross = 0;
-    for (let i = 0; i <= left.length - taps; i += step) {
-      let a = 0;
-      let b = 0;
-      for (let t = 0; t < taps; t++) {
-        a += left[i + t] * this.firTable[t];
-        b += right[i + t] * this.firTable[t];
+    const last = Math.floor((left.length - taps) / step);
+    // まず区間に散らした6点で、残りを調べても判定が変わらない場合だけ除く。
+    // それ以外は先頭から元の順序で全点を確認する。
+    for (let pass = 0; pass < 2; pass++) {
+      const count = pass === 0 ? 6 : last + 1;
+      const stride = pass === 0 ? Math.floor(last / 5) * step : step;
+      let leftPower = 0;
+      let rightPower = 0;
+      let cross = 0;
+      for (let j = 0; j < count; j++) {
+        const i = j * stride;
+        let a = 0;
+        let b = 0;
+        for (let t = 0; t < taps; t++) {
+          a += left[i + t] * this.firTable[t];
+          b += right[i + t] * this.firTable[t];
+        }
+        leftPower += a * a;
+        rightPower += b * b;
+        cross += a * b;
+        if (pass === 1 && j === 5 && cross * cross < 0.5 * leftPower * rightPower) return 0;
       }
-      leftPower += a * a;
-      rightPower += b * b;
-      cross += a * b;
-      if (i === 5 * step && cross * cross < 0.5 * leftPower * rightPower) return 0;
+      if (pass === 1) return cross * cross > 0.98 * leftPower * rightPower ? Math.sign(cross) : 0;
+
+      // 部分列の最小二乗残差は全点の残差以下。全電力の上限の2%を超えれば
+      // 全点の相関の二乗は0.98を超えない。丸め誤差の分だけ余裕を取る。
+      const residual = leftPower * rightPower - cross * cross;
+      const bound = this.powerBound * Math.min(inputLeft * rightPower, inputRight * leftPower);
+      if (residual > 0.020001 * bound) return 0;
+
+      // 元の相関が強ければ、極性が逆になる場合しか判定は変わらない。
+      // 逆なら右から左の比例成分を引いた電力は右の電力以上になる。
+      if (Math.abs(inputCross) >= 0.9 * Math.sqrt(inputLeft * inputRight)) {
+        const confidence = inputCross * inputCross / (inputLeft * inputRight);
+        if (rightPower > this.powerBound * inputRight * (1.000001 - confidence)) return 0;
+      }
     }
-    return cross * cross > 0.98 * leftPower * rightPower ? Math.sign(cross) : 0;
+    return 0;
   }
 
   stereoPolarity(left, right) {
@@ -194,7 +229,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       return 1;
     }
     if (this.firTable) {
-      const passband = this.passbandPolarity(left, right);
+      const passband = this.passbandPolarity(left, right, leftPower, rightPower, cross);
       if (passband && passband * cross < 0.9 * Math.sqrt(leftPower * rightPower)) {
         this.opposedFrames = 0;
         return passband;
