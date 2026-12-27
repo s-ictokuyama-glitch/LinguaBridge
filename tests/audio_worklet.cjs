@@ -362,6 +362,27 @@ for (const rate of [16000, 48000]) {
   });
 }
 
+test("a quiet shared voice survives a louder opposing signal with ultrasonic noise", () => {
+  const rate = 48000;
+  const wave = (f, i) => Math.sin(2 * Math.PI * f * i / rate);
+  for (const level of [0.05, 0.025]) {
+    const input = (sign) => Float32Array.from({ length: rate * 2 / 5 }, (_, i) => {
+      const speech = i < rate / 5 ? 0 : level * (wave(250, i) + wave(750, i) / 4 + wave(1250, i) / 8)
+        * (0.8 + 0.2 * wave(5, i));
+      return speech + sign * 0.25 * wave(500, i) + 0.35 * wave(12000, i);
+    });
+    const left = input(1), right = input(-1);
+    for (const channels of [[left, right], [left, right, new Float32Array(left.length)]]) {
+      const output = convertChannels(rate, channels, [128]);
+      assert.equal(output.length, 6400);
+      for (const [hz, amplitude] of [[250, level], [750, level / 4], [1250, level / 8], [500, 0.25]]) {
+        assert.ok(tailAmplitude(output, hz) > amplitude * 0.8 * 32767 / (2 * channels.length),
+          `${level}, ${channels.length} channels, ${hz} Hz`);
+      }
+    }
+  }
+});
+
 function tailAmplitude(output, hz) {
   let sine = 0, cosine = 0;
   for (let i = 3200; i < output.length; i++) {
