@@ -687,6 +687,46 @@ async def test_one_rejoined_student_cannot_cancel_the_other_students_switch(
 
 
 @pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
+@run_async
+async def test_replay_and_refresh_for_one_student_leave_only_one_switch(
+    tmp_path, monkeypatch, source, target,
+):
+    from threading import Event
+
+    translating, release = Event(), Event()
+    async with classroom(recording_config(tmp_path), recording_wait_s=1) as lesson:
+        _, teacher = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await speak(lesson)
+        await wait_for(teacher, "asr_final", seq=1)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+
+        def hold_replay(text, lang):
+            translating.set()
+            assert release.wait(8)
+            return translate(text, lang)
+
+        monkeypatch.setattr(mt, "translate", hold_replay)
+        try:
+            client, _ = await join(lesson, lang=source, last_seq=0, lesson_id=lesson.lesson_id)
+            assert await asyncio.to_thread(translating.wait, 3)
+            await lesson.set_lang(client, target)
+            await lesson.leave(client)
+            back, _ = await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
+            await lesson.set_lang(back, source)
+            await lesson.leave(back)
+            await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
+            saved = await asyncio.wait_for(lesson.control("end"), 3)
+            assert saved is not None
+            assert not [m for m in teacher.sent if m.get("code") == "recording_pending"]
+        finally:
+            release.set()
+    row = json.loads((saved / "transcript.jsonl").read_text(encoding="utf-8"))
+    assert target not in row["translations"]
+
+
+@pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
 @pytest.mark.parametrize("leave_after_reverting", [False, True])
 @run_async
 async def test_cancelled_switch_does_not_block_end_on_another_students_replay(
