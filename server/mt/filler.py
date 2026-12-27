@@ -48,9 +48,10 @@ _FILLER_ITEM = rf"(?:(?:{_FILLER_ALT}){_LIST_SEP})"
 _NUMBER = r"[〇零一二三四五六七八九十百0-9０-９]+"
 _UNIT = r"(?:文字|語|音|つ|個|択)"
 _COUNT = rf"{_NUMBER}{_UNIT}"
+_ORDINAL = rf"(?:第{_NUMBER}(?:{_UNIT}|番)|{_NUMBER}(?:{_UNIT}|番)[目め])"
 _DEICTIC = r"(?:[こそあど](?:れら?|ちら|っち|う)|[こそど]こ|あそこ)"
 _COUNT_REFERENCE = rf"(?:[こそあど]|{_DEICTIC})"
-_COUNT_INSTRUCTION = rf"(?:次|以下|つぎ|{_COUNT_REFERENCE})の{_COUNT}"
+_COUNT_INSTRUCTION = rf"(?:次|以下|つぎ|{_COUNT_REFERENCE})の(?:{_ORDINAL}|{_COUNT})"
 _TOPIC_START = (
     rf"(?:{_SHORT_KANA}[？?]|[こそあど]の[一-龠々ァ-ヶ]"
     rf"|{_COUNT_INSTRUCTION}|(?:今|いま|これ|ここ|{_COUNT})から選"
@@ -85,7 +86,10 @@ _REMAINING_RE = re.compile(
 )
 
 # 個数を明示した読み上げでは、項目が一文でも引用内に読点があっても一つと数える。
-_LIST_END_RE = re.compile(rf"の(?:({_NUMBER}){_UNIT}|中から選)")
+_LIST_END_RE = re.compile(
+    rf"の(?P<ordinal>{_ORDINAL})|の(?P<size>{_NUMBER}){_UNIT}"
+    rf"|(?:の中)?から{_COUNT}(?:だけ|ずつ)?を?選|の中から選"
+)
 _QUOTE_OR_LIST_END_RE = re.compile(rf"{_QUOTE}|{_LIST_END_RE.pattern}")
 _LIST_ITEM_RE = re.compile(rf"[。．]|(?:{_QUOTE}|[^、，,。．・\s「『])+")
 _CONNECTORS = frozenset(("または", "あるいは", "もしくは", "それとも", "および", "そして"))
@@ -136,13 +140,16 @@ def _strip_around_lists(text: str) -> str | None:
             size = len(items)
         elif _INSTRUCTION_RE.match(text, items[-1].start()):
             continue
-        elif count[1]:
-            size = _item_count(count[1])
+        elif count["ordinal"]:
+            # 序数は列内の位置を指し、列の長さは指定しない。
+            size = len(items)
+        elif count["size"]:
+            size = _item_count(count["size"])
             # 接続詞そのものを読む設問では、接続詞も一項目になる。
             if len(items) > size:
                 items = [item for item in items if item[0] not in _CONNECTORS]
         else:
-            # 「写真の中から選ぶ」のように対象が一つなら通常の指示。
+            # 選ぶ個数も列の長さではない。「写真の中から選ぶ」のような単一の対象は除く。
             if sum(item[0] not in FILLERS for item in items) < 2:
                 continue
             size = len(items)
@@ -182,7 +189,7 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     """
     cleaned = text_ja.strip()
     match = _CANDIDATE_RE.search(cleaned)
-    if match and "の" in cleaned and _LIST_END_RE.search(cleaned):
+    if match and ("の" in cleaned or "から" in cleaned) and _LIST_END_RE.search(cleaned):
         result = _strip_around_lists(cleaned)
         if result is not None:
             return result
