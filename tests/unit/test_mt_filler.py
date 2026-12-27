@@ -49,6 +49,8 @@ class FixedTextASR(FakeASREngine):
         ("まあ、そうです。", "そうです。"),
         ("えー、まあ、次はこれです。", "次はこれです。"),
         ("ここは、えっと、これです。", "ここは、これです。"),
+        ("北極、ええと、南極の順です。", "北極、南極の順です。"),
+        ("北極、ええと、南極、の順です。", "北極、南極、の順です。"),
         ("光合成は、えっと、光が必要です。", "光合成は、光が必要です。"),
         ("先生は、えっと、明日も教室にいます。", "先生は、明日も教室にいます。"),
         ("えっと、第二問の正解はおやです。", "第二問の正解はおやです。"),
@@ -133,6 +135,18 @@ def test_reading_a_word_in_any_position_preserves_it(word: str, separator: str) 
                 assert strip_fillers_for_mt(spoken) == spoken
         quoted = f"『{words}』を読みます。"
         assert strip_fillers_for_mt("えっと、" + quoted) == quoted
+
+
+@pytest.mark.parametrize("others", [("びー", "しー"), ("Ｂ", "２"), ("あら", "おや"), ("赤", "青")])
+@pytest.mark.parametrize("separator", ["、", "，", ", ", "　"])
+def test_answer_list_allows_a_pause_before_its_particle(others: tuple[str, str], separator: str) -> None:
+    for position in range(3):
+        answers = list(others)
+        answers.insert(position, "えー")
+        for tail in ("の順です。", "が正解です。", "を読みます。", "と答えます。"):
+            spoken = "答えは、" + separator.join(answers) + separator + tail
+            assert strip_fillers_for_mt(spoken) == spoken
+            assert strip_fillers_for_mt("えっと、" + spoken + "まあ、続けます。") == spoken + "続けます。"
 
 
 @pytest.mark.parametrize("separator", ["、", "，", ",", " ", "　", "・"])
@@ -534,6 +548,8 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
         pytest.param("空欄に入る言葉は、うーん。", "空欄に入る言葉は、まあ。", id="unnumbered-answers"),
         pytest.param("前者は、うーん、後者は、はい。", "前者は、まあ、後者は、はい。", id="paired-answers"),
+        pytest.param("答えは、えー、びー、しー、の順です。", "答えは、びー、えー、しー、の順です。", id="order-12"),
+        pytest.param("答えは、びー、えー、しー、の順です。", "答えは、びー、しー、えー、の順です。", id="order-23"),
         pytest.param(
             "第一問の正解は、うーん、第二問の正解はおやです。",
             "第一問の正解は、まあ、第二問の正解はおやです。", id="next-answer-without-pause",
