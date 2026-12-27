@@ -147,6 +147,10 @@ def test_reading_letters_with_mixed_separators(second: str, third: str) -> None:
 def test_reading_choices_preserves_numbers_and_long_words_without_protecting_other_sentences(separator: str) -> None:
     for words, ending in (
         (("えー", "２", "Ｂ"), "の三文字です。"),
+        (("えー", "２", "Ｂ"), "の三択から選んでください。"),
+        (("うーん", "分からない"), "の二つから選びます。"),
+        (("えっと", "思い出す", "答える"), "の３語を読みます。"),
+        (("まあ", "難しい"), "を読みます。"),
         (("えー", "Ｂ", "Ｃ"), "から選びます。"),
         (("まあ", "さようなら"), "の二語です。"),
         (("うーん", "電車"), "を比べましょう。"),
@@ -161,6 +165,9 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
 @pytest.mark.parametrize("sentence", [
     "２ページを開きます。", "一度聞いてください。", "２つ目は同じです。", "電車が来ます。",
     "これは、例の二語です。", "今は二語です。", "この図を読みます。", "地図を開いてください。",
+    "三択から選んでください。", "次の二語を読みます。", "二つから選びます。",
+    "分からないときは三択から選んでください。", "次の文を読みます。", "２ページを読みます。",
+    "１、２、３の三択から選んでください。",
 ])
 def test_ordinary_instruction_with_a_number_or_a_noun_is_not_a_list(sentence: str) -> None:
     assert strip_fillers_for_mt("えっと、" + sentence) == sentence
@@ -268,6 +275,12 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param(
+            "２、Ｂの三択から選んでください。", "えー、２、Ｂの三択から選んでください。", id="choice-count",
+        ),
+        pytest.param(
+            "まあ、分からないの二つから選びます。", "うーん、分からないの二つから選びます。", id="mixed-word",
+        ),
         pytest.param("例は、まあ、さようならの二語です。", "例は、えっと、さようならの二語です。", id="long"),
         pytest.param("選択肢は、Ｂ、Ｃから選びます。", "選択肢は、えー、Ｂ、Ｃから選びます。", id="choices"),
         pytest.param("例は、まあ、おやの二語です。", "例は、えー、おやの二語です。", id="two-words"),
