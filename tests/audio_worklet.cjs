@@ -284,12 +284,23 @@ for (const rate of [16000, 48000]) {
   const [a, b, c] = frequencies.map(tone);
   const d = tone(3000).map((v) => v / 16);
 
-  for (const fourth of [false, true]) {
-    test(`${rate} Hz preserves all ${fourth ? 4 : 3} tones in a cycle of opposed microphones`, () => {
+  test(`${rate} Hz a loud inverted sum keeps both independent voices at their original gains`, () => {
+    const loud = c.map((v) => 4 * v);
+    const inverse = a.map((v, i) => -v - loud[i]);
+    const expected = convert(rate, inverse.map((v) => -2 * v / 3), [128]);
+    for (const channels of [[a, loud, inverse], [loud, inverse, a]]) {
+      const mixed = convertChannels(rate, channels, [128]);
+      assert.equal(mixed.length, 6400);
+      assert.equal(mixed.findIndex((v, i) => i >= 3200 && Math.abs(v - expected[i]) > 1), -1);
+    }
+  });
+
+  for (const [fourth, gain] of [[false, 1], [true, 1], [false, 4]]) {
+    test(`${rate} Hz preserves all ${fourth ? 4 : 3} tones in a cycle of opposed microphones at gain ${gain}`, () => {
       const inputs = [
         a.map((v, i) => v + b[i] + (fourth ? d[i] : 0)),
-        c.map((v, i) => v - a[i] + (fourth ? 3 * d[i] : 0)),
-        b.map((v, i) => -v - c[i] - (fourth ? 4 * d[i] : 0)),
+        c.map((v, i) => gain * v - a[i] + (fourth ? 3 * d[i] : 0)),
+        b.map((v, i) => -v - gain * c[i] - (fourth ? 4 * d[i] : 0)),
         new Float32Array(a.length),
       ];
       for (const order of ["012", "021", "102", "120", "201", "210", "3012", "0312", "0132", "0123"]) {
@@ -304,7 +315,8 @@ for (const rate of [16000, 48000]) {
             cosine += mixed[i] * Math.cos(angle);
           }
           const amplitude = 2 * Math.hypot(sine, cosine) / 3200;
-          const singleMic = (hz === 3000 ? 256 : 4096) / order.length;
+          const inputAmplitude = hz === 3000 ? 256 : 4096 * (hz === frequencies[2] ? gain : 1);
+          const singleMic = inputAmplitude / order.length;
           assert.ok(amplitude > singleMic / 4, `${order} ${hz} Hz amplitude ${amplitude}`);
         }
       }
