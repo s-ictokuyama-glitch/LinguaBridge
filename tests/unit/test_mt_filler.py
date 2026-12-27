@@ -251,7 +251,10 @@ def test_list_introduction_preserves_complete_sentences(heading: str, items: str
     assert strip_fillers_for_mt(lesson) == "次の問題です。" + spoken + "次に進みます。"
 
 
-@pytest.mark.parametrize("label", ["問{}", "第{}問", "{}問目", "問題{}", "第{}問の答え", "{}番の答え"])
+@pytest.mark.parametrize("label", [
+    "問{}", "第{}問", "{}問目", "問題{}", "第{}問の答え", "{}番の答え",
+    "第{}問の正解", "{}番の正解", "問題{}の回答例", "第{}問の空欄に入る言葉",
+])
 @pytest.mark.parametrize("digits", ["一二三", "１２３", "123"])
 def test_answer_after_question_number_is_content(label: str, digits: str) -> None:
     first, second, third = (label.format(digit) for digit in digits)
@@ -261,6 +264,22 @@ def test_answer_after_question_number_is_content(label: str, digits: str) -> Non
             assert strip_fillers_for_mt(text) == text
         hesitation = f"{first}は、えっと、次のページです。"
         assert strip_fillers_for_mt(hesitation) == f"{first}は、次のページです。"
+
+
+@pytest.mark.parametrize("spoken", [
+    "一番の正解は、えー。二番の正解は、びー。三番の正解は、えー。",
+    "第一問に入る語は、うーん。第二問に入る語は、まあ。",
+    "問１の記号は、えー、問２の記号は、びー。",
+    "問題１の読み方：まあ。問題２の読み方：うーん。",
+    "次の選択肢は、賛成です、うーん。どちらかを選んでください。",
+    "選択肢は、まあ、賛成です。どちらが正しいでしょうか。",
+    "選択肢は、まあ、うーん。",
+    "候補は、反対です、まあ。",
+])
+def test_a_reply_can_fill_an_answer_slot_or_one_of_two_choices(spoken: str) -> None:
+    assert strip_fillers_for_mt(spoken) == spoken
+    lesson = "えっと、始めます。" + spoken + "えー、次に進みます。"
+    assert strip_fillers_for_mt(lesson) == "始めます。" + spoken + "次に進みます。"
 
 
 @pytest.mark.parametrize("heading", [
@@ -300,6 +319,9 @@ def test_announced_count_preserves_every_order_of_responses(reply: str, order: t
     ("えー、分からない人は後で聞いてください。", "分からない人は後で聞いてください。"),
     ("一つ目は、えっと、次のページです。", "一つ目は、次のページです。"),
     ("二つ目は、うーん、少し待ってください。", "二つ目は、少し待ってください。"),
+    ("第一問の正解は、うーん、分かりません。", "第一問の正解は、分かりません。"),
+    ("問１の記号は、えー、黒板を見てください。", "問１の記号は、黒板を見てください。"),
+    ("候補は、えっと、次のページにあります。", "候補は、次のページにあります。"),
     ("感動詞を三つ読みます。えっと、まず説明します。", "感動詞を三つ読みます。まず説明します。"),
     ("三つ読み上げます。えー、まず説明します。", "三つ読み上げます。まず説明します。"),
     ("窓を二つ開けます。えっと、次に進みます。", "窓を二つ開けます。次に進みます。"),
@@ -447,6 +469,14 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param(
+            "第一問の正解は、うーん。第二問の正解は、まあ。",
+            "第一問の正解は、まあ。第二問の正解は、うーん。", id="ordered-replies",
+        ),
+        pytest.param(
+            "次の選択肢は、賛成です、うーん。どちらかを選んでください。",
+            "次の選択肢は、賛成です、まあ。どちらかを選んでください。", id="two-alternatives",
+        ),
         pytest.param(
             "次の三つから選びなさい、賛成です、うーん、反対です。",
             "次の三つから選びなさい、賛成です、まあ、反対です。", id="announced-order",
