@@ -9,16 +9,17 @@ const PHASES = 64;
 const INITIAL_FREE_BUFFERS = 4;
 const MAX_FREE_BUFFERS = 8;
 
-function buildPolyphaseSincTable(ratio) {
-  const halfWidth = Math.max(8, Math.min(24, Math.ceil(4 * ratio)));
+function buildPolyphaseSincTable(ratio, polarityOnly = false) {
+  const halfWidth = Math.max(8, Math.min(24, Math.ceil((polarityOnly ? 8 : 4) * ratio)));
   const taps = 2 * halfWidth;
-  const fc = 0.42 / ratio;
-  const table = new Float32Array((PHASES + 1) * taps);
+  const fc = (polarityOnly ? 0.35 : 0.42) / ratio;
+  const rows = polarityOnly ? 1 : PHASES + 1;
+  const table = new Float32Array(rows * taps);
   const twoPi = 2 * Math.PI;
   const fourPi = 4 * Math.PI;
   const invSpan = 1 / (2 * halfWidth);
 
-  for (let p = 0; p <= PHASES; p++) {
+  for (let p = 0; p < rows; p++) {
     const frac = p / PHASES;
     const rowOffset = p * taps;
     let sum = 0;
@@ -50,6 +51,9 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       const fir = buildPolyphaseSincTable(this.ratio);
       this.taps = fir.taps;
       this.firTable = fir.table;
+      // 出力用の短いフィルタでは強い帯域外音が残る。極性の判定だけは
+      // 8 kHzまでに減衰する長いフィルタを使い、送出するPCMの帯域は保つ。
+      this.polarityFilter = buildPolyphaseSincTable(this.ratio, true).table;
       // 8kHzの正弦波で隣接標本の差分電力と入力電力の比を求める。
       this.bandEdgeDifference = 4 * Math.sin(Math.PI / (2 * this.ratio)) ** 2;
     } else {
@@ -67,6 +71,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.correlations = new Float64Array(32 * 32);
     this.lostFrames = new Float64Array(32 * 32);
     this.cycleChannels = new Int8Array(3);
+    this.opposed = new Uint32Array(32);
     this.cyclePole = Math.exp(-2 * Math.PI * 1000 / sampleRate);
     this.cycleMemory = 0;
     this.lastSamples = new Float32Array(32);
@@ -169,7 +174,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
 
   // 確認用の畳み込みだけに位相0の係数を使い、送出する標本は元の入力から作る。
   passbandPolarity(left, right, offset, length) {
-    const taps = this.taps;
+    const filter = this.polarityFilter;
+    const taps = filter.length;
     const step = Math.floor(this.ratio);
     if (length < taps + 8 * step) return 0;
     let power = 0;
@@ -178,8 +184,8 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       let a = 0;
       let b = 0;
       for (let t = 0; t < taps; t++) {
-        a += left[i + t] * this.firTable[t];
-        b += right[i + t] * this.firTable[t];
+        a += left[i + t] * filter[t];
+        b += right[i + t] * filter[t];
       }
       power += a * a + b * b;
       cross += a * b;
@@ -302,6 +308,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     for (let c = 0; c < size; c++) {
       const channel = channels[c];
       partners[c] = -1;
+      this.opposed[c] = 0;
       const end = channel ? Math.min(channel.length, offset + count) : offset;
       if (this.firTable && norms[c]) {
         let difference = 0;
@@ -360,7 +367,10 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         }
         if (polarity) {
           // 音量差があると、強い組は即時に、弱い組は平均相関で逆相と確定する。
-          if (polarity < 0 && dot < 0 && (prior > 0 || correlation < -0.9)) opposedPairs++;
+          if (polarity < 0 && dot < 0 && (prior > 0 || correlation < -0.9)) {
+            this.opposed[c] |= 1 << j;
+            opposedPairs++;
+          }
           this.linkChannels(c, j, polarity, size);
         }
         // 判定に必要な量に近づいたら、定期検査から毎回の検査へ戻す。
@@ -386,25 +396,35 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     } else {
       this.checkAfter = 0;
     }
-    if (opposedPairs !== 3) return false;
-    let active = 0;
-    let power = 0;
-    for (let c = 0; c < size; c++) {
-      if (!norms[c]) continue;
-      if (active === 3) return false;
-      this.cycleChannels[active++] = c;
-      power += norms[c] ** 2;
+    if (opposedPairs < 3) return false;
+    // 逆向きの3組を構成する入力だけで和を調べ、独立したマイクを巻き込まない。
+    for (let c = 2; c < size; c++) {
+      for (let b = 1; b < c; b++) {
+        if (!(this.opposed[c] & (1 << b))) continue;
+        let common = this.opposed[c] & this.opposed[b];
+        while (common) {
+          const a = 31 - Math.clz32(common);
+          common ^= 1 << a;
+          const limit = 1e-12 * (norms[a] ** 2 + norms[b] ** 2 + norms[c] ** 2);
+          let residual = 0;
+          for (let i = offset; i < offset + count && residual <= limit; i++) {
+            residual += (channels[a][i] + channels[b][i] + channels[c][i]) ** 2;
+          }
+          if (residual <= limit) {
+            this.cycleChannels[0] = a;
+            this.cycleChannels[1] = b;
+            this.cycleChannels[2] = c;
+            return true;
+          }
+        }
+      }
     }
-    // 元の和に Float32 の丸め誤差を超える音が残る場合は通常の補正を使う。
-    let residual = 0;
-    for (let i = 0; i < count; i++) residual += this.mix[i] ** 2;
-    return residual <= 1e-12 * power;
+    return false;
   }
 
   // 3組すべてが逆向きなら、符号だけでは必ず1組の共通音が消える。
   // 3本目は一次全域通過フィルタで振幅を保ち、1kHz付近で約90度ずらす。
   mixCycle(channels, offset, count) {
-    const first = channels[this.cycleChannels[0]];
     const second = channels[this.cycleChannels[1]];
     const third = channels[this.cycleChannels[2]];
     const pole = this.cyclePole;
@@ -414,7 +434,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       const input = third[j];
       const shifted = memory - pole * input;
       memory = input + pole * shifted;
-      this.mix[i] = first[j] - second[j] - shifted;
+      this.mix[i] -= 2 * second[j] + input + shifted;
     }
     this.cycleMemory = memory;
   }
@@ -441,9 +461,10 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     if (this.checkAfter > 0 && !this.hasOppositePair(channels, offset, count)) return;
     if (this.alignChannels(channels, offset, count)) {
       this.mixCycle(channels, offset, count);
-      return;
+      for (const c of this.cycleChannels) this.polarities[c] = 1;
+    } else {
+      this.cycleMemory = 0;
     }
-    this.cycleMemory = 0;
     for (let c = 0; c < channels.length; c++) {
       if (this.polarities[c] === 1) continue;
       const ch = channels[c];
