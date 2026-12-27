@@ -251,6 +251,27 @@ def test_list_introduction_preserves_complete_sentences(heading: str, items: str
     assert strip_fillers_for_mt(lesson) == "次の問題です。" + spoken + "次に進みます。"
 
 
+@pytest.mark.parametrize("label", ["問{}", "第{}問", "{}問目", "問題{}", "第{}問の答え", "{}番の答え"])
+@pytest.mark.parametrize("digits", ["一二三", "１２３", "123"])
+def test_answer_after_question_number_is_content(label: str, digits: str) -> None:
+    first, second, third = (label.format(digit) for digit in digits)
+    for sep in ("。", "、"):
+        for reply in ("うーん", "まあ"):
+            text = f"{first}、{reply}{sep}{second}は、はい{sep}{third}、{reply}。"
+            assert strip_fillers_for_mt(text) == text
+        hesitation = f"{first}は、えっと、次のページです。"
+        assert strip_fillers_for_mt(hesitation) == f"{first}は、次のページです。"
+
+
+@pytest.mark.parametrize("heading", [
+    "この問題の選択肢は二つです。", "国語の返事を二つ読みます。", "ここで次の二つから選びます。",
+    "この設問の候補は次の２つです。", "問題の二つの選択肢は、",
+])
+def test_prefixed_pair_keeps_both_choices(heading: str) -> None:
+    for choices in ("賛成です、うーん。", "まあ、賛成です。", "まあ、うーん。"):
+        assert strip_fillers_for_mt(heading + choices) == heading + choices
+
+
 @pytest.mark.parametrize("reply", ["うーん", "まあ"])
 @pytest.mark.parametrize("order", list(permutations(range(3))))
 def test_announced_count_preserves_every_order_of_responses(reply: str, order: tuple[int, ...]) -> None:
@@ -480,6 +501,14 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
             "まあ、分からないの二つから選びます。", "うーん、分からないの二つから選びます。", id="mixed-word",
         ),
         pytest.param("例は、まあ、さようならの二語です。", "例は、えっと、さようならの二語です。", id="long"),
+        pytest.param(
+            "この問題の選択肢は二つです。賛成です、うーん。",
+            "この問題の選択肢は二つです。賛成です、まあ。", id="prefixed-pair",
+        ),
+        pytest.param(
+            "第一問の答えは、うーん。第二問の答えは、まあ。",
+            "第一問の答えは、まあ。第二問の答えは、うーん。", id="numbered-answers",
+        ),
         pytest.param("選択肢は、Ｂ、Ｃから選びます。", "選択肢は、えー、Ｂ、Ｃから選びます。", id="choices"),
         pytest.param("例は、まあ、おやの二語です。", "例は、えー、おやの二語です。", id="two-words"),
         pytest.param(
