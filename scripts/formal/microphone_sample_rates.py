@@ -153,7 +153,7 @@ def mutation_check(directory):
          "continue;", "pcm_sample"),
         (44100, "round_ratio", "const rate = this.sampleRate;",
          "const rate = Math.round(this.sampleRate / TARGET_RATE) * TARGET_RATE;", "packet_count"),
-        (44100, "discard_fraction", "const phase = Math.round(frac * PHASES);", "const phase = 0;", "pcm_sample"),
+        (44100, "discard_fraction", "Math.round(frac * PHASES) * taps", "0", "pcm_sample"),
         (44100, "lose_position", "      this.emitSample(acc);\n      k++;\n    }\n    this.outSampleIndex = k;",
          "      this.emitSample(acc);\n      k++;\n    }\n    this.outSampleIndex = 0;", "pcm_sample"),
         (44100, "truncate_packet", "this.port.postMessage(buf, [buf]);",
