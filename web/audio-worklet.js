@@ -332,7 +332,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const peak = Math.max(this.checkedCorrelation[index], mean);
     this.checkedCorrelation[index] = peak;
     const separated = this.sameSource[index] && !same ||
-      (peak > 0.2 && peak - mean > 0.12);
+      (peak > 0.2 && peak - mean > Math.max(0.002, 0.15 * (1 - peak)));
     this.sameSource[index] = same ? 1 : 0;
     if (separated) {
       this.checkedCorrelation[index] = mean;
