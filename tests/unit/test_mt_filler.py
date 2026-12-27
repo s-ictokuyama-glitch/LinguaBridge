@@ -163,12 +163,30 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
         assert strip_fillers_for_mt("えっと、次の例です。" + spoken) == "次の例です。" + spoken
 
 
+@pytest.mark.parametrize("spoken", [
+    "返事は、うーん、そうですか、なるほどの三つを読みます。",
+    "選択肢は、うーん、賛成です、反対ですの三択です。",
+    "選択肢は、えー、びー、それとも、しーの三択です。",
+    "えー、２、３の中から選びます。",
+    "同じです、うーん、違いますの三つです。",
+    "賛成です、反対です、うーんの三択です。",
+    "まあ、表を見ましたか、分かりませんの３つです。",
+    "うーん、「はい、そうです」、分からないの三つです。",
+    "えー、２、３", "２、えー、３", "２、３、えー",
+])
+def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None:
+    assert strip_fillers_for_mt(spoken) == spoken
+    assert strip_fillers_for_mt("えっと、次の例です。" + spoken) == "次の例です。" + spoken
+
+
 @pytest.mark.parametrize("sentence", [
     "２ページを開きます。", "一度聞いてください。", "２つ目は同じです。", "電車が来ます。",
     "これは、例の二語です。", "今は二語です。", "この図を読みます。", "地図を開いてください。",
     "三択から選んでください。", "次の二語を読みます。", "二つから選びます。",
     "分からないときは三択から選んでください。", "次の文を読みます。", "２ページを読みます。",
     "１、２、３の三択から選んでください。", "今から選びます。", "Ａ、Ｂの２択です。",
+    "はい、いいえの二つを読みます。", "賛成です、反対ですの二択から選びます。",
+    "２、３ページを開いてください。", "次の三文字を書きなさい。",
 ])
 def test_ordinary_instruction_with_a_number_or_a_noun_is_not_a_list(sentence: str) -> None:
     assert strip_fillers_for_mt("えっと、" + sentence) == sentence
@@ -277,6 +295,10 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
         pytest.param(
+            "返事は、うーん、そうですか、なるほどの三つを読みます。",
+            "返事は、まあ、そうですか、なるほどの三つを読みます。", id="complete-items",
+        ),
+        pytest.param(
             "２、Ｂの三択から選んでください。", "えー、２、Ｂの三択から選んでください。", id="choice-count",
         ),
         pytest.param(
@@ -296,7 +318,16 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
     ],
 )
 def test_different_lists_with_identical_context_keep_distinct_translations(tmp_path, short, full):
-    intro = ["国語の問題です。", "次の語を順番に読んでください。"]
+    _check_distinct_translations(tmp_path, "次の語を順番に読んでください。", short, full)
+
+
+@pytest.mark.parametrize("first, second", [("えー、２、３", "２、えー、３"), ("２、えー、３", "２、３、えー")])
+def test_reordering_three_characters_does_not_reuse_a_translation(tmp_path, first, second):
+    _check_distinct_translations(tmp_path, "次の三文字を書きなさい。", first, second)
+
+
+def _check_distinct_translations(tmp_path, instruction, short, full):
+    intro = ["国語の問題です。", instruction]
     spoken = [*intro, short, *intro, full]
 
     async def scenario():
