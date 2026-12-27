@@ -98,21 +98,26 @@ _REPLY_LABEL = rf"(?:[はがも]|{_REPLY_NOUN})"
 # 「前者は、…、後者は、…」のように次の題が続くときも、直前の答えはそこで完結する。
 _TOPIC_CHAR = r"[^、，,…\s。．！？!?]"
 _NEXT_TOPIC_RE = re.compile(
-    rf"{_TOPIC_CHAR}*(?:{_REPLY_LABEL}{_REPLY_SEP}|{_TOPIC_CHAR}は"
+    rf"(?!では){_TOPIC_CHAR}*(?:{_REPLY_LABEL}{_REPLY_SEP}|{_TOPIC_CHAR}は"
     rf"|(?:{_REPLY_NOUN}|{_NUMBER_CHAR}|[①-⑳])[がも]){_TOPIC_CHAR}"
 )
 _REPLY = (
     rf"{_REPLY_LABEL}{_REPLY_SEP}(?:{_FILLER_ALT})(?={_REPLY_END}|{_REPLY_SEP}{_NEXT_TOPIC_RE.pattern})"
     rf"|[。．]\s*(?:{_FILLER_ALT})(?={_REPLY_END})"
 )
+# 読点を挟んでも、格助詞や文末の判定詞の直前にある語は文の構成要素になる。
+_DEPENDENT = (
+    rf"{_REPLY_SEP}(?:を|[がにでとはのも](?=[一-龠々])"
+    r"|(?:です|でした|でしょう|である|だ|だった|だろう)(?:か|よ|よね|ね)?(?=[、，,。．！？!?\s]|$))"
+)
 _REMAINING_RE = re.compile(
     rf"(?:{_EMBEDDED_LIST}|{_QUOTE}|{_ANSWER_LIST}|{_REPLY})"
-    rf"|(^|{_SEP}+)(?:{_FILLER_ALT})(?:{_READING}|({_SEP}+|$))"
+    rf"|(^|{_SEP}+)(?:{_FILLER_ALT})(?:{_READING}|(?={_DEPENDENT})|({_SEP}+|$))"
 )
 
 # 個数を明示した読み上げでは、項目が一文でも引用内に読点があっても一つと数える。
 _LIST_END_RE = re.compile(
-    rf"の(?P<ordinal>{_ORDINAL})|の(?P<size>{_NUMBER}){_UNIT}"
+    rf"の(?P<ordinal>{_ORDINAL})|[の、，,・\s](?P<size>{_NUMBER}){_UNIT}"
     r"|(?P<source>(?:の中)?から)"
 )
 _FROM_TOPIC_RE = re.compile(_FROM_TOPIC)
@@ -121,7 +126,7 @@ _LIST_ITEM_RE = re.compile(rf"[。．]|(?:{_QUOTE}|[^、，,。．・\s「『])+
 _CONNECTORS = frozenset(("または", "あるいは", "もしくは", "それとも", "および", "そして"))
 # 個数が操作の対象なら列の一部かもしれない。集合の指定、総数の断定、
 # または「二つを読みます」のように項目を一括して読み上げる完結文に限る。
-_TOTAL_END_RE = re.compile(r"(?:(?<=択)から|のうち|(?:です|(?<=[つ個])を読みます)(?:[。．！!]|$))")
+_TOTAL_END_RE = re.compile(r"(?:(?<=択)から|のうち|の中から|(?:です|(?<=[つ個])を読みます)(?:[。．！!]|$))")
 _NUMBER_RE = re.compile(_NUMBER)
 _TRAILING_FILLERS_RE = re.compile(rf"(?:^|(?<={_SEP})){_FILLER_ITEM}++$")
 _INSTRUCTION_RE = re.compile(_COUNT_INSTRUCTION)
@@ -264,6 +269,11 @@ def _strip_around_lists(text: str) -> str | None:
                 items.append(item)
         if not items:
             continue
+        # 「の」を省いた数量は、直前にその数の項目がそろった時だけ列挙として扱う。
+        if count["size"] and not count[0].startswith("の"):
+            available = len(items) - int(items[0][0].endswith("は"))
+            if not 2 <= _item_count(count["size"]) <= available:
+                continue
         if count["source"]:
             # 「から」の後の条件や動詞には依存せず、直前に選択肢が並んでいるかを見る。
             # 「先生は、えっと、明日から」の話題や「ここから」の起点は数えない。
@@ -338,11 +348,12 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     """
     cleaned = text_ja.strip()
     match = _CANDIDATE_RE.search(cleaned)
-    if match and _HEADING_INITIAL_RE.search(cleaned) and _LIST_HEADING_CUE_RE.search(cleaned):
+    heading = match and _HEADING_INITIAL_RE.search(cleaned) and _LIST_HEADING_CUE_RE.search(cleaned)
+    if heading:
         announced = _strip_around_announced_lists(cleaned)
         if announced is not None:
             return announced
-    if match and ("の" in cleaned or "から" in cleaned) and _LIST_END_RE.search(cleaned):
+    if match and (heading or "の" in cleaned or "から" in cleaned) and _LIST_END_RE.search(cleaned):
         result = _strip_around_lists(cleaned)
         if result is not None:
             return result
