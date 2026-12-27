@@ -290,6 +290,15 @@ def test_parallel_topics_keep_their_own_answers(first: str, second: str, other: 
     assert strip_fillers_for_mt(f"{first}、うーん、後で確認します。") == f"{first}、後で確認します。"
 
 
+@pytest.mark.parametrize("label", ["答え", "正解", "解答", "回答"])
+def test_answer_label_can_omit_the_particle(label: str) -> None:
+    for first, second in permutations(("うーん", "まあ")):
+        for sep in ("。", "、"):
+            spoken = f"一の{label}、{first}{sep}二の{label}、{second}。"
+            assert strip_fillers_for_mt(spoken) == spoken
+    assert strip_fillers_for_mt(f"一の{label}、えっと、黒板に書きます。") == f"一の{label}、黒板に書きます。"
+
+
 @pytest.mark.parametrize("spoken", [
     "前者は、うーん、中間は、まあ、後者は、はい。",
     "空欄に入る言葉は、うーん。次の空欄は、まあ。",
@@ -506,6 +515,9 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
         pytest.param("空欄に入る言葉は、うーん。", "空欄に入る言葉は、まあ。", id="unnumbered-answers"),
         pytest.param("前者は、うーん、後者は、はい。", "前者は、まあ、後者は、はい。", id="paired-answers"),
+        pytest.param(
+            "一の答え、まあ。二の答え、うーん。", "一の答え、うーん。二の答え、まあ。", id="answer-labels",
+        ),
         pytest.param(
             "第一問の正解は、うーん。第二問の正解は、まあ。",
             "第一問の正解は、まあ。第二問の正解は、うーん。", id="ordered-replies",
