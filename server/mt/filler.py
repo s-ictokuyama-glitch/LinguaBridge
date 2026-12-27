@@ -356,9 +356,14 @@ def strip_fillers_for_mt(text_ja: str) -> str:
         # 文中でも、引用外の候補が一つで直後が通常の節なら、直前の区切りをそのまま残せる。
         elif (
             cleaned[start - 1] in "、，,。．…" and match[1] in ("、", "，", ",")
-            and "「" not in cleaned and "『" not in cleaned and not cleaned.startswith("あの")
+            and "「" not in cleaned and "『" not in cleaned and cleaned[:2] != "あの"
             and not _CANDIDATE_RE.search(cleaned, end)
-            and not _NEXT_TOPIC_RE.match(cleaned, end)
+            # 解答の見出しや連続した区切りの直後だけ、次の設問まで調べる。
+            and (
+                start < 2
+                or (cleaned[start - 2] not in "はがもえ解答、，,…" and not cleaned[start - 2].isspace())
+                or not _NEXT_TOPIC_RE.match(cleaned, end)
+            )
         ):
             return cleaned[:start] + cleaned[end:]
     if match and _WORD_LIST_RE.fullmatch(cleaned):
@@ -370,7 +375,7 @@ def strip_fillers_for_mt(text_ja: str) -> str:
         cleaned = updated.strip()
         match = _CANDIDATE_RE.search(cleaned)
 
-    if cleaned.startswith("あの") and (intro := _LEADING_ANO_RE.match(cleaned)):
+    if intro := _LEADING_ANO_RE.match(cleaned):
         clause = cleaned[intro.end():]
         if "の" in clause and _LIST_END_RE.search(clause):
             return cleaned
