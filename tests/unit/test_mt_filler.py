@@ -351,6 +351,27 @@ def test_total_after_a_pause_counts_the_preceding_items(words: str, link: str) -
         assert strip_fillers_for_mt(spoken) == spoken
 
 
+@pytest.mark.parametrize("label", ["空欄{}", "設問{}", "例文の{}", "Ａ-{}", "記号（{}）", "{}"])
+@pytest.mark.parametrize("digits", ["123", "１２３", "一二三", "①②③"])
+def test_answers_after_numbered_labels_are_content(label: str, digits: str) -> None:
+    for sep in ("、", "。"):
+        for answers in (("まあ", "うーん", "まあ"), ("うーん", "まあ", "うーん"), ("まあ", "はい", "いいえ")):
+            spoken = sep.join(f"{label.format(n)}、{a}" for n, a in zip(digits, answers)) + "。"
+            assert strip_fillers_for_mt(spoken) == spoken
+    heading = label.format(digits[0])
+    assert strip_fillers_for_mt(f"{heading}、えっと、次のページです。") == f"{heading}、次のページです。"
+
+
+@pytest.mark.parametrize("reply", ["うーん", "まあ"])
+def test_parallel_answers_with_an_instruction_in_another_sentence(reply: str) -> None:
+    answers = f"賛成です、{reply}、反対です。"
+    for spoken in (answers, "次の三つを順に読みましょう。" + answers, answers + "以上の三つを順に読みましょう。"):
+        assert strip_fillers_for_mt(spoken) == spoken
+    for order in permutations(("賛成です", reply, "反対です")):
+        spoken = "、".join(order) + "。以上の三つを順に読みましょう。"
+        assert strip_fillers_for_mt(spoken) == spoken
+
+
 @pytest.mark.parametrize("spoken", [
     "最初の空欄には、まあ、を入れ、次の空欄には、うーん、を入れます。",
     "第一問の正解は、まあ、です。第二問の正解は、うーん、です。",
@@ -403,6 +424,9 @@ def test_announced_count_preserves_every_order_of_responses(reply: str, order: t
 
 @pytest.mark.parametrize("spoken, expected", [
     ("答えは、まあ、とても簡単です。", "答えは、とても簡単です。"),
+    ("賛成です、えっと、理由を説明します。", "賛成です、理由を説明します。"),
+    ("今日は晴れです、まあ、明日は雨です。", "今日は晴れです、明日は雨です。"),
+    ("以上です。うーん、次に進みます。", "以上です。次に進みます。"),
     ("答えは、うーん、では次に確認します。", "答えは、では次に確認します。"),
     ("えっと、ですから繰り返します。", "ですから繰り返します。"),
     ("候補は、えっと、二つです。", "候補は、二つです。"),
@@ -576,6 +600,14 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("空欄に入る言葉は、うーん。", "空欄に入る言葉は、まあ。", id="unnumbered-answers"),
         pytest.param("前者は、うーん、後者は、はい。", "前者は、まあ、後者は、はい。", id="paired-answers"),
         pytest.param(
+            "空欄1、まあ、空欄2、うーん、空欄3、まあ。", "空欄1、うーん、空欄2、まあ、空欄3、うーん。",
+            id="number-after-label",
+        ),
+        pytest.param(
+            "賛成です、うーん、反対です。以上の三つを順に読みましょう。",
+            "賛成です、まあ、反対です。以上の三つを順に読みましょう。", id="following-sentence",
+        ),
+        pytest.param(
             "最初の空欄には、まあ、を入れ、次の空欄には、うーん、を入れます。",
             "最初の空欄には、うーん、を入れ、次の空欄には、まあ、を入れます。", id="objects",
         ),
@@ -681,6 +713,10 @@ def test_different_lists_with_identical_context_keep_distinct_translations(tmp_p
 @pytest.mark.parametrize("first, second", [("えー、２、３", "２、えー、３"), ("２、えー、３", "２、３、えー")])
 def test_reordering_three_characters_does_not_reuse_a_translation(tmp_path, first, second):
     _check_distinct_translations(tmp_path, "次の三文字を書きなさい。", first, second)
+
+
+def test_separate_instruction_does_not_merge_different_middle_answers(tmp_path):
+    _check_distinct_translations(tmp_path, "次の三つを順に読みましょう。", "賛成です、うーん、反対です。", "賛成です、まあ、反対です。")
 
 
 def _check_distinct_translations(tmp_path, instruction, short, full):
