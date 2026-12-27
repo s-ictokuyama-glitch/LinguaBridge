@@ -603,6 +603,33 @@ async def test_history_requested_after_end_during_publication_is_not_recorded(
     assert not saved.with_name("transcript.zh.md").exists()
 
 
+@pytest.mark.parametrize("cache_size", [0, 512])
+@run_async
+async def test_post_end_viewers_share_translations_without_changing_recording(tmp_path, cache_size):
+    config = recording_config(tmp_path)
+    config.mt.cache_size = cache_size
+    async with classroom(config) as lesson:
+        students = [await join(lesson) for _ in range(12)]
+        await lesson.control("start")
+        for seq in range(1, 4):
+            await speak(lesson, 1000 * seq)
+            await wait_for(students[0][1], "caption", seq=seq, lang="en")
+        saved = await lesson.control("end")
+        assert saved is not None
+        before = lesson.pipeline.captions.metrics().calls
+        for client, _ in students:
+            await lesson.set_lang(client, "zh")
+        for _, student in students:
+            await wait_for(student, "caption", seq=3, lang="zh")
+            replies = [m for m in student.sent if m["type"] == "caption" and m["lang"] == "zh"]
+            assert [m["seq"] for m in replies] == [1, 2, 3]
+            assert not any(m["untranslated"] for m in replies)
+        assert lesson.pipeline.captions.metrics().calls - before == 3
+        assert not (saved / "transcript.zh.md").exists()
+        rows = (saved / "transcript.jsonl").read_text(encoding="utf-8").splitlines()
+        assert len(rows) == 3 and all(set(json.loads(row)["translations"]) == {"en"} for row in rows)
+
+
 @pytest.mark.parametrize("route", ["join", "switch"])
 @run_async
 async def test_post_end_history_during_save_retry_is_not_recorded(tmp_path, monkeypatch, route):
@@ -774,10 +801,10 @@ async def test_cancelled_switch_does_not_block_end_on_another_students_replay(
 
 
 @pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
-@pytest.mark.parametrize("finish_translation_first", [False, True])
+@pytest.mark.parametrize("order", ["write_first", "translation_first", "absent", "late_rejoin"])
 @run_async
 async def test_rejoined_switch_while_publishing_files_is_part_of_the_recording(
-    tmp_path, monkeypatch, source, target, finish_translation_first,
+    tmp_path, monkeypatch, source, target, order,
 ):
     from threading import Event
 
@@ -810,14 +837,19 @@ async def test_rejoined_switch_while_publishing_files_is_part_of_the_recording(
             await lesson.leave(client)
             ending = asyncio.create_task(lesson.control("end"))
             assert await asyncio.to_thread(publishing.wait, 3)
-            _, rejoined = await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
-            if not finish_translation_first:
+            if order in ("absent", "late_rejoin"):
+                allow_translation.set()
+                await lesson.pipeline.drain(timeout=3)
+            if order != "absent":
+                _, rejoined = await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
+            if order == "write_first":
                 allow_write.set()
                 # 再接続が保存中に成立した。訳が届く前の保存を確定扱いにしない。
                 assert await asyncio.wait_for(ending, 3) is None
             allow_translation.set()
-            switched = await wait_for(rejoined, "caption", seq=1, lang=target)
-            assert not switched["untranslated"]
+            if order != "absent":
+                switched = await wait_for(rejoined, "caption", seq=1, lang=target)
+                assert not switched["untranslated"]
             allow_write.set()
             await asyncio.wait_for(ending, 3)
             await asyncio.wait_for(asyncio.shield(lesson._recording_task), 3)
@@ -830,6 +862,10 @@ async def test_rejoined_switch_while_publishing_files_is_part_of_the_recording(
     saved, = tmp_path.glob("*/transcript.jsonl")
     line, = saved.read_text(encoding="utf-8").splitlines()
     translations = json.loads(line)["translations"]
+    if order == "absent":
+        assert set(translations) == {source}
+        assert not saved.with_name(f"transcript.{target}.md").exists()
+        return
     assert set(translations) == {source, target}
     for caption in (original, switched):
         lang = caption["lang"]
