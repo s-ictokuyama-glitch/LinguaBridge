@@ -362,22 +362,60 @@ for (const rate of [16000, 48000]) {
   });
 }
 
+function tailAmplitude(output, hz) {
+  let sine = 0, cosine = 0;
+  for (let i = 3200; i < output.length; i++) {
+    const angle = 2 * Math.PI * hz * i / 16000;
+    sine += output[i] * Math.sin(angle);
+    cosine += output[i] * Math.cos(angle);
+  }
+  return Math.hypot(sine, cosine) / 1600;
+}
+
+for (const rate of [16000, 44100, 48000]) {
+  const wave = (f, i) => Math.sin(2 * Math.PI * f * i / rate);
+  const signal = (fn) => Float32Array.from({ length: rate * 2 / 5 }, (_, i) => fn(i));
+
+  test(`${rate} Hz a quiet third microphone cannot disable protection for two voices`, () => {
+    const source = (f, h, i) => wave(f, i) + h * wave(2 * f, i) + h / 2 * wave(3 * f, i);
+    const a = signal((i) => 0.25 * source(215, 0.3, i));
+    const b = signal((i) => 0.125 * source(180, 0.5, i));
+    const c = signal((i) => 0.01 * source(510, 0.2, i));
+    const left = signal((i) => a[i] + b[i]);
+    const right = signal((i) => b[i] - a[i]);
+    for (const channels of [[left, right, c], [c, left, right], [right, c, left]]) {
+      const output = convertChannels(rate, channels, [128]);
+      assert.equal(output.length, 6400);
+      for (const [hz, amplitude] of [[215, 8192], [180, 4096], [360, 2048], [540, 1024], [510, 328]]) {
+        assert.ok(tailAmplitude(output, hz) > amplitude / 6, `${hz} Hz`);
+      }
+    }
+  });
+
+  test(`${rate} Hz a stronger common signal must not erase a quiet opposing voice`, () => {
+    for (const delay of [0, 0.2]) {
+      const common = signal((i) => wave(500, i) / 2);
+      const voice = signal((i) => i < delay * rate ? 0 :
+        (wave(250, i) + wave(750, i) / 4 + wave(1250, i) / 8) * (0.8 + 0.2 * wave(5, i)) / 8);
+      const left = signal((i) => common[i] + voice[i]);
+      const right = signal((i) => common[i] - voice[i]);
+      for (const channels of [[left, right], [left, right, new Float32Array(left.length)]]) {
+        const output = convertChannels(rate, channels, [128]);
+        assert.equal(output.length, 6400);
+        for (const [hz, amplitude] of [[250, 3276], [750, 819], [1250, 409], [500, 16384]]) {
+          assert.ok(tailAmplitude(output, hz) > amplitude / (2 * channels.length), `${delay} s, ${hz} Hz`);
+        }
+      }
+    }
+  });
+}
+
 for (const rate of [16000, 48000]) {
   const frequencies = rate === 16000 ? [500, 1000, 2000] : [375, 750, 1500];
   const tone = (hz) => Float32Array.from({ length: 2 * rate / 5 }, (_, i) =>
     Math.sin(2 * Math.PI * hz * i / rate) / 8);
   const tones = frequencies.map(tone);
   const d = tone(3000).map((v) => v / 16);
-
-  function tailAmplitude(output, hz) {
-    let sine = 0, cosine = 0;
-    for (let i = 3200; i < output.length; i++) {
-      const angle = 2 * Math.PI * hz * i / 16000;
-      sine += output[i] * Math.sin(angle);
-      cosine += output[i] * Math.cos(angle);
-    }
-    return Math.hypot(sine, cosine) / 1600;
-  }
 
   test(`${rate} Hz compensating a shared voice cannot cancel a different gain ratio`, () => {
     const [a, b, high] = tones;
