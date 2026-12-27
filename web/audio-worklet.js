@@ -84,6 +84,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     this.opposed = new Uint32Array(32);
     this.cyclePole = Math.exp(-2 * Math.PI * 1000 / sampleRate);
     this.cycleMemory = 0;
+    this.threeWay = false;
     this.lastSamples = new Float32Array(32);
     this.correlationWindow = sampleRate * 0.04;
     this.checkAfter = 0;
@@ -648,10 +649,33 @@ class PCM16Downsampler extends AudioWorkletProcessor {
       norms[c] = Math.sqrt(power);
       if (power) this.activeInputs++;
     }
+    if (this.threeWay) {
+      // 和がゼロなら、2本の内積の2倍は残り1本の電力から2本の電力を
+      // 引いた値。全組が逆相のままなら、同じ3組の探索を繰り返さない。
+      const a = norms[0] ** 2, b = norms[1] ** 2, c = norms[2] ** 2;
+      const total = a + b + c;
+      const limit = 1e-12 * total;
+      let residual = 0;
+      for (let i = 0; i < count && residual <= limit; i++) residual += mix[i] ** 2;
+      if (residual <= limit && 2 * Math.max(a, b, c) < total * 0.99) {
+        this.mixCycle(channels, offset, count);
+        return;
+      }
+      // 別々の声に戻った最初の区間を、直前の循環の相関で反転させない。
+      this.threeWay = false;
+      this.recentPower.fill(0);
+      for (const index of [32, 64, 65]) {
+        this.correlations[index] = this.lostFrames[index] = 0;
+        this.bandLoss[index] = this.bandUntil[index] = 0;
+        this.sameSource[index] = 0;
+      }
+      this.bandEnd.fill(-1);
+    }
     // 独立した入力では完全な逆相だけを毎回調べ、共通音を含む組も定期的に見直す。
     this.checkAfter -= count;
     if (this.checkAfter > 0 && !this.hasOppositePair(channels, offset, count)) return;
     if (this.alignChannels(channels, offset, count)) {
+      this.threeWay = channels.length === 3;
       this.mixCycle(channels, offset, count);
       for (const c of this.cycleChannels) this.polarities[c] = 1;
     } else {
@@ -705,6 +729,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const chCount = channels.length;
     if (chCount !== this.channelCount) {
       this.channelCount = chCount;
+      this.threeWay = false;
       this.correlations.fill(0);
       this.lostFrames.fill(0);
       this.bandEnd.fill(-1);
