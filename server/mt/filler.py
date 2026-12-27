@@ -85,9 +85,14 @@ _READING = rf"{_LIST_SEP}(?!{_FILLER_ITEM}*+{_TOPIC_START}){_READING_TAIL}"
 # 助詞の後の唯一の語や独立した一文を消すと、解答が空になる。次の文の区切りは残す。
 _REPLY_SEP = r"[、，,…\s]++"
 _REPLY_END = r"\s*(?:[。．]|$)"
-_REPLY_LABEL = r"(?:[はがも]|答え|正解|解答|回答)"
+_REPLY_NOUN = r"(?:答え|正解|解答|回答)"
+_REPLY_LABEL = rf"(?:[はがも]|{_REPLY_NOUN})"
 # 「前者は、…、後者は、…」のように次の題が続くときも、直前の答えはそこで完結する。
-_NEXT_TOPIC_RE = re.compile(rf"[^、，,…\s。．！？!?]*{_REPLY_LABEL}{_REPLY_SEP}[^、，,…\s。．！？!?]")
+_TOPIC_CHAR = r"[^、，,…\s。．！？!?]"
+_NEXT_TOPIC_RE = re.compile(
+    rf"{_TOPIC_CHAR}*(?:{_REPLY_LABEL}{_REPLY_SEP}|{_TOPIC_CHAR}は"
+    rf"|(?:{_REPLY_NOUN}|{_NUMBER_CHAR}|[①-⑳])[がも]){_TOPIC_CHAR}"
+)
 _REPLY = (
     rf"{_REPLY_LABEL}{_REPLY_SEP}(?:{_FILLER_ALT})(?={_REPLY_END}|{_REPLY_SEP}{_NEXT_TOPIC_RE.pattern})"
     rf"|[。．]\s*(?:{_FILLER_ALT})(?={_REPLY_END})"
@@ -130,7 +135,8 @@ _QUESTION_NUMBER = rf"(?:問題?{_NUMBER}|第{_NUMBER}問|{_NUMBER}問[目め])"
 # 番号の直後、または「空欄に入る語は」のような説明の直後が解答欄。
 _ITEM_NUMBER = (
     rf"(?:{_QUESTION_NUMBER}|{_ORDINAL}|{_NUMBER}番|第{_NUMBER})"
-    r"(?:[、，,：:\s]*+(?:の[^、，,。．：:\s「『]+|[^、，,。．：:\s「『]*[はが]))?[、，,：:\s]+"
+    r"(?:[、，,：:\s]*+(?:の[^、，,。．：:\s「『]+|[^、，,。．：:\s「『]*[はが]|も))?"
+    r"(?:[、，,：:\s]+|(?<=[はがも]))"
 )
 _EXPLICIT_LIST_RE = re.compile(rf"{_LIST_LABEL}|次の{_NUMBER}")
 _CHOICE_PROMPT_RE = re.compile(r"[^。．！？!?]*(?:どちら|どっち|いずれ|選[ばびぶべぼん])")
