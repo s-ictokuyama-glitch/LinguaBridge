@@ -231,6 +231,32 @@ for (const [frequency, gain, amplitude = 0.125] of [
 }
 
 for (const rate of [16000, 48000]) {
+  test(`${rate} Hz unequal common levels cannot mask another speaker in opposite polarity`, () => {
+    for (const [a, b, gain] of [[rate === 16000 ? 500 : 375, rate === 16000 ? 1000 : 750, 1], [430, 1160, 0.98]]) {
+      const tone = (hz) => Float32Array.from({ length: rate * 2 / 5 }, (_, i) =>
+        0.125 * Math.sin(2 * Math.PI * hz * i / rate));
+      const voice = tone(a);
+      const common = tone(b);
+      const left = voice.map((v, i) => v + 2 * common[i]);
+      const right = voice.map((v, i) => -gain * v + common[i] / 4);
+      for (const channels of [[left, right], [left, right, new Float32Array(left.length)]]) {
+        const mixed = convertChannels(rate, channels, [128]);
+        assert.equal(mixed.length, 6400);
+        for (const hz of [a, b]) {
+          let sine = 0;
+          let cosine = 0;
+          for (let i = 3200; i < mixed.length; i++) {
+            const angle = 2 * Math.PI * hz * i / 16000;
+            sine += mixed[i] * Math.sin(angle);
+            cosine += mixed[i] * Math.cos(angle);
+          }
+          const amplitude = Math.hypot(sine, cosine) / 1600;
+          assert.ok(amplitude > 4096 / channels.length, `${hz} Hz amplitude ${amplitude}`);
+        }
+      }
+    }
+  });
+
   test(`${rate} Hz partial cancellation with unequal levels keeps the common voice`, () => {
     const tone = (hz) => Float32Array.from({ length: rate * 2 / 5 }, (_, i) =>
       0.125 * Math.sin(2 * Math.PI * hz * i / rate));
