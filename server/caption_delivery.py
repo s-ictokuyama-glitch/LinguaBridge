@@ -719,6 +719,8 @@ class CaptionDelivery:
                 if client_id == client.id:
                     for utterance in pending:
                         if utterance.seq in client.switch_seqs and client.lang not in utterance.translations:
+                            # 再送の途中で言語を変えると、同じ発話が再送中と更新待ちに重なる。
+                            client.switch_seqs.remove(utterance.seq)
                             utterance.interrupted_switches[client.lang] += 1
             client.switch_seqs.clear()
         self._replays.pop(client.id, None)
