@@ -362,6 +362,22 @@ def test_answers_after_numbered_labels_are_content(label: str, digits: str) -> N
     assert strip_fillers_for_mt(f"{heading}、えっと、次のページです。") == f"{heading}、次のページです。"
 
 
+@pytest.mark.parametrize("label", ["空欄", "設問"])
+@pytest.mark.parametrize("marks", ["アイ", "AB", "ＡＢ"])
+@pytest.mark.parametrize("sep", ["、", "。"])
+def test_answers_after_lettered_labels_are_content(label: str, marks: str, sep: str) -> None:
+    for first, second in (("うーん", "まあ"), ("まあ", "うーん"), ("うーん", "はい")):
+        spoken = f"{label}{marks[0]}、{first}{sep}{label}{marks[1]}、{second}。"
+        assert strip_fillers_for_mt(spoken) == spoken
+    heading = label + marks[0]
+    assert strip_fillers_for_mt(f"{heading}、えっと、次のページです。") == f"{heading}、次のページです。"
+
+
+@pytest.mark.parametrize("noun", ["ドア", "CD", "ＣＤ"])
+def test_word_ending_in_a_letter_does_not_label_an_answer(noun: str) -> None:
+    assert strip_fillers_for_mt(f"{noun}、えっと、{noun}、確認します。") == f"{noun}、{noun}、確認します。"
+
+
 @pytest.mark.parametrize("reply", ["うーん", "まあ"])
 def test_parallel_answers_with_an_instruction_in_another_sentence(reply: str) -> None:
     answers = f"賛成です、{reply}、反対です。"
@@ -713,6 +729,13 @@ def test_different_lists_with_identical_context_keep_distinct_translations(tmp_p
 @pytest.mark.parametrize("first, second", [("えー、２、３", "２、えー、３"), ("２、えー、３", "２、３、えー")])
 def test_reordering_three_characters_does_not_reuse_a_translation(tmp_path, first, second):
     _check_distinct_translations(tmp_path, "次の三文字を書きなさい。", first, second)
+
+
+def test_reordering_lettered_answers_does_not_reuse_a_translation(tmp_path):
+    _check_distinct_translations(
+        tmp_path, "空欄に入れる感動詞を順に答えます。",
+        "空欄ア、うーん、空欄イ、まあ。", "空欄ア、まあ、空欄イ、うーん。",
+    )
 
 
 def test_separate_instruction_does_not_merge_different_middle_answers(tmp_path):
