@@ -213,6 +213,19 @@ def test_reading_choices_preserves_numbers_and_long_words_without_protecting_oth
     "あら、おや、まあから最初の一語を使います。",
     "うーん、賛成です、反対ですから一番近いものに丸を付けます。",
     "まあ、「あら、おや」、さようならから一語ずつ書き写します。",
+    "まあ、あれの二語は感動詞です。",
+    "うーん、あれの二語を書いてください。",
+    "えー、それの２語を使います。",
+    "選択肢の一つ目は、うーん、二つ目は、はい。",
+    "一つ目は、はい。二つ目は、まあ。",
+    "第１番は、えー、第２番は、びー。",
+    "候補の１番目は、はい、２番目は、うーん、３番目は、いいえ。",
+    "感動詞を三つ読みます。まあ。あら。おや。",
+    "次の３語を読みます。あら。うーん。おや。",
+    "返事を三つ読みます。賛成です。反対です。うーん。",
+    "感動詞は、まあ。あら。おや。",
+    "まあ。あら。おや。これらの三語を読みます。",
+    "うーん。あら。おやの三語です。",
 ])
 def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None:
     assert strip_fillers_for_mt(spoken) == spoken
@@ -247,6 +260,9 @@ def test_list_introduction_preserves_complete_sentences(heading: str, items: str
     ("まず、えー、ここから始めます。", "まず、ここから始めます。"),
     ("えー、まあ、今から二文字を選びます。", "今から二文字を選びます。"),
     ("えー、分からない人は後で聞いてください。", "分からない人は後で聞いてください。"),
+    ("一つ目は、えっと、次のページです。", "一つ目は、次のページです。"),
+    ("二つ目は、うーん、少し待ってください。", "二つ目は、少し待ってください。"),
+    ("感動詞を三つ読みます。えっと、まず説明します。", "感動詞を三つ読みます。まず説明します。"),
 ])
 def test_list_introduction_still_allows_an_actual_hesitation(spoken: str, expected: str) -> None:
     assert strip_fillers_for_mt(spoken) == expected
@@ -385,6 +401,14 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param(
+            "選択肢の一つ目は、うーん、二つ目は、はい。",
+            "選択肢の一つ目は、まあ、二つ目は、はい。", id="numbered-answers",
+        ),
+        pytest.param(
+            "感動詞を三つ読みます。まあ。あら。おや。",
+            "感動詞を三つ読みます。うーん。あら。おや。", id="one-answer-per-sentence",
+        ),
         pytest.param(
             "びー、しーから異なる二文字を選ぶと組み合わせは三通りです。",
             "えー、びー、しーから異なる二文字を選ぶと組み合わせは三通りです。", id="modified-selection",
