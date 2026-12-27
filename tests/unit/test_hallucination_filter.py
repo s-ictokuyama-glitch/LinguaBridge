@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from itertools import permutations
+from itertools import combinations, permutations
 from pathlib import Path
 
 import pytest
@@ -138,6 +138,43 @@ class TestEngineAgnosticHallucinationFilter:
             drill = separator.join(beat * count for count in order) + "。"
             assert hallucination_reason(ASRResult(text=drill), audio_s=4.0) is None, order
             assert hallucination_reason(ASRResult(text=drill * 3), audio_s=12.0) == "repetition_loop", order
+
+    @pytest.mark.parametrize(
+        "a, b",
+        [("A", "B"), ("Ａ", "Ｂ"), ("x", "y"), ("A", "2"), ("エー", "ビー"), ("えー", "びー"), ("左", "右")],
+    )
+    @pytest.mark.parametrize("separator", ["、", "・", " "])
+    @pytest.mark.parametrize("whole_positions", list(combinations(range(6), 3)))
+    def test_answer_labels_are_compared_as_items_before_rejecting_a_loop(
+        self, a, b, separator, whole_positions
+    ):
+        # 「AB」と「A、B」を各3組置く全20通り。交互に並ぶ2通りだけが項目単位でも反復する。
+        groups = [a + b if i in whole_positions else a + separator + b for i in range(6)]
+        text = separator.join(groups) + "。"
+        expected = "repetition_loop" if whole_positions in ((0, 2, 4), (1, 3, 5)) else None
+        assert hallucination_reason(ASRResult(text=text), audio_s=6.0) == expected
+        for suffix in ("", groups[0] + "。"):
+            loop = text * 2 + suffix
+            assert hallucination_reason(ASRResult(text=loop), audio_s=10.0) == "repetition_loop"
+
+    @pytest.mark.parametrize(
+        "a, b", [("A", "B"), ("エー", "ビー"), ("えー", "びー"), ("左", "右"), ("ド", "レ")]
+    )
+    @pytest.mark.parametrize(
+        "order, expected",
+        [
+            ("AB、A、BA、B、AB、AB、AB。", None),
+            ("AB、A、B、A、BA、B、AB、AB。", None),
+            ("AB、A、BA、B、AB、A、B、AB。", None),
+            ("AB、A、BA、B、AB、A、BA、B。", "repetition_loop"),
+        ],
+    )
+    def test_reversed_answer_labels_keep_their_item_boundaries(self, a, b, order, expected):
+        text = order.translate(str.maketrans({"A": a, "B": b}))
+        assert hallucination_reason(ASRResult(text=text), audio_s=6.0) == expected
+        for suffix in ("", a + b + "。"):
+            loop = text * 2 + suffix
+            assert hallucination_reason(ASRResult(text=loop), audio_s=12.0) == "repetition_loop"
 
     @pytest.mark.parametrize("digit", list("二三四五六七八九"))
     def test_answer_lists_can_differ_even_with_only_two_item_lengths(self, digit):

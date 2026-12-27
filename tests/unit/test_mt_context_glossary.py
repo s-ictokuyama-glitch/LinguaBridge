@@ -116,6 +116,45 @@ def test_prompt_separates_the_previous_explanation_from_a_short_answer(glossary)
     assert "English" in instruction
 
 
+@pytest.fixture
+def same_answer_model() -> Mock:
+    llm = Mock()
+    llm.tokenize.return_value = [1]
+    llm.create_chat_completion.return_value = {"choices": [{"message": {"content": "嗯，嗯。"}}]}
+    return llm
+
+
+@pytest.mark.parametrize(("lang", "source", "expected"), [
+    ("zh", "空欄ア、うーん、空欄イ、まあ。", "空格ア填“うーん”，空格イ填“まあ”。"),
+    ("zh", "空欄ア、まあ、空欄イ、うーん。", "空格ア填“まあ”，空格イ填“うーん”。"),
+    ("zh", "設問A、えっと。設問B、あのー。", "题目A的答案是“えっと”，题目B的答案是“あのー”。"),
+    ("zh-tw", "設問Ａ、んー、設問Ｂ、えーと。", "題目Ａ的答案是「んー」，題目Ｂ的答案是「えーと」。"),
+])
+def test_chinese_keeps_each_japanese_answer_with_its_label(tmp_path, same_answer_model, lang, source, expected):
+    engine = HyMt2Engine(tmp_path, glossary=("光合成: 光合作用",))
+    engine._llm = same_answer_model
+    assert engine.translate(source, lang, ("感動詞を順に答えます。",)) == expected
+    same_answer_model.create_chat_completion.assert_not_called()
+
+
+@pytest.mark.parametrize(("lang", "label", "source"), [
+    ("zh", "Simplified Chinese", "空欄ア、うーん、空欄イ、まあ、を比べてください。"),
+    ("zh", "Simplified Chinese", "空欄ア、うーん、空欄イ、まあではありません。"),
+    ("zh", "Simplified Chinese", "空欄ア、うーん、空欄イ、水。"),
+    ("zh", "Simplified Chinese", "空欄1、まあ、空欄2、うーん。"),
+    ("zh", "Simplified Chinese", "空欄ア、えっと、次のページです。"),
+    ("zh", "Cantonese", "空欄ア、うーん、空欄イ、まあ。"),
+    ("en", "English", "空欄ア、うーん、空欄イ、まあ。"),
+])
+def test_other_utterances_still_reach_model_with_hints(tmp_path, same_answer_model, lang, label, source):
+    engine = HyMt2Engine(tmp_path, lang_labels={lang: label}, glossary=("水: water",))
+    engine._llm = same_answer_model
+    assert engine.translate(source, lang, ("練習です。",)) == "嗯，嗯。"
+    prompt = same_answer_model.create_chat_completion.call_args.kwargs["messages"][0]["content"]
+    assert prompt.endswith(source)
+    assert label in prompt and "練習です。" in prompt and "水: water" in prompt
+
+
 def test_hymt_engine_uses_target_only_token_budget_and_positional_context(tmp_path: Path) -> None:
     gguf = tmp_path / "Hy-MT2-1.8B-Q4_K_M.gguf"
     gguf.write_bytes(b"stub")

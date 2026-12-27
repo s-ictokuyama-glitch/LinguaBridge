@@ -25,6 +25,7 @@ from typing import Any
 
 from server.hardware import MtOffload, select_llama_gpu_layers
 from server.mt.base import TranslationEngine
+from server.mt.filler import FILLERS
 from server.mt.glossary import glossary_digest
 from server.mt.languages import HYMT_LANG_LABELS
 from server.model_files import TRANSLATION_GUIDANCE, TranslationModelError
@@ -45,6 +46,31 @@ CHAT_TEMPLATE_TOKENS = 32  # GGUFの単一userメッセージを囲む制御ト�
 OUTPUT_TOKEN_RATIO = 2.0
 OUTPUT_TOKEN_MARGIN = 24
 MIN_MAX_TOKENS = 32  # 「はい」のような極端に短い入力でも訳文が切れないための下限
+
+_ANSWER_FIELD = re.compile(
+    r"(空欄|設問)([ァ-ヶA-Za-zＡ-Ｚａ-ｚ])\s*[、，,]\s*([ぁ-ゖー]+)\s*([、，,。．]|\Z)\s*"
+)
+
+
+def _chinese_answer_list(text: str, traditional: bool) -> str | None:
+    """感動詞が解答そのものなら、同じ中国語に訳され得る語を原文で引用する。"""
+    question = "題目" if traditional else "题目"
+    fields: list[str] = []
+    offset = 0
+    while offset < len(text):
+        match = _ANSWER_FIELD.match(text, offset)
+        if match is None:
+            return None
+        heading, mark, word, separator = match.groups()
+        offset = match.end()
+        if word not in FILLERS or (offset == len(text) and separator in ("、", "，", ",")):
+            return None
+        quoted = f"「{word}」" if traditional else f"“{word}”"
+        prefix = f"空格{mark}填" if heading == "空欄" else f"{question}{mark}的答案是"
+        fields.append(prefix + quoted)
+    if len(fields) < 2:
+        return None
+    return "，".join(fields) + "。"
 
 
 def build_prompt(
@@ -295,6 +321,14 @@ class HyMt2Engine(TranslationEngine):
             raise ValueError(f"翻訳モデルが未対応の言語: {target_lang}")
         if self._llm is None:  # 通常は起動時 warmup 済み。直接利用時の保険
             self.warmup()
+        if (
+            target_lang in ("zh", "zh-tw")
+            and text_ja.startswith(("空欄", "設問"))
+            and label == HYMT_LANG_LABELS[target_lang]
+        ):
+            answers = _chinese_answer_list(text_ja, traditional=target_lang == "zh-tw")
+            if answers is not None:
+                return answers
         output = max_tokens_for(self._count_input_tokens(text_ja), self._max_tokens_cap)
         prompt = build_prompt(text_ja, label, context=context, glossary=self._glossary)
         budget = CONTEXT_TOKENS - CHAT_TEMPLATE_TOKENS - output

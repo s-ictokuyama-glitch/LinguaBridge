@@ -183,8 +183,20 @@ async def _run_slow_student_endurance():
 
         replayed_seqs = [f["seq"] for f in recovered_ws.frames if f["type"] == "caption"]
         assert replayed_seqs == list(range(last_seq + 1, total_utterances + 1))
-        combined = sorted(set(received_before) | set(replayed_seqs))
-        assert combined == expected_seqs
+        assert received_before + replayed_seqs == expected_seqs
+        # 番号が合っていても未訳の原文や別言語への配信を成功扱いにしない。
+        for lang, frames in (
+            ("en", healthy_en_ws.frames),
+            ("zh", healthy_zh_ws.frames),
+            ("en", slow_en_ws.frames + recovered_ws.frames),
+        ):
+            captions = [f for f in frames if f["type"] == "caption"]
+            for seq, caption in zip(expected_seqs, captions, strict=True):
+                original = f"授業の解説その{seq}です。"
+                assert caption["ja"] == original
+                assert caption["lang"] == lang
+                assert not caption["untranslated"]
+                assert caption["text"] == f"[{lang}] {original}"
     finally:
         await pipeline.stop()
         assert len(roster._senders) == 0

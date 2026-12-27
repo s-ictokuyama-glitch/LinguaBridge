@@ -21,14 +21,22 @@ const voice = (i) => (i & 8 ? 1 : -1) / 8;
 const otherVoice = (i) => (i & 16 ? 1 : -1) / 8;
 const noise = (i) => (i & 1 ? 1 : -1) / 64;
 const inverted = (i) => -voice(i) - otherVoice(i);
-const switched = (i) => i >= 128 && i < 256;
+function gainSwitch(start) {
+  const switched = (i) => i >= start && i < start + 128;
+  return {
+    name: "gain_switch",
+    signals: [voice, (i) => switched(i) ? -voice(i) / 4 : otherVoice(i), () => 0],
+    expected: (i) => Math.fround(switched(i) ? 5 * voice(i) / 12 : (voice(i) + otherVoice(i)) / 3),
+  };
+}
+const voices = [2, 4, 8, 16, 32].map((mask) => (i) => (i & mask ? 1 : -1) / 8);
+const sum = (i) => voices.reduce((total, signal) => total + signal(i), 0);
 const MIXTURES = [
   { name: "common_noise", signals: [(i) => voice(i) + noise(i), (i) => -voice(i) + noise(i)],
     expected: voice },
   { name: "inverted_sum", signals: [voice, otherVoice, inverted],
     expected: (i) => Math.fround((voice(i) + otherVoice(i)) * 2 / 3) },
-  { name: "gain_switch", signals: [voice, (i) => switched(i) ? -voice(i) / 4 : otherVoice(i), () => 0],
-    expected: (i) => Math.fround(switched(i) ? 5 * voice(i) / 12 : (voice(i) + otherVoice(i)) / 3) },
+  gainSwitch(128),
   { name: "shared_signal", signals: [(i) => voice(i) + otherVoice(i) / 2,
     (i) => -voice(i) + otherVoice(i) / 2, noise],
     expected: (i) => Math.fround((2 * voice(i) + noise(i)) / 3), settled: true },
@@ -36,6 +44,13 @@ const MIXTURES = [
     expected: (i) => -voice(i) - otherVoice(i) / 2, settled: true },
   { name: "weaker_voice", signals: [(i) => voice(i) / 4, otherVoice, (i) => voice(i) / 4 - otherVoice(i)],
     expected: (i) => Math.fround((voice(i) / 2 - 2 * otherVoice(i)) / 3), settled: true },
+  { name: "inverted_array", signals: [(i) => -sum(i), ...voices],
+    expected: (i) => Math.fround(-sum(i) / 3), settled: true },
+  { name: "sustained_loss", signals: [(i) => voice(i) + 5 * otherVoice(i) / 8, () => 0,
+    (i) => -voice(i) + 5 * otherVoice(i) / 8],
+    expected: (i) => Math.fround(2 * voice(i) / 3), settled: true },
+  { name: "weak_residual", signals: [(i) => voice(i) / 32, otherVoice, (i) => voice(i) / 32 - otherVoice(i)],
+    expected: (i) => Math.fround((voice(i) / 16 - 2 * otherVoice(i)) / 3), settled: true },
 ];
 
 // One reproducible Float32 signal with changing slopes, both signs and clipped peaks.
@@ -169,6 +184,8 @@ async function bounded(root, only) {
   let firstViolation;
   for (const rate of RATES) {
     const layouts = [16000, 44100, 48000].includes(rate) ? [...LAYOUTS, ...MIXTURES] : LAYOUTS;
+    // 48 kHzで64 ms後、起動時の帯域検査が終わってから利得の異なる逆相に切り替える。
+    if (rate === 48000) layouts.push(gainSwitch(3072));
     for (const first of OFFSETS) {
       for (const second of OFFSETS) {
         if (only && (rate !== only[0] || first !== only[1] || second !== only[2])) continue;

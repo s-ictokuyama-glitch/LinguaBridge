@@ -311,7 +311,7 @@ MUTATIONS = [
      "                await self._finalize_lesson()\n                async with self._transition_lock:",
      "                async with self._transition_lock:", "unsaved_retained"),
     ("seal_partial_save", "server/recorder.py", "        entries = self._compact_entries(session_dir, utterances)",
-     "        self._written = final\n        entries = self._compact_entries(session_dir, utterances)", "unsaved_retained"),
+     "        self.seal()\n        entries = self._compact_entries(session_dir, utterances)", "unsaved_retained"),
     ("empty_markdown", "server/recorder.py", 'path.write_text("\\n".join(lines) + "\\n", encoding="utf-8")', 'path.write_text("", encoding="utf-8")', "saved_complete"),
     ("reuse_previous_recorder", "server/lesson.py", "                self._recorder = self._new_recorder()", "                pass", "recording_ownership"),
     ("retain_retry_next_lesson", "web/teacher.js", "    state.recordingSaveError = null;\n  }\n  setPageState(s);", "  }\n  setPageState(s);", "retry_reset"),

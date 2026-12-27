@@ -565,6 +565,349 @@ async def test_shutdown_keeps_captions_delivered_while_saving_a_partial_record(t
     ]
 
 
+@pytest.mark.parametrize("route", ["switch", "join"])
+@run_async
+async def test_history_requested_after_end_during_publication_is_not_recorded(
+    tmp_path, monkeypatch, route,
+):
+    from threading import Event
+
+    writing, finish = Event(), Event()
+    async with classroom(recording_config(tmp_path)) as lesson:
+        client, student = await join(lesson)
+        await lesson.control("start")
+        await speak(lesson)
+        await wait_for(student, "caption", seq=1, lang="en")
+        publish = lesson._recorder._write_markdown
+
+        def hold(*args, **kwargs):
+            writing.set()
+            assert finish.wait(8)
+            return publish(*args, **kwargs)
+
+        monkeypatch.setattr(lesson._recorder, "_write_markdown", hold)
+        ending = asyncio.create_task(lesson.control("end"))
+        try:
+            assert await asyncio.to_thread(writing.wait, 3)
+            if route == "switch":
+                await lesson.set_lang(client, "zh")
+            else:
+                _, student = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+            shown = await wait_for(student, "caption", seq=1, lang="zh")
+            assert not shown["untranslated"]
+        finally:
+            finish.set()
+            await asyncio.wait_for(ending, 3)
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    assert set(json.loads(saved.read_text(encoding="utf-8"))["translations"]) == {"en"}
+    assert not saved.with_name("transcript.zh.md").exists()
+
+
+@pytest.mark.parametrize("viewer_rejoins", [False, True])
+@pytest.mark.parametrize("order", ["save_first", "viewer_only", "resume_during_view", "resume_after_view"])
+@run_async
+async def test_post_end_switch_does_not_claim_another_students_interrupted_switch(
+    tmp_path, monkeypatch, viewer_rejoins, order,
+):
+    from threading import Event
+
+    publishing, allow_write, translating, allow_translation = (Event() for _ in range(4))
+    async with classroom(recording_config(tmp_path), recording_wait_s=1) as lesson:
+        owner, student = await join(lesson)
+        viewer, screen = await join(lesson)
+        await lesson.control("start")
+        await speak(lesson)
+        for socket in (student, screen):
+            await wait_for(socket, "caption", seq=1, lang="en")
+        await lesson.set_lang(owner, "zh")
+        await lesson.leave(owner)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+        publish = lesson._recorder._write_markdown
+
+        def hold_write(*args, **kwargs):
+            publishing.set()
+            assert allow_write.wait(8)
+            return publish(*args, **kwargs)
+
+        def hold_translation(text, lang):
+            translating.set()
+            assert allow_translation.wait(8)
+            return translate(text, lang)
+
+        monkeypatch.setattr(lesson._recorder, "_write_markdown", hold_write)
+        monkeypatch.setattr(mt, "translate", hold_translation)
+        ending = asyncio.create_task(lesson.control("end"))
+        try:
+            assert await asyncio.to_thread(publishing.wait, 3)
+            if viewer_rejoins:
+                await lesson.leave(viewer)
+                viewer, screen = await join(lesson, lang="en", last_seq=0, lesson_id=lesson.lesson_id)
+            resumed = None
+            calls = lesson.pipeline.captions.metrics().calls
+            await lesson.set_lang(viewer, "zh")
+            assert await asyncio.to_thread(translating.wait, 3)
+            if order == "save_first":
+                allow_write.set()
+                assert await asyncio.wait_for(ending, 3) is not None
+            if order == "resume_during_view":
+                _, resumed = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+            allow_translation.set()
+            shown = await wait_for(screen, "caption", seq=1, lang="zh")
+            assert not shown["untranslated"]
+            if order == "resume_after_view":
+                _, resumed = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+            if resumed is not None:
+                switched = await wait_for(resumed, "caption", seq=1, lang="zh")
+                assert switched["text"] == shown["text"]
+            assert lesson.pipeline.captions.metrics().calls - calls == 1
+        finally:
+            allow_write.set()
+            allow_translation.set()
+            await asyncio.wait_for(ending, 3)
+            await asyncio.wait_for(asyncio.shield(lesson._recording_task), 3)
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    translations = json.loads(saved.read_text(encoding="utf-8"))["translations"]
+    markdown = saved.with_name("transcript.zh.md")
+    if order in ("save_first", "viewer_only"):
+        assert set(translations) == {"en"}
+        assert not markdown.exists()
+    else:
+        assert translations["zh"]["text"] == shown["text"]
+        assert shown["text"] in markdown.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("cache_size", [0, 512])
+@run_async
+async def test_post_end_viewers_share_translations_without_changing_recording(tmp_path, cache_size):
+    config = recording_config(tmp_path)
+    config.mt.cache_size = cache_size
+    async with classroom(config) as lesson:
+        students = [await join(lesson) for _ in range(12)]
+        await lesson.control("start")
+        for seq in range(1, 4):
+            await speak(lesson, 1000 * seq)
+            await wait_for(students[0][1], "caption", seq=seq, lang="en")
+        saved = await lesson.control("end")
+        assert saved is not None
+        before = lesson.pipeline.captions.metrics().calls
+        for client, _ in students:
+            await lesson.set_lang(client, "zh")
+        for _, student in students:
+            await wait_for(student, "caption", seq=3, lang="zh")
+            replies = [m for m in student.sent if m["type"] == "caption" and m["lang"] == "zh"]
+            assert [m["seq"] for m in replies] == [1, 2, 3]
+            assert not any(m["untranslated"] for m in replies)
+        assert lesson.pipeline.captions.metrics().calls - before == 3
+        assert not (saved / "transcript.zh.md").exists()
+        rows = (saved / "transcript.jsonl").read_text(encoding="utf-8").splitlines()
+        assert len(rows) == 3 and all(set(json.loads(row)["translations"]) == {"en"} for row in rows)
+
+
+@pytest.mark.parametrize("route", ["join", "switch"])
+@run_async
+async def test_post_end_history_during_save_retry_is_not_recorded(tmp_path, monkeypatch, route):
+    async with classroom(recording_config(tmp_path)) as lesson:
+        client, student = await join(lesson)
+        _, teacher = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await speak(lesson)
+        await wait_for(student, "caption", seq=1, lang="en")
+
+        def fail_write(*args, **kwargs):
+            raise OSError("temporary failure")
+
+        with monkeypatch.context() as failure:
+            failure.setattr(lesson._recorder, "_write_markdown", fail_write)
+            await lesson.control("end")
+            await wait_for(teacher, "error", code="recording_save_failed")
+        if route == "switch":
+            await lesson.set_lang(client, "zh")
+        else:
+            _, student = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+        caption = await wait_for(student, "caption", seq=1, lang="zh")
+        assert not caption["untranslated"]
+        await lesson.control("start")
+        assert lesson.state == "live"
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    assert set(json.loads(saved.read_text(encoding="utf-8"))["translations"]) == {"en"}
+    assert not saved.with_name("transcript.zh.md").exists()
+
+
+@pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
+@pytest.mark.parametrize("both_switched", [True, False])
+@pytest.mark.parametrize("cancel_first", [True, False])
+@run_async
+async def test_one_rejoined_student_cannot_cancel_the_other_students_switch(
+    tmp_path, monkeypatch, source, target, cancel_first, both_switched,
+):
+    from threading import Event
+
+    translating, release = Event(), Event()
+    async with classroom(recording_config(tmp_path), recording_wait_s=0.3) as lesson:
+        clients = [await join(lesson, lang=source) for _ in range(2)]
+        await lesson.control("start")
+        await speak(lesson)
+        for _, student in clients:
+            await wait_for(student, "caption", seq=1, lang=source)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+
+        def hold_change(text, lang):
+            if lang == target:
+                translating.set()
+                assert release.wait(8)
+            return translate(text, lang)
+
+        monkeypatch.setattr(mt, "translate", hold_change)
+        try:
+            for client, _ in clients if both_switched else clients[:1]:
+                await lesson.set_lang(client, target)
+            assert await asyncio.to_thread(translating.wait, 3)
+            for client, _ in clients:
+                await lesson.leave(client)
+            back = [
+                await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
+                for _ in clients
+            ]
+            cancelled, remaining = back if cancel_first else reversed(back)
+            await lesson.set_lang(cancelled[0], source)
+            await asyncio.wait_for(lesson.control("end"), 3)
+            release.set()
+            switched = await wait_for(remaining[1], "caption", seq=1, lang=target)
+            assert not switched["untranslated"]
+            await asyncio.wait_for(asyncio.shield(lesson._recording_task), 3)
+        finally:
+            release.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    row = json.loads(saved.read_text(encoding="utf-8"))
+    assert set(row["translations"]) == {source, target}
+    assert row["translations"][target]["text"] == switched["text"]
+    assert switched["text"] in saved.with_name(f"transcript.{target}.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
+@run_async
+async def test_replay_and_refresh_for_one_student_leave_only_one_switch(
+    tmp_path, monkeypatch, source, target,
+):
+    from threading import Event
+
+    translating, release = Event(), Event()
+    async with classroom(recording_config(tmp_path), recording_wait_s=1) as lesson:
+        _, teacher = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await speak(lesson)
+        await wait_for(teacher, "asr_final", seq=1)
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+
+        def hold_replay(text, lang):
+            translating.set()
+            assert release.wait(8)
+            return translate(text, lang)
+
+        monkeypatch.setattr(mt, "translate", hold_replay)
+        try:
+            client, _ = await join(lesson, lang=source, last_seq=0, lesson_id=lesson.lesson_id)
+            assert await asyncio.to_thread(translating.wait, 3)
+            await lesson.set_lang(client, target)
+            await lesson.leave(client)
+            back, _ = await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
+            await lesson.set_lang(back, source)
+            await lesson.leave(back)
+            await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
+            saved = await asyncio.wait_for(lesson.control("end"), 3)
+            assert saved is not None
+            assert not [m for m in teacher.sent if m.get("code") == "recording_pending"]
+        finally:
+            release.set()
+    row = json.loads((saved / "transcript.jsonl").read_text(encoding="utf-8"))
+    assert target not in row["translations"]
+
+
+@pytest.mark.parametrize("rejoin_first", [False, True])
+@pytest.mark.parametrize("other_switched", [False, True])
+@pytest.mark.parametrize("write_first", [False, True])
+@run_async
+async def test_reverted_rejoin_keeps_only_the_other_students_own_switch(
+    tmp_path, monkeypatch, rejoin_first, other_switched, write_first,
+):
+    from threading import Event
+
+    translating, allow_translation, publishing, allow_write = (Event() for _ in range(4))
+    async with classroom(recording_config(tmp_path), recording_wait_s=0.5) as lesson:
+        owner, student = await join(lesson)
+        other, viewer = await join(lesson)
+        await lesson.control("start")
+        for seq in range(1, 9):
+            monkeypatch.setitem(FakeASREngine.PHRASES, 1000 * seq, f"第{seq}問を確認します。")
+            await speak(lesson, 1000 * seq)
+            for screen in (student, viewer):
+                await wait_for(screen, "caption", seq=seq, lang="en")
+        mt = lesson.pipeline.captions._mt
+        translate = mt.translate
+        publish = lesson._recorder._write_markdown
+
+        def hold_translation(text, lang, *args):
+            translating.set()
+            assert allow_translation.wait(8)
+            return translate(text, lang, *args)
+
+        def hold_write(*args, **kwargs):
+            publishing.set()
+            assert allow_write.wait(8)
+            return publish(*args, **kwargs)
+
+        monkeypatch.setattr(mt, "translate", hold_translation)
+        monkeypatch.setattr(lesson._recorder, "_write_markdown", hold_write)
+        try:
+            await lesson.set_lang(owner, "zh")
+            assert await asyncio.to_thread(translating.wait, 3)
+            if other_switched:
+                await lesson.set_lang(other, "zh")
+            if not rejoin_first:
+                await lesson.leave(owner)
+            resumed, _ = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+            if rejoin_first:
+                await lesson.leave(owner)
+            await lesson.leave(other)
+            await lesson.set_lang(resumed, "en")
+
+            ending = asyncio.create_task(lesson.control("end"))
+            assert await asyncio.to_thread(publishing.wait, 3)
+            _, viewer = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+            if write_first:
+                allow_write.set()
+                waited = await asyncio.wait_for(ending, 3) is None
+            allow_translation.set()
+            shown = [await wait_for(viewer, "caption", seq=seq, lang="zh") for seq in range(1, 9)]
+            assert not any(c["untranslated"] for c in shown)
+            allow_write.set()
+            await asyncio.wait_for(ending, 3)
+            await asyncio.wait_for(asyncio.shield(lesson._recording_task), 3)
+        finally:
+            allow_write.set()
+            allow_translation.set()
+
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    rows = [json.loads(line) for line in saved.read_text(encoding="utf-8").splitlines()]
+    assert [row["seq"] for row in rows] == list(range(1, 9))
+    if write_first:
+        assert waited == other_switched
+    assert all("en" in row["translations"] for row in rows)
+    chinese = [row["translations"]["zh"]["text"] for row in rows if "zh" in row["translations"]]
+    assert len(chinese) == (8 if other_switched else 0)
+    markdown = saved.with_name("transcript.zh.md")
+    assert markdown.exists() == other_switched
+    if other_switched:
+        assert chinese == [c["text"] for c in shown]
+        text = markdown.read_text(encoding="utf-8")
+        assert all(c["text"] in text for c in shown)
+
+
 @pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
 @pytest.mark.parametrize("leave_after_reverting", [False, True])
 @run_async
@@ -613,10 +956,10 @@ async def test_cancelled_switch_does_not_block_end_on_another_students_replay(
 
 
 @pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
-@pytest.mark.parametrize("finish_translation_first", [False, True])
+@pytest.mark.parametrize("order", ["write_first", "translation_first", "absent", "late_rejoin"])
 @run_async
 async def test_rejoined_switch_while_publishing_files_is_part_of_the_recording(
-    tmp_path, monkeypatch, source, target, finish_translation_first,
+    tmp_path, monkeypatch, source, target, order,
 ):
     from threading import Event
 
@@ -649,14 +992,19 @@ async def test_rejoined_switch_while_publishing_files_is_part_of_the_recording(
             await lesson.leave(client)
             ending = asyncio.create_task(lesson.control("end"))
             assert await asyncio.to_thread(publishing.wait, 3)
-            _, rejoined = await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
-            if not finish_translation_first:
+            if order in ("absent", "late_rejoin"):
+                allow_translation.set()
+                await lesson.pipeline.drain(timeout=3)
+            if order != "absent":
+                _, rejoined = await join(lesson, lang=target, last_seq=0, lesson_id=lesson.lesson_id)
+            if order == "write_first":
                 allow_write.set()
                 # 再接続が保存中に成立した。訳が届く前の保存を確定扱いにしない。
                 assert await asyncio.wait_for(ending, 3) is None
             allow_translation.set()
-            switched = await wait_for(rejoined, "caption", seq=1, lang=target)
-            assert not switched["untranslated"]
+            if order != "absent":
+                switched = await wait_for(rejoined, "caption", seq=1, lang=target)
+                assert not switched["untranslated"]
             allow_write.set()
             await asyncio.wait_for(ending, 3)
             await asyncio.wait_for(asyncio.shield(lesson._recording_task), 3)
@@ -669,6 +1017,10 @@ async def test_rejoined_switch_while_publishing_files_is_part_of_the_recording(
     saved, = tmp_path.glob("*/transcript.jsonl")
     line, = saved.read_text(encoding="utf-8").splitlines()
     translations = json.loads(line)["translations"]
+    if order == "absent":
+        assert set(translations) == {source}
+        assert not saved.with_name(f"transcript.{target}.md").exists()
+        return
     assert set(translations) == {source, target}
     for caption in (original, switched):
         lang = caption["lang"]

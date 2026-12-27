@@ -1,7 +1,7 @@
 """確定字幕の採番と再接続用の履歴。"""
 from __future__ import annotations
 
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -28,7 +28,9 @@ class Utterance:
     vad_wait_ms: int = 0
     context_ja: tuple[str, ...] = field(default=(), repr=False)
     # 切替訳の配信前に切断されたときだけ、再参加への引継ぎを残す。
-    interrupted_switches: set[str] = field(default_factory=set, repr=False, compare=False)
+    interrupted_switches: Counter[str] = field(default_factory=Counter, repr=False, compare=False)
+    # 終了後の履歴配信で共有する。授業記録の translations と分離する。
+    replay_translations: dict[str, Translation] = field(default_factory=dict, repr=False, compare=False)
 
 
 class CaptionHistory:

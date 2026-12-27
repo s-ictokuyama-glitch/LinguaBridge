@@ -45,7 +45,7 @@ _STRIP_PATTERN = re.compile(r"[\s。、．，!！?？・…〜~\-\.「」『』�
 _SINGLE_CHAR_RUN_PATTERN = re.compile(rf"([^\d])\1{{{SINGLE_CHAR_RUN_LIMIT - 1},}}")
 _REPETITION_MOTIF_PATTERN = re.compile(r"(.{1,6})\1{5,}")
 _DIGIT_PATTERN = re.compile(r"\d+")
-_KANJI_NUMBER = re.compile(r"[〇零一二三四五六七八九十百千万億兆]+")
+_ANSWER_LABEL = re.compile(r"[〇零一二三四五六七八九十百千万億兆]+|[a-zａ-ｚ0-9０-９]+")
 
 
 def sanitize_asr_text(text: str) -> str:
@@ -70,6 +70,13 @@ def _is_repetition_loop(norm: str) -> bool:
     return False
 
 
+def _is_answer_list(distinct: set[str], width: int) -> bool:
+    # 各項目が一周期以内なら「左右、左、右左、右」のように周期をまたぐ項目も一問と数える。
+    return all(len(item) <= width for item in distinct) or all(
+        _ANSWER_LABEL.fullmatch(item) for item in distinct
+    )
+
+
 def _has_distinct_short_items(text: str, norm: str) -> bool:
     """短い反復の前後に別の解答や号令があれば、読点がなくても残す。"""
     for width in range(1, min(6, len(norm) // 3) + 1):
@@ -79,11 +86,12 @@ def _has_distinct_short_items(text: str, norm: str) -> bool:
         return norm not in (norm + norm)[1:-1]
 
     items = [part.lower() for part in _STRIP_PATTERN.split(text) if part]
-    if len(set(items)) < 3:
+    distinct = set(items)
+    if len(distinct) < 3:
         return False
-    # 漢数字は同じ解答が続いても一問ずつ数える。音列だけは折り返しの重複を一拍にまとめる。
-    if not all(_KANJI_NUMBER.fullmatch(item) for item in items):
-        if any(len(item) % width for item in items):
+    # 音列だけは折り返しの重複を一拍にまとめる。解答は隣り合っても別の設問として残す。
+    if not _is_answer_list(distinct, width):
+        if any(len(item) % width for item in distinct):
             return False
         if len(items) % 2 == 0 and items == items[::-1]:
             items.pop(len(items) // 2)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -76,6 +77,7 @@ class SessionRecorder:
         self._written = False
         self._session_dir: Path | None = None
         self._files = RecordingFiles()
+        self._pending_lines: deque[bytes] = deque()
         self._lock = threading.Lock()
         self._io_lock = threading.Lock()
 
@@ -140,9 +142,13 @@ class SessionRecorder:
                 first_created_at = self._utterances[0].created_at if self._utterances else None
             if self._written or first_created_at is None:
                 return None
+            # 保存先の準備や追記に失敗した行は、次の追記時に古い順で書き直す。
+            self._pending_lines.append(json.dumps(entry, ensure_ascii=False).encode("utf-8"))
             session_dir = self._ensure_session_dir(first_created_at)
             jsonl_path = session_dir / "transcript.jsonl"
-            self._files.append_line(jsonl_path, json.dumps(entry, ensure_ascii=False).encode("utf-8"))
+            while self._pending_lines:
+                self._files.append_line(jsonl_path, self._pending_lines[0])
+                self._pending_lines.popleft()
             return jsonl_path
 
     def append_utterance(
@@ -182,6 +188,9 @@ class SessionRecorder:
                     "追記済み JSONL の読み込みに失敗したためメモリ上の発話から生成します: %s",
                     jsonl_path,
                 )
+        for line in self._pending_lines:
+            entry = json.loads(line)
+            by_seq[entry["seq"]] = _merge_entry(by_seq.get(entry["seq"]), entry)
         for utt in utterances:
             by_seq[utt.seq] = _merge_entry(by_seq.get(utt.seq), self._entry(utt))
         return [by_seq[seq] for seq in sorted(by_seq)]
@@ -236,6 +245,7 @@ class SessionRecorder:
                         else None
                     ),
                 )
+        self._pending_lines.clear()
         if final:
             self.seal()
         return session_dir

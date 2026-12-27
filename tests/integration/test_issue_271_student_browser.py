@@ -189,9 +189,13 @@ def test_issue_271_student_browser_end_to_end():
                 )
                 load_older.click()
                 page.wait_for_function(
-                    'document.querySelectorAll("#cards .card").length === 140',
+                    'document.querySelector("#cards .card")?.dataset.seq === "11"',
                     timeout=5000,
                 )
+                # 先頭に50件を読み込み、表示枠の末尾から50件を外す。重なる40件も順に残る。
+                assert page.locator("#cards .card").evaluate_all(
+                    "cards => cards.map(card => Number(card.dataset.seq))"
+                ) == list(range(11, 101))
                 anchor_after = page.locator('#cards .card[data-seq="61"]').evaluate(
                     "el => el.getBoundingClientRect().top"
                 )
@@ -205,13 +209,16 @@ def test_issue_271_student_browser_end_to_end():
                 )
                 assert page.locator("#latest-btn").is_visible()
 
-                # 「最新へ」クリックで未読リセット & DOM 上限 90 に再トリム
+                # 「最新へ」で未読をリセットし、枠外の履歴と新着を順に表示する
                 page.locator("#latest-btn").click()
                 page.wait_for_function(
                     'state.following === true && document.querySelectorAll("#cards .card").length === 90',
                     timeout=5000,
                 )
                 assert page.locator("#latest-btn").is_hidden()
+                assert page.locator("#cards .card").evaluate_all(
+                    "cards => cards.map(card => Number(card.dataset.seq))"
+                ) == list(range(64, 154))
 
                 # 7. 切断時の手動「今すぐ再接続」ボタン & 再接続復元でのサーバー時刻保持
                 async def drop_all_students():
@@ -244,7 +251,7 @@ def test_issue_271_student_browser_end_to_end():
                     "state.captionRecovery.captions.find(c => c.seq === 1)?.created_at"
                 )
                 assert seq1_created == fixed_time.isoformat()
-                # 全履歴を展開して seq=1 のカードに表示された時刻が固定時刻のローカル表記と一致する
+                # 最古の履歴までさかのぼり、seq=1 の表示時刻が固定時刻のローカル表記と一致する
                 rejoin_page.locator("#cards").evaluate("el => { el.scrollTop = 0; }")
                 while rejoin_page.locator("#load-older-btn").count() > 0:
                     rejoin_page.locator("#load-older-btn").click()

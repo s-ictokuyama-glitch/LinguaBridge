@@ -372,8 +372,19 @@ function loadOlderCaptions() {
     state.following = false;
     updateLatestButton();
   }
-  state.visibleStart = Math.max(0, state.visibleStart - LOAD_OLDER_STEP);
-  flushCaptionRender({ preserveScrollHeight: true });
+  moveCaptionWindow(Math.max(0, state.visibleStart - LOAD_OLDER_STEP));
+}
+
+function moveCaptionWindow(start) {
+  // 前後の窓に共通のカードの位置を保つ。高さの違うカードを同数入れ替える場合もある。
+  const overlap = state.captionRecovery.captions[Math.max(start, state.visibleStart)];
+  const anchor = state.renderedCards.get(overlap.seq);
+  const top = anchor?.getBoundingClientRect().top;
+  state.visibleStart = start;
+  flushCaptionRender();
+  if (anchor && anchor.parentNode === el.cards) {
+    el.cards.scrollTop += anchor.getBoundingClientRect().top - top;
+  }
 }
 
 // 全角数字を半角化し、数字以外を取り除いて先頭4桁に揃える
@@ -575,6 +586,11 @@ async function init() {
     if (state.followRafId !== null) return;
     const atBottom =
       el.cards.scrollHeight - el.cards.scrollTop - el.cards.clientHeight < FOLLOW_THRESHOLD_PX;
+    const lastStart = state.captionRecovery.captions.length - DOM_CAP;
+    if (atBottom && !state.following && state.visibleStart < lastStart) {
+      moveCaptionWindow(Math.min(lastStart, state.visibleStart + LOAD_OLDER_STEP));
+      return;
+    }
     setFollowing(atBottom);
   };
   el.cards.addEventListener(
@@ -734,6 +750,11 @@ function handleMessage(msg) {
         if (!state.following) {
           state.unreadCount += 1;
           updateLatestButton();
+          if (change.index >= state.visibleStart + DOM_CAP) {
+            state.latestCard?.classList.remove("latest");
+            state.latestCard = null;
+            break;
+          }
         }
       }
       if (change.kind === "insert") {
@@ -938,7 +959,7 @@ function flushCaptionRender(options = {}) {
   const prevScrollHeight = preserveScrollHeight ? el.cards.scrollHeight : 0;
   const prevScrollTop = preserveScrollHeight ? el.cards.scrollTop : 0;
 
-  const visible = captions.slice(appendOnly ? -1 : state.visibleStart);
+  const visible = appendOnly ? captions.slice(-1) : captions.slice(state.visibleStart, state.visibleStart + DOM_CAP);
 
   // 表示窓外の古いカードをDOMから除去（メモリ上の配列は保持）
   if (appendOnly) {
@@ -986,7 +1007,8 @@ function flushCaptionRender(options = {}) {
 
   // 最新カードの強調を .latest クラスで管理（文字サイズ・高さは変えない）
   const newestCard =
-    visible.length > 0 ? state.renderedCards.get(visible[visible.length - 1].seq) || null : null;
+    visible.length > 0 && visible[visible.length - 1] === captions[total - 1]
+      ? state.renderedCards.get(visible[visible.length - 1].seq) || null : null;
   if (state.latestCard && state.latestCard !== newestCard) {
     state.latestCard.classList.remove("latest");
   }
