@@ -293,7 +293,13 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     // 消失率で判定する。x,y と z,w は各入力の2倍なので電力の尺度は差と同じ。
     const quieter = Math.min(leftPower, rightPower);
     // 和と差のどちらでも別々の声が消える場合は、等しい重みを避ける。
-    this.blend[index] = Math.min(lostInSum, lostInDifference) > 0.1 * quieter ? 1 : 0;
+    // 近い倍音が同じ帯域に重なると、弱い方の声の消失を周波数別には
+    // 測れない。強い逆相の下で和に残る複合音も保護する。
+    // 3入力以上で別のマイクが同じ声を持つ場合は、組ごとの補正より
+    // 逆相の循環や複数のマイクの和を優先する。
+    const shared = this.activeInputs <= 2 && lostInSum > 0.1 * quieter &&
+      this.hasComplexSum(left, right, offset, end);
+    this.blend[index] = shared || Math.min(lostInSum, lostInDifference) > 0.1 * quieter ? 1 : 0;
     this.bandLoss[index] = quieter && (this.blend[index] || lostInSum > lostInDifference) && lostInSum > 0.1 * quieter
       ? Math.min(1, lostInSum / quieter) : 0;
     return this.bandLoss[index];
@@ -309,7 +315,25 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     return separated;
   }
 
+  // 共通音が単音なら、前後の標本の和は中央の標本に比例する。
+  // 強い逆相の声の下でも、滑らかで複数の周波数を含む声は帯域検査に残す。
+  hasComplexSum(left, right, offset, end) {
+    const lag = Math.max(1, Math.round(this.sampleRate / 4000));
+    let power = 0, cross = 0, neighbors = 0, slope = 0;
+    for (let i = offset + lag; i < end - lag; i++) {
+      const x = left[i] + right[i];
+      const y = left[i - lag] + right[i - lag] + left[i + lag] + right[i + lag];
+      power += x * x;
+      cross += x * y;
+      neighbors += y * y;
+      slope += (x - (left[i - 1] + right[i - 1])) ** 2;
+    }
+    return slope * this.ratio ** 2 < 0.2 * power &&
+      power * neighbors - cross * cross > 1e-5 * power * power;
+  }
+
   stereoPolarity(left, right) {
+    this.activeInputs = 2;
     let leftPower = 0;
     let rightPower = 0;
     let cross = 0;
@@ -346,6 +370,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const mean = this.correlations[1] += (cross / left.length - this.correlations[1]) * weight;
     const first = this.opposedFrames === null;
     if (this.sourceSeparated(1, cross, leftPower * rightPower) || first && cross >= 0 ||
+        (this.opposedFrames >= minimum && cross < 0 && this.hasComplexSum(left, right, 0, left.length)) ||
         (first || this.bandLoss[1] || this.opposedFrames >= minimum ||
         mean * left.length < -0.07 * Math.sqrt(leftPower * rightPower))
         && this.partialCancellation(leftPower, rightPower, cross)
@@ -494,6 +519,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         const separated = this.sourceSeparated(index, dot, norms[c] ** 2 * norms[j] ** 2);
         const initial = !this.totalInput && dot >= 0;
         if (initial || separated || this.bandLoss[index] || (prior > 0 && dot >= 0 && unequal) ||
+            (this.activeInputs <= 2 && prior >= minimum && dot < 0 && this.hasComplexSum(channel, previous, offset, end)) ||
             ((correlation < -0.07 || prior >= minimum || unequal && correlation < 0.5)
               && this.partialCancellation(norms[c] ** 2, norms[j] ** 2, dot))) {
           this.bandUntil[index] = this.totalInput + this.correlationWindow;
@@ -607,6 +633,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
     const mix = this.mix;
     const norms = this.channelNorms;
     mix.fill(0, 0, count);
+    this.activeInputs = 0;
     for (let c = 0; c < channels.length; c++) {
       const channel = channels[c];
       const limit = channel ? Math.min(count, channel.length - offset) : 0;
@@ -619,6 +646,7 @@ class PCM16Downsampler extends AudioWorkletProcessor {
         mix[i] += value;
       }
       norms[c] = Math.sqrt(power);
+      if (power) this.activeInputs++;
     }
     // 独立した入力では完全な逆相だけを毎回調べ、共通音を含む組も定期的に見直す。
     this.checkAfter -= count;
