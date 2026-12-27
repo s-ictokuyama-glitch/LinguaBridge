@@ -35,7 +35,7 @@ _PUNCT_ONLY_RE = re.compile(r"^[\s、，,。．…・!！?？「」『』（）(
 _SHORT_KANA = r"[ぁ-ゖァ-ヶー]{1,4}"
 _KANA_WORD = rf"{_SHORT_KANA}(?<![はがをにでの])(?<!です)(?<!ます)"
 _QUOTED_WORD = r"[^「」『』、，,。．・\s]{1,4}"
-_ITEM = rf"(?:{_KANA_WORD}|[A-Za-zＡ-Ｚａ-ｚ]|「{_QUOTED_WORD}」|『{_QUOTED_WORD}』)"
+_ITEM = rf"(?:{_KANA_WORD}|[A-Za-zＡ-Ｚａ-ｚ]|[0-9０-９]+|「{_QUOTED_WORD}」|『{_QUOTED_WORD}』)"
 _LIST_SEP = r"[、，,・\s]+"
 # 区切りまで読めた語を分割し直して「えーと」の末尾を助詞と誤認しない。
 _WORDS = rf"(?:{_ITEM}{_LIST_SEP})++{_ITEM}"
@@ -45,7 +45,8 @@ _WORD_LIST_RE = re.compile(rf"{_WORDS}[。．！!]?")
 _QUOTE = r"(?:「[^「」]+」|『[^『』]+』)"
 _FILLER_ITEM = rf"(?:(?:{_FILLER_ALT}){_LIST_SEP})"
 _NUMBER = r"[〇零一二三四五六七八九十百0-9０-９]+"
-_COUNT = rf"{_NUMBER}(?:文字|語|音|つ|個|択)"
+_UNIT = r"(?:文字|語|音|つ|個|択)"
+_COUNT = rf"{_NUMBER}{_UNIT}"
 _TOPIC_START = (
     rf"(?:{_SHORT_KANA}[？?]|[こそあど]の[一-龠々ァ-ヶ]"
     rf"|(?:次|以下|つぎ|こちら|そちら)の{_COUNT}|(?:今|いま|これ|ここ|{_COUNT})から選"
@@ -69,7 +70,7 @@ _READ_ITEM = (
     rf"(?:[ぁ-ゖァ-ヶー]+|{_MIXED_WORD}|[A-Za-zＡ-Ｚａ-ｚ0-9０-９]+"
     r"|「[^「」、，,。．・\s]+」|『[^『』、，,。．・\s]+』)"
 )
-_READING_END = rf"の{_COUNT}|から選|のうち|に丸|を(?:読|書|比|並|選ん|発音)"
+_READING_END = r"から選|のうち|に丸|を(?:読|書|比|並|選ん|発音)"
 _READING_TAIL = rf"(?:{_READ_ITEM}{_LIST_SEP})*+{_READ_ITEM}(?={_READING_END})"
 # 漢字で始まる節なら、漢字の直後か列挙の末尾に読み上げの指示がある場合だけ保護する。
 _KANJI_CLAUSE_RE = re.compile(rf"[一-龠々]++(?!{_INFLECTION}|{_READING_END}|{_LIST_SEP}{_READING_TAIL})")
@@ -78,9 +79,13 @@ _REMAINING_RE = re.compile(
     rf"(?:{_EMBEDDED_LIST}|{_QUOTE})"
     rf"|(^|{_SEP}+)(?:{_FILLER_ALT})(?:{_READING}|({_SEP}+|$))"
 )
-_CHOICE_COUNT_RE = re.compile(r"の([一二三四五六七八九十]|[0-9０-９]{1,3})択")
-_LEADING_CHOICE_RE = re.compile(rf"(^|{_SEP}+){_FILLER_ITEM}(.+)", re.DOTALL)
-_LIST_SEP_RE = re.compile(_LIST_SEP)
+
+# 個数を明示した読み上げでは、項目が一文でも引用内に読点があっても一つと数える。
+_LIST_END_RE = re.compile(rf"の(?:({_NUMBER}){_UNIT}|中から選)")
+_LIST_ITEM_RE = re.compile(rf"{_QUOTE}|[。．]|[^、，,。．・\s]+")
+_CONNECTORS = frozenset(("または", "あるいは", "もしくは", "それとも", "および", "そして"))
+_TRAILING_FILLERS_RE = re.compile(rf"(?:^|(?<={_SEP})){_FILLER_ITEM}++$")
+_INSTRUCTION_RE = re.compile(rf"(?:次|以下|つぎ|こちら|そちら)の{_COUNT}")
 
 # 「あの」自体を読む列挙・引用と区別できる場合だけ除く。
 # 「質問は…」「地図を…」のように名詞と助詞で始まる一節か、「あの人…」への言い直しに限る。
@@ -93,16 +98,58 @@ _LEADING_ANO_RE = re.compile(
 )
 
 
+def _item_count(number: str) -> int:
+    total = digits = 0
+    for ch in number:
+        if ch in "十百":
+            total += (digits or 1) * (10 if ch == "十" else 100)
+            digits = 0
+        else:
+            digit = int(ch) if ch.isdecimal() else "零一二三四五六七八九".index(ch.replace("〇", "零"))
+            digits = digits * 10 + digit
+    return total + digits
+
+
+def _strip_around_lists(text: str) -> str | None:
+    parts = []
+    offset = 0
+    for count in _LIST_END_RE.finditer(text):
+        items: list[re.Match[str]] = []
+        for item in _LIST_ITEM_RE.finditer(text, offset, count.start()):
+            if item[0] in ("。", "．"):
+                items.clear()
+            else:
+                items.append(item)
+        if count[1]:
+            size = _item_count(count[1])
+            # 接続詞そのものを読む設問では、接続詞も一項目になる。
+            if len(items) > size:
+                items = [item for item in items if item[0] not in _CONNECTORS]
+        else:
+            # 「写真の中から選ぶ」のように対象が一つなら通常の指示。
+            if sum(item[0] not in FILLERS for item in items) < 2:
+                continue
+            size = len(items)
+        if not 2 <= size <= len(items):
+            continue
+        first = items[-size].start()
+        if _INSTRUCTION_RE.match(text, items[-1].start()):
+            continue
+        prefix = _TRAILING_FILLERS_RE.sub("", text[offset:first])
+        end = len(prefix.rstrip())
+        parts.append(strip_fillers_for_mt(prefix[:end]) + prefix[end:])
+        parts.append(text[first:count.end()])
+        offset = count.end()
+    if not parts:
+        return None
+    suffix = text[offset:].lstrip()
+    parts.append(text[offset:len(text) - len(suffix)] + strip_fillers_for_mt(suffix))
+    return "".join(parts)
+
+
 def _keep_separator(match: re.Match[str]) -> str:
     before_sep, after_sep = match.groups()
     if after_sep is None:
-        # 「えー、１、２、３の三択」では「えー」を除いた数が指示と一致する。
-        count = _CHOICE_COUNT_RE.match(match.string, match.end())
-        if count and (choices := _LEADING_CHOICE_RE.match(match[0])):
-            number = count[1]
-            size = int(number) if number.isdecimal() else "〇一二三四五六七八九十".index(number)
-            if size == len(_LIST_SEP_RE.split(choices[2])):
-                return choices[1] + choices[2]
         return match[0]
     if not before_sep:
         return ""
@@ -121,6 +168,10 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     """
     cleaned = text_ja.strip()
     match = _CANDIDATE_RE.search(cleaned)
+    if match and "の" in cleaned and _LIST_END_RE.search(cleaned):
+        result = _strip_around_lists(cleaned)
+        if result is not None:
+            return result
     if match and match.start() == 0 and _KANJI_CLAUSE_RE.match(cleaned, match.end()):
         cleaned = cleaned[match.end():]
         match = _CANDIDATE_RE.search(cleaned)
@@ -136,7 +187,10 @@ def strip_fillers_for_mt(text_ja: str) -> str:
         match = _CANDIDATE_RE.search(cleaned)
 
     if cleaned.startswith("あの") and (intro := _LEADING_ANO_RE.match(cleaned)):
-        return cleaned[intro.end():]
+        clause = cleaned[intro.end():]
+        if "の" in clause and _LIST_END_RE.search(clause):
+            return cleaned
+        return clause
     if cleaned != text_ja and (not cleaned or _PUNCT_ONLY_RE.match(cleaned) or cleaned in FILLERS):
         return text_ja
     return cleaned
