@@ -217,6 +217,9 @@ def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None
 def test_list_introduction_preserves_complete_sentences(heading: str, items: str) -> None:
     spoken = heading + items
     assert strip_fillers_for_mt(spoken) == spoken
+    assert strip_fillers_for_mt("えっと、" + spoken) == spoken
+    quoted = "『" + spoken + "』を訳してください。"
+    assert strip_fillers_for_mt(quoted) == quoted
     lesson = "えっと、次の問題です。" + spoken + "えー、次に進みます。"
     assert strip_fillers_for_mt(lesson) == "次の問題です。" + spoken + "次に進みます。"
 

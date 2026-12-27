@@ -99,6 +99,15 @@ _TRAILING_FILLERS_RE = re.compile(rf"(?:^|(?<={_SEP})){_FILLER_ITEM}++$")
 _INSTRUCTION_RE = re.compile(_COUNT_INSTRUCTION)
 _REFERENCE_RE = re.compile(_COUNT_REFERENCE)
 
+# 前置された個数は、後続の一文に実際に並ぶ項目と照合する。
+_LIST_LABEL = r"(?:選択肢|候補|返事|例|感動詞)"
+_LIST_HEADING_RE = re.compile(
+    rf"{_QUOTE}|(?:"
+    rf"(?:{_LIST_LABEL}[はを])?(?:次の)?(?P<size>{_NUMBER})(?:{_UNIT}|種類)(?:の[一-龠々]+)?"
+    r"(?:は|です|を?読みます|から選(?:びます|んでください))?"
+    rf"|{_LIST_LABEL}は?)[、，,。．：:\s]+"
+)
+
 # 「あの」自体を読む列挙・引用と区別できる場合だけ除く。
 # 「質問は…」「地図を…」のように名詞と助詞で始まる一節か、「あの人…」への言い直しに限る。
 _NOUN_CHAR = r"[一-龠々ァ-ヶー]"
@@ -120,6 +129,38 @@ def _item_count(number: str) -> int:
             digit = int(ch) if ch.isdecimal() else "零一二三四五六七八九".index(ch.replace("〇", "零"))
             digits = digits * 10 + digit
     return total + digits
+
+
+def _strip_around_announced_lists(text: str) -> str | None:
+    parts: list[str] = []
+    offset = 0
+    for heading in _LIST_HEADING_RE.finditer(text):
+        if heading.start() < offset or heading[0].startswith(("「", "『")):
+            continue
+        words = []
+        end = len(text)
+        for item in _LIST_ITEM_RE.finditer(text, heading.end()):
+            if item[0] in ("。", "．"):
+                end = item.end()
+                break
+            if item[0] not in _CONNECTORS:
+                words.append(item[0])
+        if len(words) < 2 or not any(word in FILLERS for word in words):
+            continue
+        if heading["size"]:
+            if len(words) != _item_count(heading["size"]):
+                continue
+        elif sum(word not in FILLERS for word in words) < 2 or _LIST_END_RE.search(words[-1]):
+            continue
+        prefix = _TRAILING_FILLERS_RE.sub("", text[offset:heading.start()])
+        split = len(prefix.rstrip())
+        parts.append(strip_fillers_for_mt(prefix[:split]) + prefix[split:])
+        parts.append(text[heading.start():end])
+        offset = end
+    if not parts:
+        return None
+    parts.append(strip_fillers_for_mt(text[offset:]))
+    return "".join(parts)
 
 
 def _strip_around_lists(text: str) -> str | None:
@@ -200,6 +241,10 @@ def strip_fillers_for_mt(text_ja: str) -> str:
     """
     cleaned = text_ja.strip()
     match = _CANDIDATE_RE.search(cleaned)
+    if match and _LIST_HEADING_RE.search(cleaned):
+        announced = _strip_around_announced_lists(cleaned)
+        if announced is not None:
+            return announced
     if match and ("の" in cleaned or "から" in cleaned) and _LIST_END_RE.search(cleaned):
         result = _strip_around_lists(cleaned)
         if result is not None:
