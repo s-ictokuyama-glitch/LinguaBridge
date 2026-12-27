@@ -113,8 +113,13 @@ _LIST_HEADING_CUE_RE = re.compile(
     rf"{_LIST_LABEL}|{_NUMBER_CHAR}(?:{_LIST_COUNTER}|番|問)|(?:第|問題?){_NUMBER_CHAR}"
 )
 _QUESTION_NUMBER = rf"(?:問題?{_NUMBER}|第{_NUMBER}問|{_NUMBER}問[目め])"
-_ITEM_NUMBER = rf"(?:{_QUESTION_NUMBER}|{_ORDINAL}|{_NUMBER}番|第{_NUMBER})(?:の(?:答え|解答))?[はが]?[、，,：:\s]+"
+# 番号の直後、または「空欄に入る語は」のような説明の直後が解答欄。
+_ITEM_NUMBER = (
+    rf"(?:{_QUESTION_NUMBER}|{_ORDINAL}|{_NUMBER}番|第{_NUMBER})"
+    r"(?:[、，,：:\s]*+(?:の[^、，,。．：:\s「『]+|[^、，,。．：:\s「『]*[はが]))?[、，,：:\s]+"
+)
 _EXPLICIT_LIST_RE = re.compile(rf"{_LIST_LABEL}|次の{_NUMBER}")
+_CHOICE_PROMPT_RE = re.compile(r"[^。．！？!?]*(?:どちら|どっち|いずれ|選[ばびぶべぼん])")
 # 番号と次の番号の間、または一文を占める語を削ると、答えが空になる。
 _ANSWER = (
     rf"(?:{_ITEM_NUMBER}(?:{_FILLER_ALT})(?=\s*(?:[。．]|$)|{_LIST_SEP}{_ITEM_NUMBER})"
@@ -185,7 +190,14 @@ def _announced_list_end(text: str, heading: re.Match[str]) -> int | None:
             return None
         if len(words) > size and (not may_continue or any(word in FILLERS for word in words[:-size])):
             return None
-    elif sum(word not in FILLERS for word in words) < 2 or _LIST_END_RE.search(words[-1]):
+    elif _LIST_END_RE.search(words[-1]):
+        return None
+    elif (
+        sum(word not in FILLERS for word in words) < 2
+        and words[-1] not in FILLERS
+        and not _CHOICE_PROMPT_RE.match(text, end)
+    ):
+        # 末尾の独立した返事や、直後の選択指示がない場合は通常の言い淀みを除く。
         return None
     return end
 
