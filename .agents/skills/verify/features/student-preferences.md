@@ -25,7 +25,7 @@ Preconditions:
 - **全サイズ。** 同じ実サーバーの別セッションで `student.locator('#settings-btn').click()` でシートを開いてから `student.locator('#size-buttons button[data-size="s"]').click()` を実行し、`#caption-screen` の `size-s` を確認する。`m`、`l` にも同じ操作を行う。原文ONは `student.locator('#ja-toggle').check()`。`hide-ja` の解除を確認し、`#settings-close` でシートを閉じる。
 - **テーマと言語の保持。** 英語で参加し、設定を開く。`#theme-buttons button[data-theme-value="light"]`、`system`、`dark` の順に選ぶ。`html` の `data-theme` は順に `light`、属性なし、`dark` となる。`#lang-select` を `zh` に変更してシートを閉じ、再読み込みする。`html` が引き続きダークで、参加画面の `#lang-options button[data-code="zh"]` に `selected` クラスが付くことを確認する。言語に触れずコードだけ入力して参加し、「等待开始」と先生の「詳しい状況」の `zh: 1` を照合する。
 - **シートを閉じる。** 各回 `#settings-btn` で開き、`#settings-close` のclick、`#settings-backdrop` のシート外へのclick、`student.keyboard.press('Escape')` を別々に行う。毎回シートと背景がhiddenになり、`expect(student.locator('#settings-btn')).to_be_focused()` が通ることを確認する。
-- **字幕本文。** 英語字幕の配信後に原文ON/OFFを切り替え、`.card .ja` の可視性を確認する。表示設定で `#lang-select` を `zh` に変え、直近のカードで同じ `data-seq` の原文とカードの並び順を保ったまま `.text` の本文と `lang` が中国語に変わることを確認する。次のライブ字幕も中国語で届くことを確認する。
+- **字幕本文。** 英語字幕の配信後に原文ON/OFFを切り替え、`.card .ja` の可視性を確認する。直近のカードの `data-seq` を控え、表示設定で `#lang-select` を `zh` に変える。訳が届くまで原文が代わりに表示されることがあるため、同じ番号のカードで `.text[lang="zh"]` を待つ。中国語の本文を読み、原文とカードの並び順が変わっていないことを確認する。次のライブ字幕も中国語で届くことを確認する。
 
 ## Gotchas
 
