@@ -206,6 +206,32 @@ def test_reading_complete_items_keeps_the_whole_enumeration(spoken: str) -> None
     assert strip_fillers_for_mt("えっと、次の例です。" + spoken) == "次の例です。" + spoken
 
 
+@pytest.mark.parametrize("heading", [
+    "三つの選択肢は、", "次の３つの返事、", "選択肢は次の三つです。", "選択肢を３つ読みます。",
+    "次の三つから選んでください。", "選択肢は、", "選択肢：", "例は、",
+])
+@pytest.mark.parametrize("items", [
+    "うーん、賛成です、反対です。", "賛成です，まあ，反対です。", "賛成です, 反対です, うーん。",
+    "まあ　「はい、賛成です。」　『いいえ、反対です。』。", "うーん、これがいいです、この案にします。",
+])
+def test_list_introduction_preserves_complete_sentences(heading: str, items: str) -> None:
+    spoken = heading + items
+    assert strip_fillers_for_mt(spoken) == spoken
+    lesson = "えっと、次の問題です。" + spoken + "えー、次に進みます。"
+    assert strip_fillers_for_mt(lesson) == "次の問題です。" + spoken + "次に進みます。"
+
+
+@pytest.mark.parametrize("spoken, expected", [
+    ("三つの選択肢は、えっと、次のページにあります。", "三つの選択肢は、次のページにあります。"),
+    ("選択肢は、うーん、少し待ってください。", "選択肢は、少し待ってください。"),
+    ("選択肢は、えっと、１、２、３の三択です。", "選択肢は、１、２、３の三択です。"),
+    ("二つの選択肢は、えっと、賛成です、反対です。", "二つの選択肢は、賛成です、反対です。"),
+    ("次の三つから選びます。えー、まず説明します。", "次の三つから選びます。まず説明します。"),
+])
+def test_list_introduction_still_allows_an_actual_hesitation(spoken: str, expected: str) -> None:
+    assert strip_fillers_for_mt(spoken) == expected
+
+
 @pytest.mark.parametrize("quoted", [
     "『例は、まあ、あら、おや、これらの三語です。』",
     "「例は、まあ、あら、おやの二語です。」",
@@ -339,6 +365,13 @@ def test_pipeline_and_recorder_preserve_original_ja_while_mt_receives_stripped(
         pytest.param("びー、しーの三文字を書きます。", "えー、びー、しーの三文字を書きます。", id="alphabet"),
         pytest.param("Ｂ、Cを読みます。", "えー　Ｂ、Cを読みます。", id="mixed-alphabet"),
         pytest.param("例は、２、Ｂの三文字です。", "例は、えー、２、Ｂの三文字です。", id="digits"),
+        pytest.param(
+            "三つの選択肢は、うーん、賛成です、反対です。",
+            "三つの選択肢は、まあ、賛成です、反対です。", id="intro-count",
+        ),
+        pytest.param(
+            "選択肢は、うーん、賛成です、反対です。", "選択肢は、まあ、賛成です、反対です。", id="intro",
+        ),
         pytest.param(
             "三種類の感動詞、まあ、おや、あらの二語ずつを使って文を作ってください。",
             "三種類の感動詞、うーん、おや、あらの二語ずつを使って文を作ってください。", id="group-size",
