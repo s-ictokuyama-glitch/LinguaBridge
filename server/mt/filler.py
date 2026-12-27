@@ -83,7 +83,14 @@ _READING_TAIL = rf"(?:{_READ_ITEM}{_LIST_SEP})*+{_READ_ITEM}(?={_READING_END})"
 _KANJI_CLAUSE_RE = re.compile(rf"[一-龠々]++(?!{_INFLECTION}|{_READING_END}|{_LIST_SEP}{_READING_TAIL})")
 _READING = rf"{_LIST_SEP}(?!{_FILLER_ITEM}*+{_TOPIC_START}){_READING_TAIL}"
 # 助詞の後の唯一の語や独立した一文を消すと、解答が空になる。次の文の区切りは残す。
-_REPLY = rf"(?:[はがも][、，,…\s]+|[。．]\s*)(?:{_FILLER_ALT})(?=\s*(?:[。．]|$))"
+_REPLY_SEP = r"[、，,…\s]++"
+_REPLY_END = r"\s*(?:[。．]|$)"
+# 「前者は、…、後者は、…」のように次の題が続くときも、直前の答えはそこで完結する。
+_NEXT_TOPIC_RE = re.compile(rf"[^、，,…\s。．！？!?]+[はがも]{_REPLY_SEP}[^、，,…\s。．！？!?]")
+_REPLY = (
+    rf"[はがも]{_REPLY_SEP}(?:{_FILLER_ALT})(?={_REPLY_END}|{_REPLY_SEP}{_NEXT_TOPIC_RE.pattern})"
+    rf"|[。．]\s*(?:{_FILLER_ALT})(?={_REPLY_END})"
+)
 _REMAINING_RE = re.compile(
     rf"(?:{_EMBEDDED_LIST}|{_QUOTE}|{_REPLY})"
     rf"|(^|{_SEP}+)(?:{_FILLER_ALT})(?:{_READING}|({_SEP}+|$))"
@@ -336,6 +343,7 @@ def strip_fillers_for_mt(text_ja: str) -> str:
             cleaned[start - 1] in "、，,。．…" and match[1] in ("、", "，", ",")
             and "「" not in cleaned and "『" not in cleaned and not cleaned.startswith("あの")
             and not _CANDIDATE_RE.search(cleaned, end)
+            and not _NEXT_TOPIC_RE.match(cleaned, end)
         ):
             return cleaned[:start] + cleaned[end:]
     if match and _WORD_LIST_RE.fullmatch(cleaned):
