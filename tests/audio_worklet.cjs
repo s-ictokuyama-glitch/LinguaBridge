@@ -404,17 +404,18 @@ for (const rate of [16000, 44100, 48000]) {
   });
 
   test(`${rate} Hz a stronger common signal must not erase a quiet opposing voice`, () => {
-    for (const delay of [0, 0.2]) {
+    for (const [delay, background] of [[0, 0], [0.2, 0], [0.2, 0.08], [0.2, 0.125]]) {
       const common = signal((i) => wave(500, i) / 2);
       const voice = signal((i) => i < delay * rate ? 0 :
         (wave(250, i) + wave(750, i) / 4 + wave(1250, i) / 8) * (0.8 + 0.2 * wave(5, i)) / 8);
-      const left = signal((i) => common[i] + voice[i]);
+      const left = signal((i) => common[i] + voice[i] + background * wave(1000, i));
       const right = signal((i) => common[i] - voice[i]);
       for (const channels of [[left, right], [left, right, new Float32Array(left.length)]]) {
         const output = convertChannels(rate, channels, [128]);
         assert.equal(output.length, 6400);
         for (const [hz, amplitude] of [[250, 3276], [750, 819], [1250, 409], [500, 16384]]) {
-          assert.ok(tailAmplitude(output, hz) > amplitude / (2 * channels.length), `${delay} s, ${hz} Hz`);
+          assert.ok(tailAmplitude(output, hz) > amplitude / (2 * channels.length),
+            `${delay} s, background ${background}, ${channels.length} channels, ${hz} Hz`);
         }
       }
     }
