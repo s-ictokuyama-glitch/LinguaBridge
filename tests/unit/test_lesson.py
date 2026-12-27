@@ -603,11 +603,42 @@ async def test_history_requested_after_end_during_publication_is_not_recorded(
     assert not saved.with_name("transcript.zh.md").exists()
 
 
+@pytest.mark.parametrize("route", ["join", "switch"])
+@run_async
+async def test_post_end_history_during_save_retry_is_not_recorded(tmp_path, monkeypatch, route):
+    async with classroom(recording_config(tmp_path)) as lesson:
+        client, student = await join(lesson)
+        _, teacher = await join(lesson, role="teacher")
+        await lesson.control("start")
+        await speak(lesson)
+        await wait_for(student, "caption", seq=1, lang="en")
+
+        def fail_write(*args, **kwargs):
+            raise OSError("temporary failure")
+
+        with monkeypatch.context() as failure:
+            failure.setattr(lesson._recorder, "_write_markdown", fail_write)
+            await lesson.control("end")
+            await wait_for(teacher, "error", code="recording_save_failed")
+        if route == "switch":
+            await lesson.set_lang(client, "zh")
+        else:
+            _, student = await join(lesson, lang="zh", last_seq=0, lesson_id=lesson.lesson_id)
+        caption = await wait_for(student, "caption", seq=1, lang="zh")
+        assert not caption["untranslated"]
+        await lesson.control("start")
+        assert lesson.state == "live"
+    saved, = tmp_path.glob("*/transcript.jsonl")
+    assert set(json.loads(saved.read_text(encoding="utf-8"))["translations"]) == {"en"}
+    assert not saved.with_name("transcript.zh.md").exists()
+
+
 @pytest.mark.parametrize("source, target", [("en", "zh"), ("zh", "en")])
+@pytest.mark.parametrize("both_switched", [True, False])
 @pytest.mark.parametrize("cancel_first", [True, False])
 @run_async
 async def test_one_rejoined_student_cannot_cancel_the_other_students_switch(
-    tmp_path, monkeypatch, source, target, cancel_first,
+    tmp_path, monkeypatch, source, target, cancel_first, both_switched,
 ):
     from threading import Event
 
@@ -629,7 +660,7 @@ async def test_one_rejoined_student_cannot_cancel_the_other_students_switch(
 
         monkeypatch.setattr(mt, "translate", hold_change)
         try:
-            for client, _ in clients:
+            for client, _ in clients if both_switched else clients[:1]:
                 await lesson.set_lang(client, target)
             assert await asyncio.to_thread(translating.wait, 3)
             for client, _ in clients:
