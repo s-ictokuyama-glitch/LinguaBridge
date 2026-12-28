@@ -21,7 +21,7 @@ class ProtocolError(Exception):
 SessionState = Literal["idle", "live", "paused", "ended"]
 InferenceState = Literal["ready", "repreparing"]
 # "full" は生徒の同時接続上限に達したとき（#25 A-4 / limits.max_students）
-JoinRejectReason = Literal["bad_code", "bad_lang", "rate_limited", "full"]
+JoinRejectReason = Literal["bad_code", "bad_lang", "rate_limited", "full", "replaced"]
 ErrorCode = Literal[
     "bad_lang", "too_large", "bad_message", "not_joined", "mic_silent",
     "audio_dropped", "asr_timeout", "mt_backlog", "mt_timeout",
@@ -39,6 +39,7 @@ class JoinMessage(BaseModel):
     lang: str | None = None  # 生徒のみ
     last_seq: int | None = None  # 再接続時のみ（F-11）
     lesson_id: str | None = None  # 再接続時の時限整合用（#267）
+    teacher_session: str | None = None  # 先生画面の自動再接続だけが前回の値を返す
 
 
 class SetLangMessage(BaseModel):
@@ -90,6 +91,7 @@ class Joined(BaseModel):
     lesson_id: str = ""
     join_code: str | None = None
     join_url: str | None = None
+    teacher_session: str | None = None
 
 
 class RecordingState(BaseModel):
@@ -201,6 +203,7 @@ class Stats(BaseModel):
     asr_active_seconds: float = 0.0  # いま ASR が処理しているセグメントの長さ
     median_asr_ms: int = 0  # 確定 Segment 1件あたりの ASR 推論時間（partial は含めない）
     mt_queue_depth: int = 0  # 共通MTキューで待つライブ翻訳の件数。接続ごとの履歴復元待ちは除く
+    live_pending: bool = False  # 処理中を含む ASR・ライブ翻訳の未完了。履歴の再送は含まない
     median_mt_ms: int = 0  # **実際に推論した**翻訳1件あたりの時間（キャッシュヒットは除く）
     # 発話をまたぐ翻訳キャッシュ（#26 B-4）。hit_rate は 0..1（参照0回なら 0.0）。
     # いずれも既定値つき＝既存クライアントは無視できる

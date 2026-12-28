@@ -23,7 +23,7 @@ from server.mt.cache import (
 from server.mt.glossary import glossary_digest, load_glossary
 from server.mt.hymt_engine import HyMt2Engine, build_prompt, max_tokens_for
 from server.roster import Roster
-from tests.helpers import RecordingSocket
+from tests.helpers import RecordingSocket, wait_for
 
 
 class RecordingContextEngine(TranslationEngine):
@@ -105,6 +105,56 @@ def test_build_prompt_fixed_glossary_prefix_and_readonly_context() -> None:
     assert "葉の中には葉緑体があります。" in prompt
 
 
+@pytest.mark.parametrize("glossary", [(), ("降水量: precipitation",)])
+def test_prompt_separates_the_previous_explanation_from_a_short_answer(glossary):
+    context = ("年間の降水量を調べました。", "昨年の観測値は1247ミリメートルです。")
+    prompt = build_prompt("ここまで", "English", context=context, glossary=glossary)
+    background, delimiter, instruction = prompt.partition("\n\n---\n\n")
+    assert delimiter and "\n".join(context) in background
+    assert "1247" not in instruction
+    assert instruction.split("\n\n")[-1] == "ここまで"
+    assert "English" in instruction
+
+
+@pytest.fixture
+def same_answer_model() -> Mock:
+    llm = Mock()
+    llm.tokenize.return_value = [1]
+    llm.create_chat_completion.return_value = {"choices": [{"message": {"content": "嗯，嗯。"}}]}
+    return llm
+
+
+@pytest.mark.parametrize(("lang", "source", "expected"), [
+    ("zh", "空欄ア、うーん、空欄イ、まあ。", "空格ア填“うーん”，空格イ填“まあ”。"),
+    ("zh", "空欄ア、まあ、空欄イ、うーん。", "空格ア填“まあ”，空格イ填“うーん”。"),
+    ("zh", "設問A、えっと。設問B、あのー。", "题目A的答案是“えっと”，题目B的答案是“あのー”。"),
+    ("zh-tw", "設問Ａ、んー、設問Ｂ、えーと。", "題目Ａ的答案是「んー」，題目Ｂ的答案是「えーと」。"),
+])
+def test_chinese_keeps_each_japanese_answer_with_its_label(tmp_path, same_answer_model, lang, source, expected):
+    engine = HyMt2Engine(tmp_path, glossary=("光合成: 光合作用",))
+    engine._llm = same_answer_model
+    assert engine.translate(source, lang, ("感動詞を順に答えます。",)) == expected
+    same_answer_model.create_chat_completion.assert_not_called()
+
+
+@pytest.mark.parametrize(("lang", "label", "source"), [
+    ("zh", "Simplified Chinese", "空欄ア、うーん、空欄イ、まあ、を比べてください。"),
+    ("zh", "Simplified Chinese", "空欄ア、うーん、空欄イ、まあではありません。"),
+    ("zh", "Simplified Chinese", "空欄ア、うーん、空欄イ、水。"),
+    ("zh", "Simplified Chinese", "空欄1、まあ、空欄2、うーん。"),
+    ("zh", "Simplified Chinese", "空欄ア、えっと、次のページです。"),
+    ("zh", "Cantonese", "空欄ア、うーん、空欄イ、まあ。"),
+    ("en", "English", "空欄ア、うーん、空欄イ、まあ。"),
+])
+def test_other_utterances_still_reach_model_with_hints(tmp_path, same_answer_model, lang, label, source):
+    engine = HyMt2Engine(tmp_path, lang_labels={lang: label}, glossary=("水: water",))
+    engine._llm = same_answer_model
+    assert engine.translate(source, lang, ("練習です。",)) == "嗯，嗯。"
+    prompt = same_answer_model.create_chat_completion.call_args.kwargs["messages"][0]["content"]
+    assert prompt.endswith(source)
+    assert label in prompt and "練習です。" in prompt and "水: water" in prompt
+
+
 def test_hymt_engine_uses_target_only_token_budget_and_positional_context(tmp_path: Path) -> None:
     gguf = tmp_path / "Hy-MT2-1.8B-Q4_K_M.gguf"
     gguf.write_bytes(b"stub")
@@ -124,15 +174,66 @@ def test_hymt_engine_uses_target_only_token_budget_and_positional_context(tmp_pa
     result = engine_gloss.translate("光合成です。", "en", context)
     assert result == "Photosynthesis."
 
-    # トークン数カウントは対象発話のみ（文脈・用語ヒントで max_tokens を膨らませない）
-    tokenized_payload = llm.tokenize.call_args.args[0]
-    assert tokenized_payload == "光合成です。".encode("utf-8")
+    # 出力上限は対象発話だけから計算し、文脈・用語ヒントで膨らませない。
+    llm.tokenize.assert_any_call("光合成です。".encode("utf-8"), add_bos=False, special=False)
     expected_max_tokens = max_tokens_for(len("光合成です。".encode("utf-8")), 512)
     assert llm.create_chat_completion.call_args.kwargs["max_tokens"] == expected_max_tokens
 
     sent_prompt = llm.create_chat_completion.call_args.kwargs["messages"][0]["content"]
     assert sent_prompt.startswith("Glossary")
     assert sent_prompt.endswith("光合成です。")
+
+
+@pytest.mark.parametrize("long_dictionary", [True, False])
+def test_translation_fits_context_window_without_losing_target_or_relevant_hint(tmp_path, long_dictionary):
+    gguf = tmp_path / "model.gguf"
+    gguf.touch()
+    glossary = tuple(f"項目{i}: item number {i}" for i in range(500)) if long_dictionary else ()
+    hint = "光合成: photosynthesis"
+    engine = HyMt2Engine(gguf, glossary=(*glossary, hint))
+    backend = Mock()
+    backend.tokenize.side_effect = lambda data, **kwargs: list(data.decode("utf-8"))
+    backend.create_chat_completion.return_value = {"choices": [{"message": {"content": "Photosynthesis."}}]}
+    engine._llm = backend
+    previous = "古い説明。" if long_dictionary else "古い説明。" * 400
+    recent = "今日は植物の話です。"
+    target = "それでは光合成について説明します。"
+
+    for text, context in [("こんにちは。", ()), (target, (previous, recent))]:
+        engine.translate(text, "en", context)
+        sent = backend.create_chat_completion.call_args.kwargs
+        prompt = sent["messages"][0]["content"]
+        assert len(prompt) + sent["max_tokens"] <= 2048
+        assert sent["max_tokens"] == max_tokens_for(len(text), 512)
+        assert prompt.endswith(text)
+        if context:
+            assert hint in prompt
+            assert recent in prompt
+
+
+def test_prompt_budget_keeps_short_context_and_checks_four_byte_characters(tmp_path):
+    gguf = tmp_path / "model.gguf"
+    gguf.touch()
+    backend = Mock()
+    backend.tokenize.side_effect = lambda data, **kwargs: list(data)
+    backend.create_chat_completion.return_value = {"choices": [{"message": {"content": "OK"}}]}
+    source = "地図です。"
+    hint = ("地図: map",)
+    recent = "この記号に注目。"
+    for glossary in ((), hint):
+        engine = HyMt2Engine(gguf, glossary=glossary)
+        engine._llm = backend
+        for lang, label, history in [
+            ("en", "English", ()),
+            ("zh", "Simplified Chinese", ("🗺" * 480, recent)),
+            ("en", "English", ("🗺", recent)),
+        ]:
+            engine.translate(source, lang, history)
+            args = backend.create_chat_completion.call_args.kwargs
+            prompt = args["messages"][0]["content"]
+            kept = (recent,) if lang == "zh" else history
+            assert prompt == build_prompt(source, label, context=kept, glossary=glossary)
+            assert len(prompt.encode("utf-8")) + args["max_tokens"] + 32 <= 2048
 
 
 def test_process_inference_runner_accepts_positional_context_arg(tmp_path: Path) -> None:
@@ -148,6 +249,7 @@ def test_process_inference_runner_accepts_positional_context_arg(tmp_path: Path)
 
 def test_cache_normalization_and_context_glossary_separation() -> None:
     assert normalize_source_for_cache("  ＨＴＴＰ　２００  ") == "HTTP 200"
+    assert normalize_source_for_cache("ｶﾞｽ") == "ガス"
     assert normalize_source_for_cache("光合成　\t 実験") == "光合成 実験"
     assert hash_context(()) == ""
     assert hash_context(("　Ａ　",)) == hash_context(("A",))
@@ -226,6 +328,48 @@ def test_caption_delivery_context_window_replay_and_cache_isolation() -> None:
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("history_resend", [1, 2, 50])
+def test_evicted_context_cannot_reuse_a_translation_from_the_start_of_the_lesson(history_resend):
+    async def overload(code, _msg):
+        pytest.fail(code)
+
+    async def scenario():
+        config = AppConfig(history_resend=history_resend)
+        roster = Roster()
+        socket = RecordingSocket()
+        student = await roster.add(socket, "student", "zh")
+        mt = RecordingContextEngine()
+        captions = CaptionDelivery(roster, config, mt, overload)
+        texts = ["１番ははしです。", "えーと、川を渡る橋の話です。", "1番ははしです。"]
+        texts.extend(f"次は{i}番です。" for i in range(2, history_resend + 1))
+        captions.start()
+        try:
+            for i, text in enumerate(texts):
+                utterance = captions.history.append(t_start=i, t_end=i + 1, text_ja=text, asr_ms=10)
+                await captions.publish(utterance, closed_at=0.0)
+                await captions.drain(timeout=5)
+                if i == 0:
+                    captions.set_language(student, "en")
+                    await captions.drain(timeout=5)
+
+            assert captions.history.history_from == 3
+            captions.set_language(student, "zh")
+            await captions.drain(timeout=5)
+            await wait_for(socket, "caption", lang="zh", seq=len(texts))
+            restored = [
+                m for m in socket.sent if m["type"] == "caption" and m["lang"] == "zh"
+            ]
+            assert [m["seq"] for m in restored] == [1, *range(3, len(texts) + 1)]
+            assert restored[1]["text"] == f"[zh|ctx=2] {texts[2]}"
+            for lang in ("en", "zh"):
+                assert (texts[2], lang, (texts[0], "川を渡る橋の話です。")) in mt.calls
+        finally:
+            await captions.stop()
+            await roster.aclose()
+
+    asyncio.run(scenario())
+
+
 def test_caption_delivery_normalized_cache_hit_on_identical_context() -> None:
     async def noop_overload(_code, _msg) -> None:
         pass
@@ -250,6 +394,36 @@ def test_caption_delivery_normalized_cache_hit_on_identical_context() -> None:
             assert delivery.metrics().cache.hits == 1
         finally:
             await delivery.stop()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("context_size", [0, 1])
+def test_translation_cache_keeps_exponents_in_text_and_context(context_size):
+    async def scenario():
+        config = AppConfig(mt=MtConfig(context_utterances=context_size, cache_size=32))
+        roster = Roster()
+        socket = RecordingSocket()
+        await roster.add(socket, "student", "en")
+        mt = RecordingContextEngine()
+        delivery = CaptionDelivery(roster, config, mt, lambda *_: asyncio.sleep(0))
+        delivery.start()
+        texts = ["2³を計算します。", "23を計算します。"]
+        if context_size:
+            texts = [texts[0], "この値です。", texts[1], "この値です。"]
+        try:
+            for i, text in enumerate(texts):
+                u = delivery.history.append(t_start=i, t_end=i + 1, text_ja=text, asr_ms=1)
+                await delivery.publish(u, closed_at=0)
+                await delivery.drain(timeout=3)
+        finally:
+            await delivery.stop()
+            await roster.aclose()
+
+        assert mt.calls == [
+            (text, "en", tuple(texts[max(0, i - context_size):i])) for i, text in enumerate(texts)
+        ]
+        assert [m["text"].split("] ", 1)[1] for m in socket.sent if m["type"] == "caption"] == texts
 
     asyncio.run(scenario())
 

@@ -18,7 +18,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 OPERATIONS = ("feed", "asr_ok", "mt_ok", "asr_fail", "mt_fail")
 WITNESSES = ("distinct", "repeated", "capacity", "asr_timeout", "mt_timeout", "held_drain")
 CALLBACK_ROUNDS = 16
@@ -397,7 +397,7 @@ MUTATIONS = (
      "await self._process_segment(event)",
      "await self._process_segment(event)\n                        if self.asr_calls >= 16:\n                            return"),
     ("lose_mt_wakeup", "eventual_drain", "held_drain", "server/caption_delivery.py",
-     "        self._mt_work.set()\n\n    async def _mt_worker", "\n    async def _mt_worker"),
+     "        self._sync_live_idle()\n        self._mt_work.set()", "        self._sync_live_idle()"),
     ("drop_full_live_job", "caption_delivery", "capacity", "server/caption_delivery.py",
      "            await self._mt_queue.put(job)", "            return"),
     ("drain_before_mt", "drain_completion", "held_drain", "server/pipeline.py",

@@ -120,6 +120,7 @@ class _Generation:
     request: asyncio.Task[_Reply] | None = None
     cleanup: asyncio.Task[None] | None = None
     startup_expired: bool = False
+    explicit_warmup: bool = False
 
 
 class ProcessInferenceRunner:
@@ -204,34 +205,42 @@ class ProcessInferenceRunner:
         except Exception as error:
             if budget.expired():
                 generation.startup_expired = True
-            if self._generation is generation:
-                self._set_repreparing(False)
             self._retire(generation)
             return InferenceFailed(error)
-        except asyncio.CancelledError:
-            if self._generation is generation:
-                self._set_repreparing(False)
-            raise
+
+    async def _join_preparation(self) -> InferenceFailed | None:
+        generation = self._generation
+        if generation is None or not (self._repreparing or generation.explicit_warmup):
+            return None
+        startup = generation.startup
+        if startup is None or startup.done():
+            return None
+        # 起動には独自の期限がある。解放で子の準備が取り消されたらゲート内で次の子を取得する。
+        await asyncio.wait((startup,))
+        if startup.cancelled():
+            return None
+        failure = startup.result()
+        if failure is not None:
+            await finish_cleanup(self._retire(generation))
+        return failure
 
     async def _get_generation(self) -> tuple[_Generation, float | None]:
-        generation = self._generation
+        previous = self._generation
         recovery_started = None
-        if (
-            generation is not None
-            and (
-                generation.cleanup is not None
-                or (generation.startup is not None and generation.startup.done() and not generation.process.is_alive())
-            )
-        ) or self._unloaded:
-            if generation is not None:
-                await asyncio.shield(self._retire(generation))
-                self._generation = None
-            self._unloaded = False
-            recovery_started = asyncio.get_running_loop().time()
+        if previous is not None and (
+            previous.cleanup is not None
+            or (previous.startup is not None and previous.startup.done() and not previous.process.is_alive())
+        ):
+            await asyncio.shield(self._retire(previous))
+            self._generation = None
         if self._closed:
             raise RuntimeError("inference runner stopped")
         if self._generation is None:
-            # Windows は子を生成してから factory を書き込むため、直列化失敗は生成前に検出する。
+            # Windows は子を生成してから factory を書き込む。事前の直列化失敗も再準備に含める。
+            if self._ever_ready or self._unloaded or previous is not None:
+                recovery_started = asyncio.get_running_loop().time()
+            if self._ever_ready:
+                self._set_repreparing(True)
             pickle.dumps(self._factory, protocol=pickle.HIGHEST_PROTOCOL)
             parent, child = socket.socketpair()
             parent.setblocking(False)
@@ -239,14 +248,12 @@ class ProcessInferenceRunner:
                 target=_serve, args=(self._factory, child), name=f"inference-{self._name}", daemon=True,
             )
             generation = self._generation = _Generation(process, parent)
-            if self._ever_ready:
-                self._set_repreparing(True)
+            self._unloaded = False
             try:
                 deadline = asyncio.get_running_loop().time() + self._startup_timeout_s
                 process.start()
                 generation.startup = asyncio.create_task(self._prepare(generation, deadline))
             except BaseException:
-                self._set_repreparing(False)
                 await finish_cleanup(self._retire(generation))
                 raise
             finally:
@@ -285,13 +292,21 @@ class ProcessInferenceRunner:
     ) -> InferenceSucceeded[T] | InferenceTimedOut | InferenceFailed:
         started = monotonic()
         active: _Generation | None = None
-        deadline = asyncio.timeout(timeout)
+        deadline = asyncio.timeout(None)
         try:
             method, args = self._operation(operation)
             async with deadline:
+                if timeout is None or timeout > 0:
+                    failure = await self._join_preparation()
+                    if failure is not None:
+                        return failure
+                if timeout is not None:
+                    deadline.reschedule(asyncio.get_running_loop().time() + timeout)
                 async with self._gate:
                     generation, recovery_started = await self._get_generation()
                     assert generation.startup is not None
+                    if method == "warmup":
+                        generation.explicit_warmup = True
                     expires = deadline.when()
                     remaining = None
                     if recovery_started is not None and expires is not None and expires > recovery_started:
@@ -351,12 +366,10 @@ class ProcessInferenceRunner:
                 if self._generation is generation:
                     self._generation = None
                 self._unloaded = True
-                self._set_repreparing(False)
             return True
 
     async def aclose(self) -> None:
         self._closed = True
-        self._set_repreparing(False)
         if self._close_task is None:
             if self._generation is None:
                 return

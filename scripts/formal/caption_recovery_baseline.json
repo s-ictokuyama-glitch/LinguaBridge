@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
   "scope": {
     "depth": 4,
     "operations": [
@@ -20,12 +20,14 @@
   "counts": {
     "schedules": 1562,
     "admission": 2,
-    "witnesses": 4,
+    "witnesses": 5,
     "violating_scenarios": 0,
+    "resume_schedules": 10368,
     "screens": 1568
   },
   "violations": [],
   "witnesses": {
+    "resume": "PASS",
     "retarget": "PASS",
     "isolation": "PASS",
     "language": "PASS",
@@ -36,6 +38,7 @@
       "mutation": "drop_retarget",
       "baseline_status": "PASS",
       "detected": true,
+      "restored_status": "PASS",
       "counterexample": {
         "property": "replay_recoverable",
         "missing": [
@@ -70,6 +73,7 @@
       "mutation": "broadcast_replay",
       "baseline_status": "PASS",
       "detected": true,
+      "restored_status": "PASS",
       "counterexample": {
         "property": "replay_isolation",
         "expected": [],
@@ -82,7 +86,7 @@
             "lang": "en",
             "delay_ms": 0,
             "untranslated": false,
-            "created_at": "2026-12-24T23:36:30.371013+09:00"
+            "created_at": "2026-12-28T02:45:09.484323+09:00"
           }
         ],
         "trace": [
@@ -99,6 +103,7 @@
       "mutation": "send_old_language",
       "baseline_status": "PASS",
       "detected": true,
+      "restored_status": "PASS",
       "counterexample": {
         "property": "replay_language",
         "expected": "zh",
@@ -111,7 +116,7 @@
             "lang": "en",
             "delay_ms": 0,
             "untranslated": false,
-            "created_at": "2026-12-24T23:36:32.998219+09:00"
+            "created_at": "2026-12-28T02:45:14.088840+09:00"
           }
         ],
         "trace": [
@@ -129,6 +134,7 @@
       "mutation": "duplicate_caption",
       "baseline_status": "PASS",
       "detected": true,
+      "restored_status": "PASS",
       "counterexample": {
         "property": "replay_duplicate",
         "expected": [
@@ -152,6 +158,7 @@
       "mutation": "skip_admission_retry",
       "baseline_status": "PASS",
       "detected": true,
+      "restored_status": "PASS",
       "counterexample": {
         "property": "replay_recoverable",
         "missing": [
@@ -184,6 +191,7 @@
       "mutation": "remove_without_retry_close",
       "baseline_status": "PASS",
       "detected": true,
+      "restored_status": "PASS",
       "counterexample": {
         "property": "replay_recoverable",
         "missing": [
@@ -215,6 +223,7 @@
       "mutation": "leave_cursor_behind",
       "baseline_status": "PASS",
       "detected": true,
+      "restored_status": "PASS",
       "counterexample": {
         "property": "screen_recovery",
         "trace": [
@@ -234,7 +243,7 @@
               "lang": "en",
               "delay_ms": 0,
               "untranslated": false,
-              "created_at": "2026-12-24T23:36:43.376999+09:00"
+              "created_at": "2026-12-28T02:45:34.007248+09:00"
             }
           ],
           "last_seq": 1
@@ -253,11 +262,257 @@
               "lang": "en",
               "delay_ms": 0,
               "untranslated": false,
-              "created_at": "2026-12-24T23:36:43.376999+09:00"
+              "created_at": "2026-12-28T02:45:34.007248+09:00"
             }
           ]
         },
         "occurrences": 1
+      }
+    },
+    {
+      "mutation": "resume_old_language",
+      "baseline_status": "PASS",
+      "detected": true,
+      "restored_status": "PASS",
+      "counterexample": {
+        "property": "language_resume",
+        "watermark": null,
+        "trace": {
+          "language": "en",
+          "resume": {
+            "floor": 1,
+            "cards": [
+              "previous",
+              "missing",
+              "missing"
+            ],
+            "order": [
+              1,
+              2,
+              3
+            ]
+          }
+        },
+        "expected": {
+          "after": 0,
+          "before": [],
+          "translated": [
+            "en1",
+            "en2",
+            "en3"
+          ],
+          "after_reset": []
+        },
+        "actual": {
+          "after": 1,
+          "before": [],
+          "translated": [
+            "en2",
+            "en3"
+          ],
+          "after_reset": []
+        },
+        "occurrences": 1836
+      }
+    },
+    {
+      "mutation": "skip_fallback",
+      "baseline_status": "PASS",
+      "detected": true,
+      "restored_status": "PASS",
+      "counterexample": {
+        "property": "language_resume",
+        "watermark": null,
+        "trace": {
+          "language": "en",
+          "resume": {
+            "floor": 1,
+            "cards": [
+              "translated",
+              "translated",
+              "fallback"
+            ],
+            "order": [
+              1,
+              2,
+              3
+            ]
+          }
+        },
+        "expected": {
+          "after": 2,
+          "before": [
+            "en1",
+            "en2"
+          ],
+          "translated": [
+            "en1",
+            "en2",
+            "en3"
+          ],
+          "after_reset": []
+        },
+        "actual": {
+          "after": 3,
+          "before": [
+            "en1",
+            "en2"
+          ],
+          "translated": [
+            "en1",
+            "en2"
+          ],
+          "after_reset": []
+        },
+        "occurrences": 1836
+      }
+    },
+    {
+      "mutation": "drop_saved_translation",
+      "baseline_status": "PASS",
+      "detected": true,
+      "restored_status": "PASS",
+      "counterexample": {
+        "property": "language_resume",
+        "watermark": null,
+        "trace": {
+          "language": "en",
+          "resume": {
+            "floor": 1,
+            "cards": [
+              "missing",
+              "missing",
+              "retained"
+            ],
+            "order": [
+              1,
+              2,
+              3
+            ]
+          }
+        },
+        "expected": {
+          "after": 0,
+          "before": [
+            "en3"
+          ],
+          "translated": [
+            "en1",
+            "en2",
+            "en3"
+          ],
+          "after_reset": []
+        },
+        "actual": {
+          "after": 0,
+          "before": [],
+          "translated": [
+            "en1",
+            "en2",
+            "en3"
+          ],
+          "after_reset": []
+        },
+        "occurrences": 7296
+      }
+    },
+    {
+      "mutation": "reuse_previous_lesson",
+      "baseline_status": "PASS",
+      "detected": true,
+      "restored_status": "PASS",
+      "counterexample": {
+        "property": "language_resume",
+        "watermark": null,
+        "trace": {
+          "language": "en",
+          "resume": {
+            "floor": 1,
+            "cards": [
+              "missing",
+              "missing",
+              "retained"
+            ],
+            "order": [
+              1,
+              2,
+              3
+            ]
+          }
+        },
+        "expected": {
+          "after": 0,
+          "before": [
+            "en3"
+          ],
+          "translated": [
+            "en1",
+            "en2",
+            "en3"
+          ],
+          "after_reset": []
+        },
+        "actual": {
+          "after": 0,
+          "before": [
+            "en3"
+          ],
+          "translated": [
+            "en1",
+            "en2",
+            "en3"
+          ],
+          "after_reset": [
+            "en3"
+          ]
+        },
+        "occurrences": 7296
+      }
+    },
+    {
+      "mutation": "resume_past_gaps",
+      "baseline_status": "PASS",
+      "detected": true,
+      "restored_status": "PASS",
+      "counterexample": {
+        "property": "language_resume",
+        "watermark": null,
+        "trace": {
+          "language": "en",
+          "resume": {
+            "floor": 1,
+            "cards": [
+              "previous",
+              "missing",
+              "missing"
+            ],
+            "order": [
+              1,
+              2,
+              3
+            ]
+          }
+        },
+        "expected": {
+          "after": 0,
+          "before": [],
+          "translated": [
+            "en1",
+            "en2",
+            "en3"
+          ],
+          "after_reset": []
+        },
+        "actual": {
+          "after": 1,
+          "before": [],
+          "translated": [
+            "en2",
+            "en3"
+          ],
+          "after_reset": []
+        },
+        "occurrences": 3672
       }
     }
   ]

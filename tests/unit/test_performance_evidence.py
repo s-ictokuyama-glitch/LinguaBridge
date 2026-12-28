@@ -628,6 +628,115 @@ def test_complete_manifest_records_arguments_times_and_all_hashes(tmp_path) -> N
     recheck_validation_witness(validated.validation_witness)
 
 
+def test_silero_evidence_tracks_the_bundled_model_without_whisper(tmp_path, monkeypatch):
+    root, audio = make_root(tmp_path)
+    model = root / "server/audio/assets/silero_vad_v6.onnx"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"bundled Silero fixture")
+    monkeypatch.setitem(sys.modules, "faster_whisper", None)
+    packages = evidence.metadata.distributions()
+    onnx = _NamedFixtureDistribution(tmp_path / "site-packages", "onnxruntime")
+    monkeypatch.setattr(evidence.metadata, "distributions", lambda: [*packages, onnx])
+    run = root / "runs" / "fresh-soak"
+    config = prepare_config(root, run)
+    config.write_text(
+        config.read_text(encoding="utf-8").replace("engine: energy", "engine: silero"),
+        encoding="utf-8",
+    )
+
+    manifest = begin_performance_run(
+        run, kind="soak", arguments=soak_args(root, audio), effective_configs=[config],
+        root=root, started_at="2026-09-07T00:30:00+09:00",
+    )
+    report, sealed = seal_run(root, run, manifest)
+    key = model.relative_to(root).as_posix()
+    assert key in sealed["continuous_lock"]["files"]
+    assert sealed["runtime_asset_hashes"][key] == hashlib.sha256(model.read_bytes()).hexdigest()
+    assert "onnxruntime" in sealed["runtime"]["distributions"]
+    assert "faster-whisper" not in sealed["runtime"]["distributions"]
+    validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+    model.write_bytes(b"changed Silero fixture")
+    with pytest.raises(PerformanceEvidenceError, match="資産"):
+        validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+
+@pytest.mark.parametrize("asset", ["hotwords", "glossary"])
+def test_performance_evidence_tracks_configured_vocabulary(tmp_path, asset):
+    root, audio = make_root(tmp_path)
+    run = root / "runs" / "fresh-soak"
+    config = prepare_config(root, run)
+    active = evidence.load_config(config)
+    active.asr.engine = "haas-onnx"
+    model = active.models.resolve(active.asr.haas_onnx.model)
+    model.mkdir()
+    (model / "weights.onnx").write_bytes(b"Haas fixture")
+    terms = root / "terms.txt"
+    terms.write_text("地理\n", encoding="utf-8")
+    if asset == "hotwords":
+        active.asr.haas_onnx.hotwords_file = terms.name
+    else:
+        active.mt.glossary_file = str(terms)
+    config.write_text(active.model_dump_json(), encoding="utf-8")
+
+    manifest = begin_performance_run(
+        run, kind="soak", arguments=soak_args(root, audio) | {"asr": "haas-onnx"},
+        effective_configs=[config], root=root, started_at="2026-09-07T00:30:00+09:00",
+    )
+    report, sealed = seal_run(root, run, manifest)
+    assert terms.name in sealed["continuous_lock"]["files"]
+    assert sealed["runtime_asset_hashes"][terms.name] == hashlib.sha256(terms.read_bytes()).hexdigest()
+    validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+    terms.write_text("理科\n", encoding="utf-8")
+    with pytest.raises(PerformanceEvidenceError, match="資産"):
+        validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+
+@pytest.mark.parametrize("case", ["standard", "missing_dependency", "fallback", "explicit"])
+def test_replay_only_prepares_an_installed_optional_fallback(tmp_path, monkeypatch, case):
+    from scripts import replay_client
+
+    root, audio = make_root(tmp_path)
+    run = root / "runs" / "fresh-soak"
+    args = ["replay_client.py", "--audio", str(audio), "--out-dir", str(run), "--no-config-update"]
+    if case == "explicit":
+        args += ["--engine", "nllb"]
+    if case in ("missing_dependency", "fallback"):
+        base = evidence.load_config(root / "config.yaml")
+        for name in (base.mt.nllb.model_dir, base.mt.nllb.tokenizer_dir):
+            path = base.models.resolve(name)
+            path.mkdir()
+            (path / "fixture").write_bytes(b"optional model")
+    if case == "missing_dependency":
+        monkeypatch.setitem(evidence._MT_DISTRIBUTIONS, "nllb", {"optional-runtime"})
+
+    measured = []
+
+    def measure(engine, args, scratch, config, **kwargs):
+        measured.append(engine)
+        (scratch / "server.log").write_text("started", encoding="utf-8")
+        passed = case != "fallback" or engine == "nllb"
+        return {"engine": engine, "verdict": {"passed": passed, "reasons": []}}
+
+    monkeypatch.setattr(sys, "argv", args)
+    monkeypatch.setattr(replay_client, "ROOT", root)
+    monkeypatch.setattr(replay_client, "_assert_producer_modules_current", lambda: None)
+    monkeypatch.setattr(replay_client, "system_info", lambda: {"date": "2030-01-01"})
+    monkeypatch.setattr(replay_client, "run_engine_test", measure)
+    monkeypatch.setattr(replay_client, "build_report", lambda *_: "report")
+
+    if case == "explicit":
+        with pytest.raises(PerformanceEvidenceError, match="NLLB"):
+            replay_client.main()
+        assert measured == []
+        return
+    assert replay_client.main() == 0
+    assert measured == (["hy-mt2", "nllb"] if case == "fallback" else ["hy-mt2"])
+    report = run / "2030-01-01-acceptance.json"
+    validate_performance_manifest(run, kind="soak", primary_report=report, root=root)
+
+
 def test_validator_rejects_source_or_report_changed_after_run(tmp_path) -> None:
     root, audio = make_root(tmp_path)
     run = root / "runs" / "fresh-soak"

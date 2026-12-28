@@ -28,13 +28,18 @@ from server.pipeline import Pipeline
 from server.roster import Roster
 
 
-SENTENCES = {"A": "水は液体です。", "B": "氷は固体です。", "C": "次は実験です。"}
+SENTENCES = {
+    "A": "水は液体です。", "B": "氷は固体です。", "C": "次は実験です。",
+    "D": "空欄ア、うーん、空欄イ、まあ。", "E": "空欄ア、まあ、空欄イ、うーん。",
+}
 TRANSLATIONS = {
-    "en": {"A": "Water is a liquid.", "B": "Ice is a solid.", "C": "Next is an experiment."},
-    "zh": {"A": "水是液体。", "B": "冰是固体。", "C": "接下来做实验。"},
+    "en": {"A": "Water is a liquid.", "B": "Ice is a solid.", "C": "Next is an experiment.",
+           "D": "Blank A: um, blank B: well.", "E": "Blank A: well, blank B: um."},
+    "zh": {"A": "水是液体。", "B": "冰是固体。", "C": "接下来做实验。",
+           "D": "空格ア填“うーん”，空格イ填“まあ”。", "E": "空格ア填“まあ”，空格イ填“うーん”。"},
 }
 OUTCOMES = ("ok", "error", "empty", "whitespace")
-FOLLOWING = ("AA", "AB", "BA", "BB")
+FOLLOWING = ("AA", "AB", "BA", "BB", "DE", "ED")
 CACHES = ("on", "off")
 SOURCES = tuple(SENTENCES)
 PCM = {key: np.full(1600, 1001 + i, dtype="<i2").tobytes() for i, key in enumerate(SOURCES)}
@@ -83,6 +88,8 @@ class ChatBackend:
             if outcome == "error":
                 raise RuntimeError("injected generation failure")
             text = {"ok": TRANSLATIONS[lang][key], "empty": "", "whitespace": " \t\n "}[outcome]
+            if lang == "zh" and key in ("D", "E"):
+                text = "嗯，嗯。"
         return {"choices": [{"message": {"content": text}}]}
 
 
@@ -203,9 +210,9 @@ def all_cases():
 
 
 def mutation_check():
-    case = Case("ok", "error", "AB", "on")
-    if asyncio.run(check([case]))["status"] != "PASS":
-        raise RuntimeError("mutation control must pass: --case ok error AB on")
+    cases = [Case("ok", "error", words, "on") for words in ("AB", "DE")]
+    if asyncio.run(check(cases))["status"] != "PASS":
+        raise RuntimeError("mutation controls must pass")
     mutations = (
         ("wrong_language", "server/mt/languages.py",
          '"zh": "Simplified Chinese"', '"zh": "English"', ("initial_requests", "first_caption")),
@@ -217,6 +224,7 @@ def mutation_check():
         ("wrong_final_seq", "server/pipeline.py",
          "                seq=utterance.seq,", "                seq=utterance.seq + 1,",
          ("recognized_pcm",)),
+        ("merge_answers", "server/mt/hymt_engine.py", "return answers", "pass", ("after_recovery",)),
     )
     results = {}
     with tempfile.TemporaryDirectory(prefix="hymt-mutations-") as directory:
@@ -229,6 +237,7 @@ def mutation_check():
         for filename in ("lesson_liveness.py", "hymt_translation.py"):
             shutil.copy2(ROOT / "scripts/formal" / filename, scripts)
         for name, relative, before, after, properties in mutations:
+            case = cases[1] if name == "merge_answers" else cases[0]
             target = scratch / relative
             source = target.read_text(encoding="utf-8")
             if source.count(before) != 1:

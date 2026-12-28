@@ -9,7 +9,7 @@
 first caption latency / サーバーのCPU使用率 / `audio_queue_seconds`（ASR滞留の実時間）。
 これらは合否には使わない（基準が無いので「今どうなっているか」の記録）。
 
-    python scripts/replay_client.py                    # 既定エンジンで45分試験→否なら他エンジンで再判定
+    python scripts/replay_client.py                    # 既定エンジンで45分試験。予備があれば不合格時に再判定
     python scripts/replay_client.py --minutes 2        # 短縮（スモーク用）
     python scripts/replay_client.py --audio rec.wav    # 実録音（16kHz mono WAV）をリプレイ
     python scripts/replay_client.py --engine nllb      # エンジン固定
@@ -236,19 +236,22 @@ from scripts.performance_evidence import (  # noqa: E402
     ensure_new_performance_run,
     fresh_python_child_environment,
     isolated_python_module_command,
+    nllb_fallback_available,
     recheck_imported_module_state,
     recheck_performance_run_state,
     require_qualified_producer_bootstrap,
 )
-from server.config import AppConfig, load_config  # noqa: E402
+from server.config import AppConfig, ServerConfig, load_config  # noqa: E402
 from server.ws_protocol import (  # noqa: E402
     AsrFinal,
     Caption,
     ErrorMsg,
+    InferenceStatus,
     Joined,
     JoinRejected,
     ProtocolError,
     ServerMessage,
+    SessionStateMsg,
     Stats,
     TurnPartial,
     parse_server_message,
@@ -352,6 +355,7 @@ class Results:
     measurement_started: asyncio.Event = field(default_factory=asyncio.Event)
     measurement_done: asyncio.Event = field(default_factory=asyncio.Event)
     captions: dict[tuple[int, str], int] = field(default_factory=dict)  # (seq,lang)->delay_ms
+    untranslated_by_lang: Counter[str] = field(default_factory=Counter)  # 生徒の未訳受信件数
     # 遅延ドリフト（#32）用の (配信開始から発話確定までの経過秒, delay_ms)。
     # 受信時刻を使うと、終盤のバックログほど drain 扱いで消えるため確定時刻へ戻す。
     lat_samples: list[tuple[float, int]] = field(default_factory=list)
@@ -384,6 +388,9 @@ class Results:
     injected_at: dict[str, float] = field(default_factory=dict)  # sid -> 注入時刻
     restore_times: list[float] = field(default_factory=list)  # 注入→復帰までの秒数
     stats_samples: list[dict] = field(default_factory=list)  # 先生が受けた stats メッセージ
+    session_ended: bool = False
+    repreparing: bool = False
+    stats_confirm_end: bool = False
     audio_started_at: float | None = None  # 先生が音声送信を始めた時刻（monotonic）
     measurement_seconds: float = 0.0  # 音声送出開始→end送信。drainは含めない
     audio_bytes_planned: int = 0
@@ -478,42 +485,61 @@ class Results:
             "lead_min_s": (round(min(leads), 3) if leads else None),
         }
 
-    def dropped_audio(self) -> DroppedAudio:
-        """試験中に失われた音声（サーバーの通算計数器の最終値）。
+    @property
+    def stats_after_audio(self) -> bool:
+        last_at = self.stats_samples[-1]["at_s"] if self.stats_samples else None
+        return last_at is not None and last_at >= self.measurement_seconds
 
-        stats は2秒ごとに来るので最後のサンプルが通算値になる。
-        1件も stats を受けていないなら「失われていない」ではなく
-        「観測していない」だが、その場合は caption も 0 件で別途落ちる。
-        """
-        if not self.stats_samples:
-            return DroppedAudio()
-        last = self.stats_samples[-1]
+    def dropped_audio(self) -> DroppedAudio:
+        """一度観測した音声破棄は、後の累計値がリセットされても残す。"""
         return DroppedAudio(
-            segments=last["asr_dropped_segments"],
-            seconds=last["asr_dropped_seconds"],
-            frames_rejected=last["audio_frames_rejected"],
+            segments=max((s["asr_dropped_segments"] for s in self.stats_samples), default=0),
+            seconds=max((s["asr_dropped_seconds"] for s in self.stats_samples), default=0.0),
+            frames_rejected=max((s["audio_frames_rejected"] for s in self.stats_samples), default=0),
         )
 
+    def record_student_caption(
+        self, sid: str, msg: Caption, history_head: int, history_seen: set[int],
+    ) -> bool:
+        """生徒が受け取った発話と、遅延を測れるライブ翻訳を分ける。"""
+        if msg.lang != self.student_langs[sid]:
+            self.errors.append(f"生徒 {sid} の字幕言語が不一致 (seq={msg.seq})")
+            return False
+        if msg.seq < 1 or msg.delay_ms < 0 or not msg.text.strip():
+            self.errors.append(f"生徒 {sid} に不正な字幕 (seq={msg.seq})")
+            return False
+        received = self.student_seqs[sid]
+        replayed = msg.seq <= history_head and msg.delay_ms == 0
+        if msg.untranslated or (not replayed and msg.seq not in received):
+            self.record_caption(msg.model_dump())
+        if msg.seq in received and (not replayed or msg.seq in history_seen):
+            self.errors.append(f"生徒 {sid} に字幕を重複配信 (seq={msg.seq})")
+            return False
+        if msg.seq <= history_head:
+            history_seen.add(msg.seq)
+        received.add(msg.seq)
+        return True
+
     def record_caption(self, msg: dict) -> None:
-        if self.first_caption_at is None and msg["delay_ms"] > 0:
-            self.first_caption_at = time.monotonic()  # 復元再送(delay_ms=0)は初回に数えない
+        if msg.get("untranslated"):
+            lang = msg["lang"]
+            self.untranslated_by_lang[lang] += 1
+            if self.untranslated_by_lang[lang] == 1:
+                self.errors.append(f"未訳の字幕を受信 ({lang})")
+            return
         key = (msg["seq"], msg["lang"])
-        # 同一(seq,lang)は5生徒に同じ delay_ms で配信される。加えて再接続復元の
-        # caption は delay_ms=0（歴史的再送、pipeline側で0固定）で届きうる。ライブ配信は
-        # 復元ジョブより優先度が高く必ず先に届くため、setdefault(初回優先)で
-        # ライブの実遅延を採り、後着の復元0で過小評価しない。
-        if key not in self.captions and self.audio_started_at is not None and msg["delay_ms"] > 0:
-            # ドリフトは「初めて見た (seq,lang)」だけで数える。5生徒に同じ caption が
-            # 配られるぶんを混ぜると、生徒数が窓の重みになってしまう。
-            # **復元再送（delay_ms=0）は除く**（`first_caption_at` と同じ理由）。
-            # 0秒を窓に混ぜると最初の窓の中央値が 0 に落ち、相対閾値
-            # （increase > first * 0.5）が常に真になってドリフト判定が壊れる
-            received_elapsed = time.monotonic() - self.audio_started_at
-            # `delay_ms` は発話確定から受信まで。受信が目標時刻後でも、発話が
-            # 観測区間内なら終盤バックログとして最後の窓へ残す。
+        if key in self.captions:
+            return  # 同じ言語の生徒数で遅延分布が偏らないようにする。
+        received_at = time.monotonic()
+        if self.first_caption_at is None:
+            self.first_caption_at = received_at
+        if self.audio_started_at is not None:
+            received_elapsed = received_at - self.audio_started_at
+            # 受信時刻からサーバー側の処理時間を引いて音声の確定時刻を推定し、
+            # 観測区間内なら終盤のバックログとして最後の窓へ残す。
             closed_elapsed = max(0.0, received_elapsed - msg["delay_ms"] / 1000)
             self.lat_samples.append((closed_elapsed, msg["delay_ms"]))
-        self.captions.setdefault(key, msg["delay_ms"])
+        self.captions[key] = msg["delay_ms"]
 
 
 # ---- クライアント ----
@@ -536,20 +562,34 @@ def _record_teacher_message(msg: ServerMessage, results: Results) -> None:
             results.first_partial_at = time.monotonic()
         results.partials.setdefault(msg.turn_id, []).append(msg.ja)
         results.partial_at.setdefault(msg.turn_id, time.monotonic())
+    elif isinstance(msg, SessionStateMsg):
+        results.session_ended = msg.state == "ended"
+        results.stats_confirm_end = False
+    elif isinstance(msg, InferenceStatus):
+        results.repreparing = msg.state == "repreparing"
+        results.stats_confirm_end = False
     elif isinstance(msg, AsrFinal):
+        results.stats_confirm_end = False
+        if msg.seq in results.published_seqs:
+            results.errors.append(f"先生の確定発話番号が重複 (seq={msg.seq})")
         if results.first_final_at is None:
             results.first_final_at = time.monotonic()
         results.finals[msg.turn_id] = msg.ja
         results.published_seqs.add(msg.seq)  # 復元判定の真値（#35）
         results.final_at[msg.turn_id] = time.monotonic()
     elif isinstance(msg, Stats):
+        start = results.audio_started_at
+        results.stats_confirm_end = results.session_ended and not results.repreparing
         results.stats_samples.append(
             {
-                "at_s": round(time.monotonic() - (results.audio_started_at or 0), 1),
+                "at_s": time.monotonic() - start if start is not None else None,
                 "students": msg.students,
                 "langs": msg.langs,
                 "queue_depth": msg.queue_depth,
                 "audio_queue_seconds": msg.audio_queue_seconds,
+                "asr_wait_seconds": msg.asr_wait_seconds,
+                "asr_active_seconds": msg.asr_active_seconds,
+                "live_pending": msg.live_pending,
                 "median_delay_ms": msg.median_delay_ms,
                 "mt_queue_depth": msg.mt_queue_depth,
                 "overloaded": msg.overloaded,
@@ -725,9 +765,41 @@ def continuous_delivery_summary(results: Results) -> dict[str, dict]:
             "exempt_own_history": sorted(exempt),
             "expected": len(expected),
             "missing_seqs": missing,
+            "unexpected_seqs": sorted(received - results.published_seqs),
             "gaps": len(missing),
         }
     return summary
+
+
+def measurement_errors(results: Results, delivery: dict[str, dict]) -> list[str]:
+    """授業全体で音声破棄の観測と各生徒への字幕配信を確認する。"""
+    errors = results.errors.copy()
+    if not results.stats_after_audio:
+        errors.append("音声送信終了後の統計が未着で、音声破棄の累計を確認できない")
+    elif not results.stats_confirm_end:
+        errors.append("授業終了・再準備完了・最後の発話確定を反映した統計が未着")
+    else:
+        last = results.stats_samples[-1]
+        pending = {key: last[key] for key in (
+            "queue_depth", "audio_queue_seconds", "asr_wait_seconds", "asr_active_seconds",
+            "mt_queue_depth", "live_pending",
+        ) if last[key]}
+        if pending:
+            errors.append(f"終了後の最終統計に未完了の認識・翻訳が残った: {pending}")
+    for code in ("audio_dropped", "asr_timeout", "mt_timeout"):
+        if results.notices.get(code):
+            errors.append(f"先生が {code} の通知を受信")
+    published = results.published_seqs
+    if not published:
+        errors.append("先生の確定発話が未着")
+    elif min(published) != 1 or max(published) != len(published):
+        errors.append("先生の確定発話番号に欠番がある")
+    for sid, detail in delivery.items():
+        if detail["gaps"]:
+            errors.append(f"生徒 {sid} に字幕が {detail['gaps']} 件未達")
+        if detail["unexpected_seqs"]:
+            errors.append(f"生徒 {sid} が先生の確定発話にない字幕を受信")
+    return errors
 
 
 async def run_student(port: int, code: str, lang: str, results: Results, sid: str) -> None:
@@ -752,20 +824,23 @@ async def run_student(port: int, code: str, lang: str, results: Results, sid: st
                     "code": code,
                     "lang": lang,
                 }
-                if last_seq:
+                if need_reconnect:
                     join["last_seq"] = last_seq
                 await ws.send(json.dumps(join))
                 backoff = 1.0  # 接続成功でバックオフ回復
+                history_head = 0
+                history_seen: set[int] = set()  # 別接続での復元は許し、同一接続の再送は検出する。
                 async for raw in ws:
                     if results.stop.is_set():
                         return
                     msg = parse_server_message(raw)
                     if isinstance(msg, Caption):
-                        results.record_caption(msg.model_dump())
-                        results.student_seqs[sid].add(msg.seq)
+                        if not results.record_student_caption(sid, msg, history_head, history_seen):
+                            continue
                         last_seq = max(last_seq, msg.seq)
                         _finish_injected_restore(results, sid)
                     elif isinstance(msg, Joined):
+                        history_head = msg.seq_head
                         # TCP接続やjoin送信だけでは復帰成功ではない。サーバーが返した
                         # 復元可能範囲を固定し、その全caption到着までイベントを閉じない。
                         need_reconnect = False
@@ -1134,6 +1209,22 @@ async def _drive(
 # ---- サーバー起動 ----
 
 
+def isolated_replay_config(source: AppConfig, port: int, runtime: Path) -> AppConfig:
+    """HTTP だけで試験し、授業用の証明書・秘密鍵・記録に触れない。"""
+    config = source.model_copy(deep=True)
+    # 証跡が空の証明書ディレクトリだけを監視できるよう、ログや記録と分ける。
+    certs = runtime / "certs"
+    certs.mkdir()
+    config.server = ServerConfig(
+        advertise_ip=source.server.advertise_ip,
+        http_port=port,
+        cert_dir=str(certs),
+        auto_cert=False,
+    )
+    config.recording.out_dir = str(runtime / "sessions")
+    return config
+
+
 def write_config(
     engine: str,
     port: int,
@@ -1152,8 +1243,8 @@ def write_config(
     """
     if base_config is None:
         base_config = load_config(ROOT / "config.yaml")
-    base = base_config.model_dump()
-    base["server"]["http_port"] = port
+    runtime = Path(tempfile.mkdtemp(prefix="replay-", dir=dest))
+    base = isolated_replay_config(base_config, port, runtime).model_dump()
     base["mt"]["engine"] = engine
     if asr_engine:
         base["asr"]["engine"] = asr_engine
@@ -1162,9 +1253,9 @@ def write_config(
         base["partial"]["enabled"] = partial
         suffix += f"-partial{'on' if partial else 'off'}"
     if langs:
-        # 生徒が選べる言語は config の languages が決める。ここを絞らないと
-        # 生徒の join が拒否される（言語コードの検証は join の側にある）
-        base["languages"] = [{"code": c, "label": c} for c in langs]
+        # 既存言語は授業と同じ翻訳指示で測り、追加した言語だけコードから補う。
+        configured = {item["code"]: item for item in base["languages"]}
+        base["languages"] = [configured.get(c, {"code": c, "label": c}) for c in langs]
         suffix += f"-{len(langs)}lang"
     if mt_cache_size is not None:
         # 0 でキャッシュ無効＝**MT負荷の上界**を測る（#32）。ループ合成の音源は
@@ -1177,12 +1268,29 @@ def write_config(
     return cfg
 
 
+def _owns_replay_port(proc: subprocess.Popen, port: int) -> bool:
+    """別の授業の /ready 応答を、試験サーバーの起動成功として扱わない。"""
+    with contextlib.suppress(psutil.NoSuchProcess):
+        for process in proc_tree(psutil.Process(proc.pid)) or ():
+            connections = getattr(process, "net_connections", None) or process.connections
+            if any(
+                conn.status == psutil.CONN_LISTEN
+                and conn.laddr in (("127.0.0.1", port), ("0.0.0.0", port))
+                for conn in connections(kind="tcp4")
+            ):
+                return True
+    return False
+
+
 def wait_ready(port: int, proc: subprocess.Popen, timeout_s: float = 300) -> None:
     deadline = time.monotonic() + timeout_s
     url = f"http://127.0.0.1:{port}/ready"  # readiness（#25 W-2）。/healthz は liveness
     while time.monotonic() < deadline:
         if proc.poll() is not None:
             raise RuntimeError(f"サーバーが起動前に終了しました (exit {proc.returncode})")
+        if not _owns_replay_port(proc, port):
+            time.sleep(1.0)
+            continue
         try:
             with urllib.request.urlopen(url, timeout=3) as res:
                 if res.status == 200:
@@ -1272,7 +1380,7 @@ def run_engine_test(
                     args.students,
                     args.drain_seconds,
                     proc,
-                    getattr(args, "langs", None),
+                    resolved_config.language_codes,
                     getattr(args, "disconnect_every_s", None),
                 )
             )
@@ -1287,7 +1395,8 @@ def run_engine_test(
     ]
     measurement_stats = [
         sample for sample in results.stats_samples
-        if 0 <= float(sample["at_s"]) <= results.measurement_seconds
+        if sample["at_s"] is not None
+        and 0 <= float(sample["at_s"]) <= results.measurement_seconds
     ]
     rss_values = [float(s["rss_mb"]) for s in measurement_resources if s["rss_mb"] is not None]
     thread_values = [
@@ -1311,8 +1420,7 @@ def run_engine_test(
     dropped = results.dropped_audio()
     injection_events = injection_event_summary(results)
     continuous_delivery = continuous_delivery_summary(results)
-    # 切断注入下の復元（#35）。注入していない周では student_seqs は埋まるが
-    # 欠落は出ない（切れていないので当然）＝判定に影響しない
+    errors = measurement_errors(results, continuous_delivery)
     restore = restore_gaps(
         results.student_seqs,
         results.student_langs,
@@ -1348,6 +1456,7 @@ def run_engine_test(
         resources=resources,
         dropped=dropped,
         restore=restore,
+        errors=errors,
     )
     return {
         "engine": engine,
@@ -1363,8 +1472,9 @@ def run_engine_test(
         "effective_config": cfg.resolve().relative_to((ROOT / args.out_dir).resolve()).as_posix(),
         "disconnect_every_s": getattr(args, "disconnect_every_s", None),
         "mt_cache_size": getattr(args, "mt_cache_size", None),
-        "langs": getattr(args, "langs", None) or ["en", "zh"],
+        "langs": resolved_config.language_codes,
         "captions": len(results.captions),
+        "untranslated_by_lang": dict(results.untranslated_by_lang),
         "latency": lat.__dict__ if lat else None,
         "memory": mem.__dict__ if mem else None,
         # 以下は #24 のベースライン用の観測値（合否判定には使わない）
@@ -1440,6 +1550,8 @@ def run_engine_test(
             "stats_first_at_s": stats_coverage["first_at_s"],
             "stats_measurement_last_at_s": stats_coverage["measurement_last_at_s"],
             "stats_last_at_s": stats_coverage["last_at_s"],
+            "stats_after_audio": results.stats_after_audio,
+            "stats_confirm_end": results.stats_confirm_end,
             "stats_max_gap_s": stats_coverage["max_gap_s"],
         },
         "dropped": {**dropped.__dict__, "notices": results.notices},
@@ -1485,7 +1597,7 @@ def run_engine_test(
         "disconnects": results.disconnects,
         "reconnect_failures": results.reconnect_failures,
         "crashes": results.crashes,
-        "errors": results.errors,
+        "errors": errors,
         "ran_seconds": round(results.ran_seconds, 3),
         "total_elapsed_seconds": round(results.ran_seconds, 3),
         "final_stats": results.stats_samples[-1] if results.stats_samples else None,
@@ -1513,31 +1625,35 @@ def build_report(results: list[dict], system: dict) -> str:
             "（0 = 無効）。ループ合成の音源はヒット率が実授業よりはるかに高くなるので、"
             "既定のままでは Hy-MT2 がほとんど動かない状態を測ることになる"
         )
-    add("- 遅延指標は caption の `delay_ms`（発話終了→送出）。ローカル同居クライアントのため受信までの差は無視できる")
+    add("- 遅延は音声確定からサーバーでの字幕送出準備までの `delay_ms`。端末での表示は未計測です。")
     add("")
     add("> **注意**: 授業投入の正式判定は**実機（学校のi5）で45分の実授業録音**を `--audio` に与えて")
     add("> 再実行すること。合成音源（fixtureループ）は速度・安定性の確認用で、認識精度は実地検証#19で見る。")
     add("")
     add("## 受け入れ基準（PRD）")
     add("")
-    add("- N-01: 発話終了→表示 中央値 ≤ 5s / 最大 ≤ 8s")
+    add("- N-01: 発話終了→表示 中央値 ≤ 5s / 最大 ≤ 8s（この試験では `delay_ms` で判定）")
     add("- N-05: サーバー常駐メモリ ≤ 5GB")
     add("- N-08: 試験長を通してクラッシュ・切断復元失敗・メモリ増加傾向なし")
     add("")
     add("## 結果")
     add("")
-    add("| エンジン | 判定 | caption数 | 遅延中央値 | 遅延p95 | 遅延最大 | ピークRSS | メモリ増分 | 切断 | 復元失敗 | クラッシュ |")
-    add("|---------|------|----------|----------|--------|--------|----------|----------|------|---------|----------|")
+    add("| エンジン | 判定 | 翻訳字幕数 | 未訳受信数 | 遅延中央値 | 遅延p95 | 遅延最大 | ピークRSS | メモリ増分 | 切断 | 復元失敗 | クラッシュ |")
+    add("|---------|------|----------|----------|----------|--------|--------|----------|----------|------|---------|----------|")
     for r in results:
         lat = r["latency"]
         mem = r["memory"]
         verdict = "✅ 合格" if r["verdict"]["passed"] else "❌ 不合格"
+        untranslated = r.get("untranslated_by_lang")
         add(
             f"| {r['engine']} | {verdict} | {r['captions']} | "
+            f"{sum(untranslated.values()) if untranslated is not None else '-'} | "
             f"{lat['median_s'] if lat else '-'}s | {lat['p95_s'] if lat else '-'}s | {lat['max_s'] if lat else '-'}s | "
             f"{mem['peak_mb'] if mem else '-'}MB | {('+' + str(mem['increase_mb']) + 'MB') if mem else '-'} | "
             f"{r['disconnects']} | {r['reconnect_failures']} | {r['crashes']} |"
         )
+    add("")
+    add("翻訳字幕数は発話番号と言語ごとに1件、未訳受信数は生徒が受け取った原文の代替表示ごとに1件です。")
     add("")
     add("## 観測値（#24 ベースライン。合否判定には使わない）")
     add("")
@@ -1578,11 +1694,17 @@ def build_report(results: list[dict], system: dict) -> str:
         )
         dropped = r.get("dropped", {})
         notices = dropped.get("notices") or {}
+        loss = (
+            f"容量{dropped.get('segments', 0)}件"
+            f"（{dropped.get('seconds', 0.0):.1f}s）/ 上限超過{dropped.get('frames_rejected', 0)}枚"
+        )
+        if not dropped or r.get("resource_observation", {}).get("stats_after_audio") is False:
+            observed_loss = dropped.get("segments") or dropped.get("frames_rejected")
+            loss = f"{loss}（観測分のみ）" if observed_loss else "不明（統計未着）"
         add(
             f"| {r['engine']} | {drift_cell} | {cell('threads')} | {cell('handles')} | "
             f"{cell('tasks')} | {cell('audio_queue_seconds')} | {cell('mt_queue_depth')} | "
-            f"容量{dropped.get('segments', 0)}件"
-            f"（{dropped.get('seconds', 0.0):.1f}s）/ 上限超過{dropped.get('frames_rejected', 0)}枚 | "
+            f"{loss} | "
             f"{', '.join(f'{k}×{v}' for k, v in notices.items()) if notices else 'なし'} |"
         )
     add("")
@@ -1592,7 +1714,7 @@ def build_report(results: list[dict], system: dict) -> str:
     add("  （`-` は測れなかった指標。0→0 と区別する）")
     add("- ASR滞留・MTキューは **queue growth** の判定。最大値だけでは「一度跳ねた」と")
     add("  「増え続けている」が区別できないので、メモリと同じ前半/後半の中央値で見る")
-    add("- 破棄は2種類で意味が違う。**容量** = `limits.asr_queue_seconds`(30s) 到達で捨てた")
+    add("- 破棄は2種類で意味が違う。**容量** = `limits.asr_queue_seconds` 到達で捨てた")
     add("  Segment（0でなければ授業で字幕が欠けている）。**上限超過** = `limits.max_audio_bytes`")
     add("  を超えたフレーム（不正入力側で、正常なクライアントでは 0）。")
     add("  送信キュー溢れ（遅い生徒）は破棄ではなく切断なので、上の表の「切断」に出る")
@@ -1618,7 +1740,7 @@ def build_report(results: list[dict], system: dict) -> str:
     if any(r.get("restore") and r["restore"]["injected_disconnects"] for r in results):
         add("### 切断注入と差分復元（#35）")
         add("")
-        add("| エンジン | 注入した切断 | 復帰 中央値 / 最大 | 配信seq | 復元されなかった | 履歴外（仕様どおり） | 想定外の切断 | 復元失敗 |")
+        add("| エンジン | 注入した切断 | 復帰 中央値 / 最大 | 配信seq | 復元されなかった | 終了時の履歴外 | 想定外の切断 | 復元失敗 |")
         add("|---------|------------|------------------|--------|----------------|------------------|------------|--------|")
         for r in results:
             restore_summary = r.get("restore")
@@ -1639,8 +1761,7 @@ def build_report(results: list[dict], system: dict) -> str:
         add("  （going away＝端末スリープ相当）で切る。**生徒側の再接続実装は触っていない**")
         add("- 「復元されなかった」= 履歴上限（`history_resend`）の**内側**なのに最後まで")
         add("  届かなかった seq。**0 でなければ再接続の差分復元が効いていない**")
-        add("- 「履歴外」= 履歴上限より古いぶんの欠落。`joined.history_from` が「これより前は")
-        add("  恒久欠落」と伝える契約どおりで、**不合格の材料にしない**")
+        add("- 終了時の履歴外も未達を検査する。本人の切断中に発生し、再参加時に履歴から外れた発話だけを除く。")
         add("- 「想定外の切断」は注入したぶんを**含まない**。含めると注入するほど不合格に近づく")
         add("- 音声送出が終わった時点で注入を止め、drain の間に最後の復元を完了させている")
         add("")
@@ -1658,9 +1779,9 @@ def build_report(results: list[dict], system: dict) -> str:
     add("")
     add("- 生徒人数に対する回数の不変性はスケーリングベンチ（`scripts/scale_bench.py`）で測る")
     add("")
-    add("- 初回字幕 = 配信開始→最初のcaption到達。**最初の発話が終わるまでの待ちを含む**")
+    add("- 初回字幕 = 配信開始→最初の翻訳字幕の到達。**最初の発話が終わるまでの待ちを含む**")
     add(f"- CPU はサーバープロセスツリー合計（1コア=100%、論理{results[0].get('cpu_percent', {}).get('cores', '?') if results[0].get('cpu_percent') else '?'}コア）")
-    add("- ASR滞留 = `audio_queue_seconds`（ASR待ち＋処理中の音声の秒数）。2秒間隔のサンプリング")
+    add("- ASR滞留 = `audio_queue_seconds`（ASR待ち＋処理中の音声の秒数）。サーバーの統計通知から集計")
     add("")
     for r in results:
         if not r["verdict"]["passed"]:
@@ -1691,7 +1812,6 @@ def build_report(results: list[dict], system: dict) -> str:
             add(f"- 既定エンジン {results[0]['engine']} が基準を満たさなかったため {chosen} で再判定し合格")
     else:
         add("- **どのエンジン構成も基準を満たさなかった** → plan.md R-01 に従い構成再検討")
-        add("  （ASRを whisper small のまま beam/圧縮を見直す、より軽量なMTを追加調査、等）")
     add("")
     return "\n".join(lines)
 
@@ -1807,12 +1927,12 @@ def main() -> int:
             "config": {"source": str(config_input), "snapshot": SOAK_CONFIG_INPUT},
         }
     default_engine = base_config.mt.engine
-    if args.engine:
-        engines = [args.engine]
-    else:
-        # 既定→（否なら）もう一方、の順で試す
-        other = "nllb" if default_engine == "hy-mt2" else "hy-mt2"
-        engines = [default_engine, other]
+    engines = [args.engine or default_engine]
+    if not args.engine:
+        if default_engine != "hy-mt2":
+            engines.append("hy-mt2")
+        elif nllb_fallback_available(base_config):
+            engines.append("nllb")
 
     effective_configs = {
         engine: write_config(

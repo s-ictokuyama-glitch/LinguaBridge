@@ -175,7 +175,10 @@ def create_app(
         # liveness: プロセスが生きて応答できるか（#25 W-2）。モデルのロード状況とは
         # 独立で、常に 200 を返す。「生きているが未準備」を区別するために
         # readiness は /ready に分けてある
-        return JSONResponse({"status": "ok", "ready": pipeline.ready, "repreparing": pipeline.repreparing})
+        repreparing = pipeline.repreparing
+        return JSONResponse({
+            "status": "ok", "ready": pipeline.ready and not repreparing, "repreparing": repreparing,
+        })
 
     @app.get("/ready")
     async def ready() -> JSONResponse:
@@ -201,6 +204,7 @@ def create_app(
                                 headers={"Cache-Control": "no-store"})
         info: dict[str, object] = {
             "teacher_url": publication.teacher_url,
+            "student_url": publication.http_url(),
             "tls": publication.tls,
             "languages": [lang.model_dump(exclude={"prompt_name"}) for lang in config.languages],
             "cert_warning": publication.cert_warning,

@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+from http.client import HTTPConnection
 import json
 import os
 import re
@@ -36,6 +37,7 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Iterable, Mapping
@@ -320,6 +322,18 @@ def _relative_path(value: str, field: str) -> PurePosixPath:
     return path
 
 
+def _check_packaged_dictionary(value: str | None, field: str) -> None:
+    if not value:
+        return
+    relative = Path(value)
+    source = ROOT / relative
+    if (not relative.is_relative_to(Path("server")) or ".." in relative.parts
+            or "__pycache__" in relative.parts or relative.suffix.lower() == ".pyc"
+            or not source.resolve().is_relative_to((ROOT / "server").resolve())
+            or not source.is_file()):
+        raise BuildError(f"{field} は server/ 配下の同梱ファイルへの相対パスにしてください: {relative}")
+
+
 def _load_build_config(config_path: Path, override: Path | None) -> AppConfig:
     for path in (config_path, override):
         if path is not None and not path.is_file():
@@ -370,6 +384,13 @@ def _configured_choices(config: AppConfig) -> tuple[EngineChoice, ...]:
     return tuple(choices)
 
 
+def _distribution_values(config: AppConfig) -> dict:
+    values = config.model_dump(mode="json")
+    if "continue_threshold" not in config.vad.model_fields_set:
+        del values["vad"]["continue_threshold"]
+    return values
+
+
 def _inspect_bundle(
     config: AppConfig, *, models_dir: Path | None = None,
     include: tuple[str, ...] = (), exclude: tuple[str, ...] = (),
@@ -401,19 +422,16 @@ def _inspect_bundle(
     for name in exclude:
         if name in required:
             raise BuildError(f"{name} は {', '.join(required[name])} が必要としています。除外できません")
+    if config.asr.engine == "haas-onnx":
+        _check_packaged_dictionary(config.asr.haas_onnx.hotwords_file, "asr.haas_onnx.hotwords_file")
+    if config.mt.engine == "hy-mt2":
+        _check_packaged_dictionary(config.mt.glossary_file, "mt.glossary_file")
     if "reazonspeech" in required and config.asr.engine in ("haas-onnx", "sherpa"):
         if config.asr.engine == "haas-onnx":
             model_path = _relative_path(config.asr.sherpa.model, "asr.sherpa.model")
             if model_path.as_posix() != SPECS_BY_NAME["reazonspeech"].subdir:
                 raise BuildError(f"asr.sherpa.model: 登録モデルと一致しないパスです: {model_path}")
-        if config.asr.sherpa.hotwords_file:
-            relative = Path(config.asr.sherpa.hotwords_file)
-            hotwords = ROOT / relative
-            if (not relative.is_relative_to(Path("server")) or ".." in relative.parts
-                    or not hotwords.resolve().is_relative_to((ROOT / "server").resolve())
-                    or not hotwords.is_file()):
-                raise BuildError("asr.sherpa.hotwords_file は server/ 配下の既存ファイルへの"
-                                 f"相対パスにしてください: {relative}")
+        _check_packaged_dictionary(config.asr.sherpa.hotwords_file, "asr.sherpa.hotwords_file")
     models = []
     missing = []
     for name in sorted(required):
@@ -439,7 +457,7 @@ def _inspect_bundle(
         raise MissingModels(tuple(missing))
     distribution = config.model_copy(deep=True)
     distribution.models.dir = "models/"
-    return BundlePlan(yaml.safe_dump(distribution.model_dump(mode="json"), allow_unicode=True,
+    return BundlePlan(yaml.safe_dump(_distribution_values(distribution), allow_unicode=True,
                                      sort_keys=False), tuple(models))
 
 
@@ -556,7 +574,7 @@ def _interactive_config(config: AppConfig) -> tuple[AppConfig, tuple[str, ...]]:
         status = "（起動設定で同梱必須）" if spec.name in active else ""
         print(f"  {number}. {spec.name}{status} [{spec.license}]{note}")
     numbers = _numbers("番号（例 1,3） [Enter: なし]: ", len(SPECS), multiple=True)
-    return AppConfig.model_validate(selected.model_dump()), tuple(SPECS[n - 1].name for n in numbers)
+    return AppConfig.model_validate(_distribution_values(selected)), tuple(SPECS[n - 1].name for n in numbers)
 
 
 @contextmanager
@@ -984,10 +1002,43 @@ def verify_selected_engines(app: Path, python: Path) -> None:
     print(result.stdout.strip())
 
 
-def _free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+def server_ports() -> tuple[int, int]:
+    with socket.socket() as http, socket.socket() as https:
+        http.bind(("127.0.0.1", 0))
+        https.bind(("127.0.0.1", 0))
+        return http.getsockname()[1], https.getsockname()[1]
+
+
+def owned_server_port(server: subprocess.Popen, url: str) -> int:
+    """仮想環境のランチャーでは、子プロセスが実際に待ち受ける。"""
+    target = urllib.parse.urlsplit(url)
+    port = target.port
+    if target.hostname != "127.0.0.1" or not port:
+        raise ValueError("自己検証専用のループバック URL が必要です")
+    try:
+        root = psutil.Process(server.pid)
+        for process in (root, *root.children(recursive=True)):
+            connections = getattr(process, "net_connections", None) or process.connections
+            if any(
+                conn.status == psutil.CONN_LISTEN
+                and conn.laddr in (("127.0.0.1", port), ("0.0.0.0", port))
+                for conn in connections(kind="tcp4")
+            ) and server.poll() is None:
+                return port
+    except psutil.NoSuchProcess:
+        pass
+    raise ConnectionError(f"自己検証サーバーがポート {port} で待ち受けていません")
+
+
+def probe_server(server: subprocess.Popen, url: str, timeout: float) -> tuple[int, bytes]:
+    port = owned_server_port(server, url)
+    connection = HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        connection.request("GET", urllib.parse.urlsplit(url).path)
+        with connection.getresponse() as response:
+            return response.status, response.read()
+    finally:
+        connection.close()
 
 
 def _advertise_ip() -> str:
@@ -1000,12 +1051,13 @@ def _advertise_ip() -> str:
 
 
 def verify_server_ready(app: Path, python: Path) -> None:
-    http_port, https_port = _free_port(), _free_port()
+    http_port, https_port = server_ports()
     with tempfile.TemporaryDirectory(prefix="linguabridge-selfcheck-") as temp:
         data = Path(temp)
         override = data / "config.yaml"
         override.write_text(
-            f"server: {{ http_port: {http_port}, https_port: {https_port} }}\n"
+            f"server: {{ http_port: {http_port}, https_port: {https_port}, "
+            "cert_dir: certs, cert_file: cert.pem, key_file: key.pem }\n"
             "asr: { engine: fake }\nmt: { engine: fake }\n",
             encoding="utf-8",
         )
@@ -1061,12 +1113,11 @@ def _wait_ready(url: str, server: subprocess.Popen) -> int | str:
         if server.poll() is not None:
             return f"プロセスが終了（終了コード {server.returncode}）"
         try:
-            with urllib.request.urlopen(url, timeout=2) as response:
-                return response.status
-        except urllib.error.HTTPError as exc:
-            status = exc.code  # 503 = モデル起動中
-        except (OSError, urllib.error.URLError):
-            pass
+            status, _ = probe_server(server, url, timeout=2)
+            if status == 200:
+                return status
+        except OSError as exc:
+            status = str(exc)
         time.sleep(0.5)
     return f"{READY_TIMEOUT_S}秒以内に 200 にならず（最後: {status}）"
 

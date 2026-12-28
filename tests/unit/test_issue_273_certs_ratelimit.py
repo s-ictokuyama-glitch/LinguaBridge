@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import socket
+from threading import Lock
+from pathlib import Path
+
+import pytest
 
 from cryptography import x509
 
@@ -12,12 +17,14 @@ from server.certificates import (
     ensure_self_signed_certificate,
     inspect_certificate,
     sanitize_local_hostname,
+    write_certificate_pair,
 )
 from server.config import ServerConfig
 from server.network import InterfaceAddress
 from server.publication import Publication
 from server.rate_limit import JoinRateLimiter
 from tests.certificates import write_pair
+from tests.file_access import file_access, restrict_file
 from tests.net_guard import guard_network
 
 
@@ -80,6 +87,112 @@ def test_ensure_self_signed_certificate_backs_up_and_regenerates_on_ip_change_or
     assert certificate_ready(healed)
     expected_local = f"{sanitize_local_hostname(socket.gethostname())}.local"
     assert expected_local in healed["certificate"]["dns_names"]
+
+
+def test_both_files_must_be_synced_before_changing_the_certificate_pair(tmp_path, monkeypatch):
+    paths = tmp_path / "cert.pem", tmp_path / "key.pem"
+    original = [b"current certificate", b"current key"]
+    for path, value in zip(paths, original):
+        path.write_bytes(value)
+    restrict_file(paths[1])
+    access = [file_access(path) for path in paths]
+    sync = os.fsync
+    lock = Lock()
+    count = 0
+
+    def fail_second_sync(fd):
+        nonlocal count
+        with lock:
+            count += 1
+            if count == 2:
+                raise OSError("同期失敗")
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_second_sync)
+    with pytest.raises(OSError, match="同期失敗"):
+        write_certificate_pair(paths, [b"new certificate", b"new key"])
+
+    assert [path.read_bytes() for path in paths] == original
+    assert [file_access(path) for path in paths] == access
+    assert not list(tmp_path.glob(".cert-*"))
+
+
+@pytest.mark.parametrize("damaged", [1, 2, 3], ids=["certificate", "key", "manifest"])
+def test_auto_renewal_keeps_pair_if_backup_is_incomplete(tmp_path, monkeypatch, damaged):
+    config = ServerConfig(cert_dir=str(tmp_path))
+    write_pair(tmp_path, ip="192.168.50.10")
+    paths = config.cert_path(), config.key_path()
+    original = [path.read_bytes() for path in paths]
+    sync = os.fsync
+    count = 0
+
+    def truncate_on_sync(fd):
+        nonlocal count
+        count += 1
+        if count == damaged:
+            os.ftruncate(fd, 0)
+        sync(fd)
+
+    monkeypatch.setattr(os, "fsync", truncate_on_sync)
+    with pytest.raises(OSError, match="退避"):
+        ensure_self_signed_certificate(config, "192.168.50.20")
+
+    assert [path.read_bytes() for path in paths] == original
+    assert not list((tmp_path / "backups").rglob("manifest.json"))
+
+
+@pytest.mark.parametrize("operation", ["auto", "manual", "restore"])
+@pytest.mark.parametrize("check_backup", [False, True])
+def test_certificate_renewal_preserves_individual_key_access(tmp_path, operation, check_backup):
+    from scripts.make_cert import replace_pair
+
+    config = ServerConfig(cert_dir=str(tmp_path))
+    ensure_self_signed_certificate(config, "192.168.50.10")
+    key = config.key_path()
+    restrict_file(key)
+    access = file_access(key)
+    old = key.read_bytes()
+    if operation == "manual":
+        replace_pair(config.cert_path(), key, ip="192.168.50.20", restore=None)
+        backup, = (tmp_path / "backups").iterdir()
+    else:
+        updated = ensure_self_signed_certificate(config, "192.168.50.20")
+        backup = Path(updated["backup_path"])
+    assert (backup / "key.pem").read_bytes() == old
+    assert key.read_bytes() != old
+    assert certificate_ready(inspect_certificate(config, "192.168.50.20"))
+    if operation == "restore":
+        key.unlink()
+        replace_pair(config.cert_path(), key, ip="192.168.50.10", restore=backup)
+        assert key.read_bytes() == old
+        assert certificate_ready(inspect_certificate(config, "192.168.50.10"))
+    assert file_access(backup / "key.pem" if check_backup else key) == access
+
+
+def test_renewal_key_install_failure_keeps_previous_pair_and_access(tmp_path, monkeypatch):
+    import os
+
+    config = ServerConfig(cert_dir=str(tmp_path))
+    ensure_self_signed_certificate(config, "192.168.50.10")
+    paths = config.cert_path(), config.key_path()
+    restrict_file(config.key_path())
+    original = [(p.read_bytes(), file_access(p)) for p in paths]
+    replace = os.replace
+    failed = False
+
+    def deny_once(source, target):
+        nonlocal failed
+        if target == config.key_path() and not failed:
+            failed = True
+            raise PermissionError("key unavailable")
+        return replace(source, target)
+
+    monkeypatch.setattr(os, "replace", deny_once)
+    with pytest.raises(PermissionError, match="key unavailable"):
+        ensure_self_signed_certificate(config, "192.168.50.20")
+    assert failed
+    assert [(p.read_bytes(), file_access(p)) for p in paths] == original
+    assert not list(tmp_path.rglob(".cert-*"))
 
 
 def test_inspect_certificate_flags_expiring_soon_and_builds_warning(tmp_path):

@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 
 
 @dataclass(frozen=True)
@@ -55,6 +55,7 @@ CHECKS: tuple[FormalCheck, ...] = (
         script="scripts/formal/asr_overload_recovery.py",
         targets=(
             "scripts/formal/asr_overload_real.py",
+            "scripts/formal/isolated_publication.py",
             "config.yaml",
             "server",
             "scripts/formal/lesson_liveness.py",
@@ -67,6 +68,7 @@ CHECKS: tuple[FormalCheck, ...] = (
         name="caption-recovery",
         script="scripts/formal/caption_recovery.py",
         targets=(
+            "server/ws_protocol.py",
             "server/caption_delivery.py",
             "server/pipeline.py",
             "server/lesson.py",
@@ -92,6 +94,7 @@ CHECKS: tuple[FormalCheck, ...] = (
             "scripts/formal/lesson_liveness.py",
             "scripts/formal/lesson_audio_boundary_real.py",
             "scripts/formal/classroom_language_mutations.py",
+            "scripts/formal/isolated_publication.py",
             "scripts/make_fixture_audio.ps1",
         ),
     ),
@@ -218,6 +221,7 @@ CHECKS: tuple[FormalCheck, ...] = (
             "server/ws_protocol.py",
             "scripts/formal/lesson_liveness_real.py",
             "scripts/formal/lesson_liveness_view.py",
+            "scripts/formal/isolated_publication.py",
             "config.yaml",
             "web/index.html",
             "web/student.js",
@@ -231,6 +235,9 @@ CHECKS: tuple[FormalCheck, ...] = (
         targets=(
             "server/lesson.py",
             "server/pipeline.py",
+            "server/roster.py",
+            "server/delivery.py",
+            "server/mt/fake_engine.py",
             "server/recorder.py",
             "server/recording_files.py",
             "server/recording_windows.py",
@@ -281,6 +288,9 @@ CHECKS: tuple[FormalCheck, ...] = (
         script="scripts/formal/school_access.py",
         targets=(
             "scripts/formal/school_access_mutations.py",
+            "scripts/formal/isolated_publication.py",
+            "scripts/make_cert.py",
+            "server/recording_windows.py",
             "server/config.py",
             "server/network.py",
             "server/publication.py",
@@ -393,6 +403,7 @@ CHECKS: tuple[FormalCheck, ...] = (
         name="teacher-page-rejoin",
         script="scripts/formal/teacher_page_rejoin.py",
         targets=("config.yaml", "web", "server", "tests/integration/test_serving.py",
+                 "scripts/formal/isolated_publication.py",
                  "scripts/formal/teacher_rejoin_media.js", "scripts/formal/lesson_audio_boundary_real.py"),
         requirements="scripts/formal/teacher_page_rejoin_requirements.txt",
     ),
@@ -401,6 +412,7 @@ CHECKS: tuple[FormalCheck, ...] = (
         script="scripts/formal/teacher_recording_retry.py",
         targets=(
             "scripts/formal/teacher_recording_retry.cjs",
+            "server/caption_delivery.py",
             "web/teacher.js",
             "server/connection.py",
             "server/lesson.py",

@@ -69,7 +69,9 @@ def test_serve_without_certificate_is_http_only_and_opens_local_teacher_url(tmp_
                                  mt_engine=FakeTranslationEngine(["en", "zh"]))
     opened = []
 
-    async def open_page(pipeline, url):
+    async def open_page(pipeline, url, *, timeout_s):
+        assert pipeline is app.state.pipeline
+        assert timeout_s == config.limits.inference_startup_timeout_s
         opened.append(url)
 
     @asynccontextmanager
@@ -146,7 +148,13 @@ def _run_startup_banner(
 
     assert serve_calls == [(app, False)]
     assert len(banners_before_serve) == 1
-    assert capsys.readouterr().out == ""
+    assert "サーバーを停止しました" not in banners_before_serve[0]
+    assert capsys.readouterr().out.splitlines() == [
+        "",
+        "Live Translation サーバーを停止しました。",
+        f"  授業記録フォルダ : {config.recording.resolved_out_dir}",
+        "  再起動           : start.bat をダブルクリックしてください。",
+    ]
     return banners_before_serve[0]
 
 

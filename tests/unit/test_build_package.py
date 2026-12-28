@@ -248,6 +248,41 @@ def test_default_hotwords_ship_with_the_code(tmp_path):
     assert (tmp_path / "app" / hotwords).is_file()
 
 
+@pytest.mark.parametrize("field", ["asr.haas_onnx.hotwords_file", "mt.glossary_file"])
+@pytest.mark.parametrize("source", ["external", "missing", "traversal"])
+def test_enabled_dictionary_must_ship_with_code(tmp_path, field, source):
+    populate(tmp_path)
+    external = tmp_path / "outside.txt"
+    external.write_text("地形図\n", encoding="utf-8")
+    path = {
+        "external": str(external),
+        "missing": "server/asr/hotwords/not-present.txt",
+        "traversal": "server/../config.yaml",
+    }[source]
+    override = tmp_path / "override.yaml"
+    section = {"asr": {"haas_onnx": {"hotwords_file": path}}} if field.startswith("asr.") else {
+        "mt": {"glossary_file": path}
+    }
+    override.write_text(yaml.safe_dump(section), encoding="utf-8")
+    with pytest.raises(BuildError, match=field):
+        plan(tmp_path, override=override)
+
+
+def test_active_haas_and_mt_dictionaries_are_available_in_the_extracted_app(tmp_path):
+    populate(tmp_path)
+    path = "server/asr/hotwords/geography.txt"
+    override = tmp_path / "override.yaml"
+    override.write_text(yaml.safe_dump({
+        "asr": {"haas_onnx": {"hotwords_file": path}}, "mt": {"glossary_file": path},
+    }), encoding="utf-8")
+    config = yaml.safe_load(plan(tmp_path, override=override).config_yaml)
+    app = tmp_path / "app"
+    copy_code(app, tmp_path)
+    for value in (config["asr"]["haas_onnx"]["hotwords_file"], config["mt"]["glossary_file"]):
+        assert (app / value).resolve().is_relative_to(app)
+        assert (app / value).read_bytes() == (ROOT / path).read_bytes()
+
+
 def test_include_nllb_adds_tokenizer(tmp_path):
     populate(tmp_path)
     selected = plan(tmp_path, include=("nllb",))
@@ -318,6 +353,45 @@ def test_nllb_active_selects_dependencies(tmp_path):
     override.write_text("mt: {engine: nllb}\n", encoding="utf-8")
     selected = plan(tmp_path, override=override)
     assert {m.spec.name for m in selected.models} == {HAAS_PACKAGE_NAME, "nllb", "nllb-tokenizer"}
+
+
+@pytest.mark.parametrize(("settings", "skip", "valid"), [
+    ({}, None, True),
+    ({"asr": {"engine": "sherpa"}, "mt": {"engine": "nllb"}}, "haas-ja-onecompression", True),
+    ({"asr": {"engine": "faster-whisper"}}, "haas-ja-onecompression", True),
+    ({"asr": {"engine": "fake"}}, None, False),
+    ({"mt": {"engine": "fake"}}, None, False),
+    ({"vad": {"engine": "energy"}}, None, False),
+    ({"models": {"dir": "../outside"}}, None, False),
+    ({"mt": {"hy_mt2": {"gguf_path": "../outside/model.gguf"}}}, None, False),
+    ({}, "haas-ja-onecompression", False),
+    ({"mt": {"engine": "nllb"}}, "nllb-tokenizer", False),
+])
+def test_distribution_smoke_requires_selected_bundled_models(tmp_path, monkeypatch, settings, skip, valid):
+    from scripts import qa_package_smoke as smoke
+
+    app = tmp_path / "app"
+    for relative in ("python/python.exe", "server/main.py"):
+        target = app / relative
+        target.parent.mkdir(parents=True)
+        target.touch()
+    config = {"models": {"dir": "models/"}, **settings}
+    (app / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    models = app / config["models"]["dir"]
+    populate(models, skip=skip)
+    (models / "faster-whisper-small" / "config.json").write_text("{}", encoding="utf-8")
+
+    class ServerStarted(Exception):
+        pass
+
+    def launch(*args, **kwargs):
+        raise ServerStarted("配布物のサーバーを起動")
+
+    monkeypatch.setattr(smoke, "_advertise_ip", lambda: "127.0.0.1")
+    monkeypatch.setattr(smoke.subprocess, "Popen", launch)
+    with pytest.raises(ServerStarted if valid else BuildError):
+        smoke.run_smoke(package_dir=tmp_path, stage_current=False, models_dir=None,
+                        wav_path=tmp_path / "test.wav", expected_utterances=1)
 
 
 @pytest.mark.parametrize("text", [

@@ -208,6 +208,7 @@ from scripts.replay_client import (  # noqa: E402
     _terminate_tree,
     build_stream,
     continuous_delivery_summary,
+    measurement_errors,
     fetch_codes,
     system_info,
     wait_ready,
@@ -364,7 +365,7 @@ def summarize(
         "reconnect_failures": results.reconnect_failures,
         "crashes": results.crashes,
         "notices": dict(results.notices),
-        "errors": results.errors[:10],
+        "errors": measurement_errors(results, continuous_delivery)[:10],
         "counter_snapshot_at_s": last.get("at_s"),
         "counter_snapshot": (
             {

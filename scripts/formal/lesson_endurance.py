@@ -20,7 +20,7 @@ import time
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 sys.path.insert(0, str(Path(__file__).parent))
 from lesson_liveness import ControlledExecutor, Recognition, Scenario, Translation, Violation, callbacks, japanese
 
@@ -420,7 +420,7 @@ MUTATIONS = (
      "await self._process_segment(event)",
      "await self._process_segment(event)\n                        if self.asr_calls >= 300:\n                            return"),
     ("lose_mt_wakeup", "caption_deadline", "server/caption_delivery.py",
-     "        self._mt_work.set()\n\n    async def _mt_worker", "\n    async def _mt_worker"),
+     "        self._sync_live_idle()\n        self._mt_work.set()", "        self._sync_live_idle()"),
     ("unbounded_translation_cache", "retained_state_bound", "server/mt/cache.py",
      "            while len(self._entries) > self._maxsize:", "            while False:"),
     ("wrong_caption", "caption_delivery", "server/caption_delivery.py",

@@ -178,6 +178,8 @@ class VadConfig(BaseModel):
             and self.threshold >= 0.35
         ):
             self.continue_threshold = 0.35
+            # 配布設定に書き出すとき、現地の開始しきい値に従う既定値と明示値を区別する。
+            self.model_fields_set.discard("continue_threshold")
         if self.continue_threshold is None:
             return self
         if self.engine == "silero" and self.continue_threshold > 1.0:
@@ -480,9 +482,12 @@ class AppConfig(BaseModel):
     def _languages_not_empty(cls, v: list[Language]) -> list[Language]:
         if not v:
             raise ValueError("languages must not be empty")
-        codes = [lang.code for lang in v]
+        # Windowsの記録先では大小文字が異なるだけのファイル名も衝突する。
+        codes = [lang.code.casefold() for lang in v]
+        if "ja" in codes:
+            raise ValueError("ja は日本語原文の保存用に予約された言語コードです")
         if len(codes) != len(set(codes)):
-            raise ValueError("language codes must be unique")
+            raise ValueError("language codes must be unique (case-insensitive)")
         return v
 
     @property

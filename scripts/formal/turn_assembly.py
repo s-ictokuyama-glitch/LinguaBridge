@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 PARTS = {
     "normal": ("教科書", None, .5),
     "weak": ("この部分がですね。", None, .5),
@@ -80,16 +80,22 @@ def early_sentence(case):
     assembler = TurnAssembler(SurfaceBoundaryClassifier(), strategy="morph", early_turn_s=12.0)
     duration = EARLY_CASES[case]
     prefix, remainder = "光合成は葉緑体で行われます。", "次の図を見て"
-    first = assembler.add_segment(TurnPart(prefix + remainder, 0, duration, 300, 20, duration))
+    wait_ms = 500
+    first = assembler.add_segment(TurnPart(prefix + remainder, 0, duration, 300, 20, duration,
+                                          vad_wait_ms=wait_ms))
     require("early_threshold", [case], duration >= 12, first is not None)
     if first is None:
         first = assembler.flush()
         require("conservation", [case], prefix + remainder, first.text if first else None)
+        require("early_wait", [case], wait_ms, first.vad_wait_ms)
         return
     require("early_prefix", [case], (1, "early_sentence", prefix, 2),
             (first.turn_id, first.reason, first.text, assembler.current_turn_id))
     last = assembler.flush()
     require("early_remainder", [case], (2, remainder), (last.turn_id, last.text) if last else None)
+    remainder_ms = round(duration * 1000 * len(remainder) / len(prefix + remainder))
+    require("early_wait", [case], (wait_ms + remainder_ms, wait_ms),
+            (first.vad_wait_ms, last.vad_wait_ms))
     require("metadata", [case], (300, duration, first.t_end, duration),
             (first.asr_ms + last.asr_ms, first.audio_s + last.audio_s, last.t_start, last.t_end))
     require("conservation", [case], None, assembler.flush())
@@ -225,6 +231,8 @@ def mutation_check():
          "if part.forced:", "if False:"),
         ("lose_remainder", "early_remainder", "default", "at_early",
          "text=remainder,", 'text="",'),
+        ("omit_remainder_wait", "early_wait", "default", "at_early",
+         " + round((last.t_end - split_t) * 1000)", ""),
         ("drop_part", "conservation", "default", "normal,normal,flush",
          "self._pending.add(part)",
          "if self._pending.empty:\n            self._pending.add(part)"),

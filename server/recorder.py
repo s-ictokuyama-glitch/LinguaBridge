@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -74,9 +75,9 @@ class SessionRecorder:
         self._utterances: list[Utterance] = []
         self._recorded_seqs: set[int] = set()
         self._written = False
-        self._has_provisional = False
         self._session_dir: Path | None = None
         self._files = RecordingFiles()
+        self._pending_lines: deque[bytes] = deque()
         self._lock = threading.Lock()
         self._io_lock = threading.Lock()
 
@@ -128,21 +129,26 @@ class SessionRecorder:
                     session_dir = self._out_dir / f"{name}_{suffix}"
                     suffix += 1
                 else:
+                    self._files.bind(session_dir)
                     self._session_dir = session_dir
                     break
+        else:
+            self._files.recover(self._session_dir)
         return self._session_dir
 
     def _append_entry(self, entry: dict[str, Any]) -> Path | None:
         with self._io_lock:
             with self._lock:
                 first_created_at = self._utterances[0].created_at if self._utterances else None
-            if self._written or self._has_provisional or first_created_at is None:
+            if self._written or first_created_at is None:
                 return None
+            # 保存先の準備や追記に失敗した行は、次の追記時に古い順で書き直す。
+            self._pending_lines.append(json.dumps(entry, ensure_ascii=False).encode("utf-8"))
             session_dir = self._ensure_session_dir(first_created_at)
             jsonl_path = session_dir / "transcript.jsonl"
-            with jsonl_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-                f.flush()
+            while self._pending_lines:
+                self._files.append_line(jsonl_path, self._pending_lines[0])
+                self._pending_lines.popleft()
             return jsonl_path
 
     def append_utterance(
@@ -173,7 +179,7 @@ class SessionRecorder:
     ) -> list[dict[str, Any]]:
         by_seq: dict[int, dict[str, Any]] = {}
         jsonl_path = session_dir / "transcript.jsonl"
-        if jsonl_path.is_file():
+        if self._files.has_file(jsonl_path):
             try:
                 for entry in load_jsonl_entries(jsonl_path):
                     by_seq[entry["seq"]] = entry
@@ -182,9 +188,17 @@ class SessionRecorder:
                     "追記済み JSONL の読み込みに失敗したためメモリ上の発話から生成します: %s",
                     jsonl_path,
                 )
+        for line in self._pending_lines:
+            entry = json.loads(line)
+            by_seq[entry["seq"]] = _merge_entry(by_seq.get(entry["seq"]), entry)
         for utt in utterances:
             by_seq[utt.seq] = _merge_entry(by_seq.get(utt.seq), self._entry(utt))
         return [by_seq[seq] for seq in sorted(by_seq)]
+
+    def seal(self) -> None:
+        """最後の書き出し中に追記がなかったことを確認したら、以後の変更を止める。"""
+        with self._lock:
+            self._written = True
 
     def write(self, *, final: bool = True) -> Path | None:
         """蓄積した発話を書き出す。空なら None（何も書かない）。
@@ -201,9 +215,7 @@ class SessionRecorder:
             utterances = list(self._utterances)
         if self._written or not utterances:
             return None
-        self._ensure_session_dir(utterances[0].created_at)
-        session_dir = self._session_dir
-        assert session_dir is not None
+        session_dir = self._ensure_session_dir(utterances[0].created_at)
 
         entries = self._compact_entries(session_dir, utterances)
         present = {lang for entry in entries for lang in entry["translations"]}
@@ -233,9 +245,9 @@ class SessionRecorder:
                         else None
                     ),
                 )
-        self._written = final
-        if not final:
-            self._has_provisional = True
+        self._pending_lines.clear()
+        if final:
+            self.seal()
         return session_dir
 
     def _write_markdown(self, path: Path, title: str, entries: list[dict[str, Any]], getter) -> None:

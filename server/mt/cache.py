@@ -22,11 +22,13 @@ from collections import OrderedDict
 from dataclasses import dataclass
 
 _WS_RE = re.compile(r"\s+")
+_WIDTH_RE = re.compile(r"[\u3000\uff01-\uffef]+")
 
 
 def normalize_source_for_cache(text: str) -> str:
     """キャッシュ照合用に全角/半角幅と連続空白を正規化する。"""
-    normalized = unicodedata.normalize("NFKC", text)
+    # 文全体にNFKCをかけると「2³」と「23」も同じ数になる。
+    normalized = _WIDTH_RE.sub(lambda m: unicodedata.normalize("NFKC", m[0]), text)
     return _WS_RE.sub(" ", normalized).strip()
 
 

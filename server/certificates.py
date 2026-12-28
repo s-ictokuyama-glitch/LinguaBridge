@@ -9,8 +9,9 @@ import os
 import re
 import socket
 import ssl
-import tempfile
+import sys
 import uuid
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -144,7 +145,7 @@ def certificate_warning(
     return None
 
 
-def _read_existing_pair(paths: tuple[Path, Path]) -> list[bytes | None]:
+def read_certificate_pair(paths: tuple[Path, Path]) -> list[bytes | None]:
     values: list[bytes | None] = []
     for path in paths:
         try:
@@ -154,43 +155,84 @@ def _read_existing_pair(paths: tuple[Path, Path]) -> list[bytes | None]:
     return values
 
 
-def _backup_existing_pair(paths: tuple[Path, Path], values: list[bytes | None]) -> Path | None:
-    if all(value is None for value in values):
-        return None
+def backup_certificate_pair(paths: tuple[Path, Path], values: list[bytes | None]) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     backup = paths[0].parent / "backups" / f"{stamp}-{uuid.uuid4().hex[:8]}"
     backup.mkdir(parents=True, mode=0o700)
     entries = []
-    for name, path, value in zip(("cert.pem", "key.pem"), paths, values):
-        if value is not None:
-            target = backup / name
-            target.write_bytes(value)
-            target.chmod(0o600)
-        entries.append({
-            "target": str(path.resolve()),
-            "sha256": hashlib.sha256(value).hexdigest() if value is not None else None,
-        })
-    (backup / "manifest.json").write_text(json.dumps(entries), encoding="utf-8")
+    with ExitStack() as cleanup:
+        for name, path, value in zip(("cert.pem", "key.pem"), paths, values):
+            if value is not None:
+                _write_new_file(backup / name, value, path, cleanup, verify=True)
+            entries.append({
+                "target": str(path.resolve()),
+                "sha256": hashlib.sha256(value).hexdigest() if value is not None else None,
+            })
+        # 一組を同期して内容を照合した後に、復元に必要な目録を確定する。
+        manifest = json.dumps(entries)
+        record = backup / "manifest.json"
+        with record.open("x+", encoding="utf-8") as stream:
+            cleanup.callback(record.unlink, missing_ok=True)
+            stream.write(manifest)
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.seek(0)
+            if stream.read() != manifest:
+                raise OSError("証明書と鍵の退避記録を確認できません")
+        cleanup.pop_all()
     return backup
 
 
-def _atomic_write_pair(paths: tuple[Path, Path], values: list[bytes | None]) -> None:
-    for path, value in zip(paths, values):
-        if value is None:
-            path.unlink(missing_ok=True)
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, filename = tempfile.mkstemp(prefix=".cert-", dir=path.parent)
-        temporary = Path(filename)
-        try:
-            with os.fdopen(descriptor, "wb") as stream:
-                stream.write(value)
-                stream.flush()
-                os.fsync(stream.fileno())
-            temporary.chmod(0o600)
-            os.replace(temporary, path)
-        finally:
-            temporary.unlink(missing_ok=True)
+def write_certificate_pair(
+    paths: tuple[Path, Path],
+    values: list[bytes | None],
+    *,
+    sources: tuple[Path, Path] | None = None,
+) -> None:
+    """更新時は現用ファイル、退避時や消えた鍵の復元時はコピー元の権限で作成する。"""
+    with ExitStack() as cleanup:
+        staged: list[Path | None] = []
+        for path, value, source in zip(paths, values, sources or paths):
+            if value is None:
+                staged.append(None)
+                continue
+            if not path.parent.is_dir():
+                path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.parent / f".cert-{uuid.uuid4().hex}"
+            _write_new_file(temporary, value, path if path.exists() else source, cleanup)
+            staged.append(temporary)
+        for path, replacement in zip(paths, staged):
+            if replacement is None:
+                path.unlink(missing_ok=True)
+            else:
+                os.replace(replacement, path)
+        cleanup.pop_all()
+
+
+def _write_new_file(
+    destination: Path, value: bytes, source: Path, cleanup: ExitStack, *, verify: bool = False,
+) -> None:
+    def created(stage: Path) -> None:
+        cleanup.callback(stage.unlink, missing_ok=True)
+
+    protected = False
+    if sys.platform == "win32":
+        from server.recording_windows import create_protected, supports_file_permissions
+
+        if source.exists() and supports_file_permissions(source):
+            create_protected(source, destination, created)
+            protected = True
+    if not protected:
+        destination.touch(mode=0o600, exist_ok=False)
+        created(destination)
+    with destination.open("r+b" if verify else "wb") as stream:
+        stream.write(value)
+        stream.flush()
+        os.fsync(stream.fileno())
+        if verify:
+            stream.seek(0)
+            if stream.read() != value:
+                raise OSError("退避した証明書と鍵の組が元の内容と一致しません")
 
 
 def ensure_self_signed_certificate(
@@ -240,15 +282,15 @@ def ensure_self_signed_certificate(
     )
 
     paths = (cert_path, key_path)
-    original = _read_existing_pair(paths)
-    backup = _backup_existing_pair(paths, original)
+    original = read_certificate_pair(paths)
+    backup = backup_certificate_pair(paths, original) if any(v is not None for v in original) else None
     try:
-        _atomic_write_pair(paths, [cert_bytes, key_bytes])
+        write_certificate_pair(paths, [cert_bytes, key_bytes])
     except BaseException:
         try:
-            _atomic_write_pair(paths, original)
-        except OSError:
-            pass
+            write_certificate_pair(paths, original)
+        except OSError as exc:
+            raise OSError(f"証明書と鍵を元に戻せません。退避先を確認してください: {backup}") from exc
         raise
 
     updated = inspect_certificate(config, ip, warn_days=warn_days)

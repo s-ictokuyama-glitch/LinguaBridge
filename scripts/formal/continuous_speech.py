@@ -17,7 +17,7 @@ import tempfile
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 sys.path.insert(0, str(Path(__file__).parent))
 from lesson_endurance import Clock, TimedExecutor, clock_scope
 from lesson_liveness import ControlledExecutor, Scenario, Socket, Translation, Violation, callbacks
@@ -292,9 +292,9 @@ MUTATIONS = (
     ("duplicate_carry", "segment_bound", "witness", "server/audio/vad.py", "carried = self._frames[keep:]", "carried = self._frames[keep - 1:]"),
     ("late_split", "segment_bound", "witness", "server/audio/vad.py", "self._offset - self._utt_start_sample < self._max_samples", "self._offset - self._utt_start_sample < self._max_samples * 2"),
     ("lose_turn_limit", "turn_progress", "witness", "server/turn/assembler.py", "if part.forced:", "if False:"),
-    ("drop_translation", "bilingual_delivery", "witness", "server/caption_delivery.py", "        for lang, ids in self._schedule_languages(recipients):", "        for lang, ids in []:"),
+    ("drop_translation", "bilingual_delivery", "witness", "server/caption_delivery.py", "        for lang in self._schedule_languages(live.pending):", "        for lang in []:"),
     ("skip_mt_drain", "drain_completion", "witness", "server/pipeline.py", "        await self.captions.drain(timeout)", "        pass"),
-    ("stop_streaming_translation", "sustained_progress", "sustained", "server/caption_delivery.py", "        for lang, ids in self._schedule_languages(recipients):", "        for lang, ids in []:"),
+    ("stop_streaming_translation", "sustained_progress", "sustained", "server/caption_delivery.py", "        for lang in self._schedule_languages(live.pending):", "        for lang in []:"),
     ("retain_turn_parts", "retained_state_bound", "sustained", "server/turn/assembler.py", "if part.forced:", "if False:"),
     ("reject_long_audio", "audio_admission", "sustained", "server/asr_backlog.py", "        total_samples = self._waiting_samples + self._active_samples", "        if samples:\n            self.dropped_segments += 1\n            return Dropped\n        total_samples = self._waiting_samples + self._active_samples"),
 )

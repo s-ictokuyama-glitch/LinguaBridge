@@ -15,7 +15,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_COMMIT = "5cb0687de6eb0a9641beed2e7a16e6f486628bdb"
+SYNC_COMMIT = "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8"
 CAPTURE = Path(__file__).with_suffix(".cjs")
 
 
@@ -146,9 +146,16 @@ MUTATIONS = (
     ("suspended_context_never_resumed", "resume_suspended", "capture_liveness", "web/teacher.js",
      "await audioCtx.resume();", "void 0;"),
     ("ended_track_never_reacquired", "resume_ended", "capture_liveness", "web/teacher.js",
-     'request = requestMic("recover", storageGet(STORAGE_MIC_DEVICE) || "");', 'request = null;'),
+     'request = requestMic("recover", micDeviceId);', 'request = null;'),
     ("audio_sent_while_paused", "paused", "inactive_quiet", "web/teacher.js",
      'state.sessionState === "live" &&', 'true &&'),
+    ("drop_before_drain", None, "queued_pcm", "web/teacher.js",
+     "pendingAudioQueue.push({ buffer });\n  flushAudioQueue();",
+     "pendingAudioQueue.push({ buffer });\n"
+     "  if (pendingAudioQueue.length > WS_SEND_QUEUE_MAX) finishAudioChunk(pendingAudioQueue.shift());\n"
+     "  flushAudioQueue();"),
+    ("defer_end", None, "stop_order", "web/teacher.js",
+     'state.stopPending === "end" || (state.ws.bufferedAmount', '(state.ws.bufferedAmount'),
     ("wrong_pcm_packet_size", "initial", "pcm_framing", "web/audio-worklet.js",
      "const CHUNK_SAMPLES = 1600;", "const CHUNK_SAMPLES = 1601;"),
     ("wrong_pcm_samples", "initial", "pcm_samples", "web/audio-worklet.js",
@@ -160,6 +167,8 @@ MUTATIONS = (
 
 def violations(report):
     result = list(report["capture"]["bounded"]["violations"])
+    if violation := report["capture"].get("recovery", {}).get("firstViolation"):
+        result.append(violation)
     if report["translation"].get("violation"):
         result.append(report["translation"]["violation"])
     return result
@@ -203,10 +212,12 @@ def mutation_check(source_root, baseline):
                 raise RuntimeError(f"mutation missed {property_name}: {name}")
             results.append(dict(name=name, healthy="PASS", detected=True, violation=violation))
         restored = child_check(source_root, directory / "restored.json")
-    if restored["capture"]["bounded"] != baseline["capture"]["bounded"] or restored["translation"]["status"] != "PASS":
+    if (restored["capture"]["bounded"] != baseline["capture"]["bounded"]
+            or restored["capture"]["recovery"] != baseline["capture"]["recovery"]
+            or restored["translation"]["status"] != "PASS"):
         raise RuntimeError("restored source does not reproduce the baseline")
     return dict(results=results, restored=restored["status"],
-                restored_bounded_matches=True, restored_translation="PASS")
+                restored_bounded_matches=True, restored_recovery_matches=True, restored_translation="PASS")
 
 
 def main():

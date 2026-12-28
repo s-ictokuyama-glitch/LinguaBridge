@@ -10,6 +10,7 @@ import pytest
 
 from server.asr.base import ASRResult
 from server.asr.fake_engine import FakeASREngine
+from server.asr_backlog import FlushTurn
 from server.audio.vad import EnergyVAD, Segment, VoiceSegmenter
 from server.config import AppConfig, MtConfig, VadConfig
 from server.latency import LatencySamples
@@ -116,5 +117,55 @@ def test_pipeline_stats_reports_per_lang_p95_max_and_vad_wait(
             assert cleared.delay_by_lang == {}
         finally:
             await pipeline.stop()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("completion", ["asr_failure", "flush", "early_sentence"])
+def test_e2e_uses_the_end_of_the_published_speech(monkeypatch, completion):
+    monkeypatch.setattr("server.caption_delivery.time", SimpleNamespace(monotonic=lambda: 16.0))
+    prefix = "光合成は葉緑体で行われます。"
+    full = prefix + "次の図を見て"
+
+    class ASR(FakeASREngine):
+        def transcribe(self, pcm16, sample_rate):
+            if pcm16[0] == 2:
+                raise RuntimeError("後続の音声認識に失敗")
+            return ASRResult(text=full if completion == "early_sentence" else "この式で")
+
+    def segment(start, end, value):
+        return Segment(
+            pcm=np.full(round((end - start) * 16000), value, dtype=np.int16),
+            t_start=start, t_end=end, closed_at=end + 0.5, vad_wait_ms=500,
+        )
+
+    async def scenario():
+        config = AppConfig(
+            vad=VadConfig(engine="energy", threshold=300),
+            mt=MtConfig(engine="fake", cache_size=0),
+        )
+        roster = Roster()
+        socket = RecordingSocket()
+        await roster.add(socket, "student", "en")
+        pipeline = Pipeline(roster, config, ASR(), FakeTranslationEngine(["en"]))
+        await pipeline.start()
+        try:
+            if completion == "early_sentence":
+                await pipeline._process_segment(segment(0, 13, 1))
+                end = 13 * len(prefix) / len(full)
+            else:
+                await pipeline._process_segment(segment(0, 1, 1))
+                if completion == "asr_failure":
+                    await pipeline._process_segment(segment(1.5, 15.5, 2))
+                else:
+                    await pipeline._close_pending_turn(FlushTurn(closed_at=16.0))
+                end = 1
+            await pipeline.drain(timeout=3)
+            stats = pipeline.stats_snapshot()
+        finally:
+            await pipeline.stop()
+        expected = prefix if completion == "early_sentence" else "この式で"
+        assert [m["ja"] for m in socket.sent if m["type"] == "caption"] == [expected]
+        assert stats.max_e2e_delay_ms == round((16 - end) * 1000)
 
     asyncio.run(scenario())

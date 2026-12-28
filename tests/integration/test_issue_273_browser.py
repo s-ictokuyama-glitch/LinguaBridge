@@ -123,6 +123,29 @@ _CONTRAST_JS = r"""
 """
 
 
+@pytest.mark.timeout(60)
+def test_connection_help_steps_remain_legible_in_both_color_schemes(tmp_path):
+    playwright_mod = pytest.importorskip("playwright.sync_api")
+    with live_server(tmp_path) as (base_url, _, _), playwright_mod.sync_playwright() as pw:
+        browser = _launch_browser(pw)
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            for scheme in ("light", "dark"):
+                page.emulate_media(color_scheme=scheme)
+                page.goto(base_url + "/connection-help")
+                selectors = ["h1", "nav a"]
+                for lang in ("ja", "en", "zh"):
+                    section = f"section[lang={lang}]"
+                    selectors.append(f"{section} h2")
+                    steps = page.locator(f"{section} li").count()
+                    assert steps > 0
+                    selectors.extend(f"{section} li:nth-of-type({i + 1})" for i in range(steps))
+                for selector, ratio in page.evaluate(_CONTRAST_JS, selectors).items():
+                    assert ratio is not None and ratio >= 4.5, (scheme, selector, ratio)
+        finally:
+            browser.close()
+
+
 @pytest.mark.timeout(90)
 def test_issue_273_browser_student_and_teacher_e2e(tmp_path):
     playwright_mod = pytest.importorskip("playwright.sync_api")

@@ -8,6 +8,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from server import ws_protocol as proto
 from server.caption_delivery import CaptionDelivery
 from server.config import AppConfig, LimitsConfig, MtConfig
@@ -138,6 +140,50 @@ def test_translation_preview_drops_when_teacher_downlink_full_without_disconnect
             gate.set()
             await delivery.stop()
             await roster.aclose()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("capacity", [4, 64])
+def test_confirmed_frames_reclaim_space_from_queued_teacher_notices(capacity) -> None:
+    async def scenario() -> None:
+        roster = Roster(LimitsConfig(send_queue_max=capacity))
+        ws = CapturingSocket()
+        teacher = await roster.add(ws, "teacher")
+        required = [{"type": "asr_final", "seq": seq} for seq in range(1, capacity + 1)]
+        try:
+            assert roster.send_teacher(required[0])
+            for i in range(capacity - 2):
+                kind = ("translation_preview", "stats", "turn.partial")[i % 3]
+                assert roster.send_teacher({"type": kind}, drop_if_full=True)
+            for frame in required[1:]:
+                assert roster.send_teacher(frame)
+            assert roster.contains(teacher)
+        finally:
+            await roster.aclose()
+        assert ws.closed_code is None
+        assert ws.frames == required
+
+    asyncio.run(scenario())
+
+
+def test_accepted_history_stays_required_when_the_same_socket_becomes_teacher() -> None:
+    async def scenario() -> None:
+        roster = Roster(LimitsConfig(send_queue_max=3))
+        ws = CapturingSocket()
+        student = await roster.add(ws, "student", "en")
+        first = {"type": "caption", "seq": 1}
+        state = {"type": "session", "state": "ended"}
+        final = {"type": "asr_final", "seq": 2}
+        try:
+            assert roster.send(student, first, drop_if_full=True)
+            await roster.add(ws, "teacher", current=student)
+            assert roster.send_teacher({"type": "stats"}, drop_if_full=True)
+            roster.broadcast(state)
+            assert roster.send_teacher(final)
+        finally:
+            await roster.aclose()
+        assert ws.frames == [first, state, final]
 
     asyncio.run(scenario())
 

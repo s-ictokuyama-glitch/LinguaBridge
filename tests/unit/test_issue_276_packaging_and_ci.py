@@ -171,6 +171,53 @@ def test_vad_config_continue_threshold_default_depends_on_engine():
     assert VadConfig(engine="energy", threshold=300).continue_threshold is None
 
 
+@pytest.mark.parametrize("source", ["development", "package", "interactive"])
+def test_site_vad_threshold_survives_an_application_upgrade(tmp_path, monkeypatch, source):
+    default = ROOT / "config.yaml"
+    if source != "development":
+        _populate_models(tmp_path)
+        if source == "interactive":
+            monkeypatch.setattr(builtins, "input", lambda _: "")
+            selected, extra = package._interactive_config(load_config(default))
+            plan = package._inspect_bundle(selected, models_dir=tmp_path, include=extra)
+        else:
+            plan = package.plan_bundle(default, models_dir=tmp_path)
+        default = tmp_path / "app.yaml"
+        package.write_distribution_config(plan, default)
+    site = tmp_path / "site.yaml"
+    for values in (
+        {"threshold": 0.25}, {"threshold": 0.3}, {"threshold": 0.5},
+        {"engine": "energy", "threshold": 300},
+        {"threshold": 0.3, "continue_threshold": 0.25},
+        {"threshold": 0.5, "continue_threshold": None},
+    ):
+        raw = yaml.safe_dump({"vad": values}).encode("utf-8")
+        site.write_bytes(raw)
+        assert load_config(default, override=site).vad == VadConfig(**values)
+        assert site.read_bytes() == raw
+    site.write_text("vad: {threshold: 0.3, continue_threshold: 0.35}", encoding="utf-8")
+    with pytest.raises(ValueError, match="continue_threshold"):
+        load_config(default, override=site)
+
+
+@pytest.mark.parametrize("continuation", [0.35, 0.2, None])
+def test_packaging_preserves_an_explicit_vad_continuation(tmp_path, continuation):
+    _populate_models(tmp_path)
+    override = tmp_path / "profile.yaml"
+    override.write_text(yaml.safe_dump({"vad": {"continue_threshold": continuation}}), encoding="utf-8")
+    plan = package.plan_bundle(ROOT / "config.yaml", override=override, models_dir=tmp_path)
+    default = tmp_path / "app.yaml"
+    package.write_distribution_config(plan, default)
+    assert load_config(default).vad.continue_threshold == continuation
+    site = tmp_path / "site.yaml"
+    site.write_text("vad: {threshold: 0.3}", encoding="utf-8")
+    if continuation == 0.35:
+        with pytest.raises(ValueError, match="continue_threshold"):
+            load_config(default, override=site)
+    else:
+        assert load_config(default, override=site).vad.continue_threshold == continuation
+
+
 def test_distribution_mode_and_make_cert_missing_cryptography_guidance(tmp_path, monkeypatch, capsys):
     from scripts import make_cert
 

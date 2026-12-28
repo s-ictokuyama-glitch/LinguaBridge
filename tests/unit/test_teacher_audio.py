@@ -131,10 +131,12 @@ def test_mic_permission_cannot_start_a_live_or_reconnected_lesson(initial, trans
   } else {
     ws.emit({type: "session", state: next});
   }
-  const track = {readyState: "live"};
-  grant({getAudioTracks: () => [track]});
+  const track = {readyState: "live", stop() { this.readyState = "ended"; }};
+  grant({getAudioTracks: () => [track], getTracks: () => [track]});
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(elements.get("mic-status").textContent, "マイク取得済み。");
+  assert.equal(track.readyState, next === "ended" ? "ended" : "live");
+  assert.equal(elements.get("mic-status").textContent,
+    next === "ended" ? "マイクを停止しました。" : "マイク取得済み。");
   assert.equal(start.disabled, next === "live");
   assert.deepEqual(sent, [], "a pending microphone request must not start this lesson");
 '''.replace("__INITIAL__", json.dumps(initial)).replace("__TRANSITION__", json.dumps(transition)))

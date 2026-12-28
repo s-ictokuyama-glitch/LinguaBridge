@@ -9,6 +9,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 MUTATIONS = (
+    ("context_capped_by_replay", "caption_history", "EEZ 111 111 asr --history-resend 1", "translation_context",
+     "deque(maxlen=context_utterances)", "deque(maxlen=min(maxlen, context_utterances))"),
     ("fixed_language_order", "caption_delivery", "EZF 111 111 asr", "language_rotation",
      "self._lang_schedule_cursor += 1", "self._lang_schedule_cursor += 0"),
     ("drop_context", "caption_delivery", "EEZ 111 111 asr", "translation_context",
@@ -20,13 +22,17 @@ MUTATIONS = (
      "            partial(self._asr.transcribe, segment.pcm, self._segmenter.sample_rate),\n"
      "            timeout=self._limits.asr_timeout_s)"),
     ("unused_language", "caption_delivery", "EEZ 100 100 asr", "translations_per_language",
-     "for lang, ids in self._schedule_languages(recipients):",
-     'recipients.setdefault("zh", [])\n        for lang, ids in self._schedule_languages(recipients):'),
+     "live = LiveCaption(self.roster.active_langs())",
+     'live = LiveCaption(self.roster.active_langs() | {"zh"})'),
     ("only_first_recipient", "caption_delivery", "EEZ 111 111 mt0", "student_captions",
-     "for client_id in targets:", "for client_id in targets[:1]:"),
+     "for client in targets:", "for client in targets[:1]:"),
     ("drop_inflight_joiner", "caption_delivery", "EEZ 101 011 mt0", "student_captions",
-     "if not job.replay:\n                seen = set(targets)",
-     "if False:\n                seen = set(targets)"),
+     "if not live.pending or student.lang == lang",
+     'if student.lang != "en"'),
+    ("drop_already_translated_language", "caption_delivery", "EEZ 101 011 mt1", "student_captions",
+     "if not live.pending or student.lang == lang", "if student.lang == lang"),
+    ("skip_new_language", "caption_delivery", "EEZ 100 011 mt0", "translations_per_language",
+     "elif selected not in attempted:", "elif selected not in attempted and live is None:"),
     ("wrong_final", "pipeline", "EEZ 111 111 mt0", "teacher_finals",
      "seq=utterance.seq,", "seq=utterance.seq + 1,"),
     ("stop_after_history_window", "caption_delivery", "lesson", "student_captions",

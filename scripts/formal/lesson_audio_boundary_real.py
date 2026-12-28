@@ -43,10 +43,10 @@ def timestamp_samples(seconds):
 
 async def replay(config, prefix, markers, speech, action):
     from lesson_liveness_real import Socket
+    from scripts.formal.isolated_publication import isolated_publication
     from server.main import create_app
-    from server.publication import Publication
 
-    app = create_app(config, Publication(config.server))
+    app = create_app(config, isolated_publication(config.server))
     lesson, pipeline = app.state.lesson, app.state.pipeline
     teacher = Socket()
     students = {lang: Socket() for lang in ("en", "zh")}

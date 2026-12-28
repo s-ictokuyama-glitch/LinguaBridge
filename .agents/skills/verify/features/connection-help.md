@@ -19,7 +19,7 @@ Preconditions:
 - 所有runのdoctorが成功している。先生のページ遷移は配信前に行い、終了後は元の `/teacher` へ戻す。
 
 - **生徒。** 参加前に `student.locator('a[href="/connection-help"]').click()`。`/connection-help` の見出しが日英中併記で、`#help-ja`、`#help-en`、`#help-zh` にWi-Fi、QR・URL、4桁コードの案内がある。診断コマンドは表示されない。
-- **先生。** `teacher.locator('a[href="/diagnostics-help"]').click()`。`/diagnostics-help` で「設定担当者向け：診断と次の操作」は初期状態で開いている。`summary` を押すと閉じる。`/healthz` と `/teacher` のリンク先は `href` を読み、loopbackと現在の案内IP、`effective-config.json` のHTTP・HTTPSポートを照合する。`start.bat --diagnose` と記録欄があり、`{{...}}` が残っていないことを確認する。
+- **先生。** `teacher.locator('a[href="/diagnostics-help"]').click()`。`/diagnostics-help` で「設定担当者向け：診断と次の操作」は初期状態で開いている。`summary` を押して欄が閉じ、先生ページへのリンクが隠れることを確認する。もう一度押して欄を開く。`/healthz` と `/teacher` のリンク先は `href` を読み、loopbackと現在の案内IP、`effective-config.json` のHTTP・HTTPSポートを照合する。`start.bat --diagnose` と記録欄があり、`{{...}}` が残っていないことを確認する。
 - **診断コマンド。** 製品CLIを使い、サーバーPCから開いた診断ガイドで確認する。別端末には詳細コマンドが出ない。`-m server.diagnostics` の `--config`、指定した `--config-override` と `--data-root`、`--advertise-ip` の値を `instance.json.command` と照合し、末尾が `--json > connection-report.json` であることを確認する。一時的に選んだIPや起動設定を引き継いで診断する場合は、この詳細コマンドを使う。
 
 ## Gotchas

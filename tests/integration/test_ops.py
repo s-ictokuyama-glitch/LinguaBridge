@@ -81,7 +81,8 @@ class TestTeacherInfoAccess:
             })
         assert res.status_code == 200
         info = res.json()
-        assert set(info) == {"teacher_url", "tls", "languages", "cert_warning"}
+        assert set(info) == {"teacher_url", "student_url", "tls", "languages", "cert_warning"}
+        assert info["student_url"] == "http://192.168.5.25:8000/"
         assert "code" not in info
         assert "join_url" not in info
         assert "teacher_code" not in info
@@ -122,6 +123,7 @@ class TestConnectionDiagnostics:
         root = Path(__file__).resolve().parents[2]
         snapshot = r"""
         $ErrorActionPreference = 'Stop'
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
         try {
             @{
                 profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore | Sort-Object Name | Select-Object Name, Enabled, DefaultInboundAction, AllowInboundRules, AllowLocalFirewallRules)
@@ -137,7 +139,7 @@ class TestConnectionDiagnostics:
         def settings():
             result = subprocess.run(
                 ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", snapshot],
-                capture_output=True, text=True, timeout=25,
+                capture_output=True, encoding="utf-8", timeout=25,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
             if result.returncode:

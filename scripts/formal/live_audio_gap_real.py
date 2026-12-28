@@ -13,14 +13,14 @@ from unittest.mock import patch
 from lesson_audio_boundary_real import PACKET, ROOT, read_fixture
 from lesson_liveness import Socket, Violation
 from live_audio_gap import join_lesson, messages, require
+from scripts.formal.isolated_publication import isolated_publication
 from server.config import load_config
 from server.inference import InferenceSucceeded
 from server.main import create_app
-from server.publication import Publication
 
 
 async def replay(config, recordings, interrupted):
-    app = create_app(config, Publication(config.server))
+    app = create_app(config, isolated_publication(config.server))
     lesson, pipeline = app.state.lesson, app.state.pipeline
     teacher = Socket()
     students = {lang: Socket() for lang in ("en", "zh")}

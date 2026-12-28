@@ -6,10 +6,10 @@ import json
 import logging
 import math
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 import numpy as np
 
@@ -80,6 +80,29 @@ class _BeamHyp:
     kda: np.ndarray
     conv: np.ndarray
     ctx: ContextState
+
+
+_T = TypeVar("_T")
+
+
+def _beam_order(
+    items: list[_T],
+    graph: ContextGraph,
+    score: Callable[[_T], float],
+    context: Callable[[_T], ContextState],
+) -> Iterator[_T]:
+    """未完成の用語が外れたときの首位を1枠残し、残りは仮加点込みで選ぶ。"""
+    items.sort(key=score, reverse=True)
+    best = items[0]
+    cutoff = score(best) - _ACTIVE_BEAM_MARGIN
+    if len(items) > 1 and context(best).node_score:
+        best = max(items, key=lambda item: score(item) + graph.finalize(context(item)))
+    yield best
+    for item in items:
+        if score(item) < cutoff:
+            break
+        if item is not best:
+            yield item
 
 
 @dataclass(frozen=True)
@@ -366,14 +389,10 @@ class _HaasDecoder:
             in_flight -= len(hyps)
 
             if len(hyps) > 1:
-                hyps.sort(key=lambda item: item.score, reverse=True)
-                best_score = hyps[0].score
                 kept: list[_BeamHyp] = []
                 seen_root = False
                 seen_keys: set[tuple[tuple[int, ...], int]] = set()
-                for hyp in hyps:
-                    if hyp.score < best_score - _ACTIVE_BEAM_MARGIN:
-                        break
+                for hyp in _beam_order(hyps, graph, lambda item: item.score, lambda item: item.ctx):
                     if hyp.ctx is root:
                         if seen_root:
                             continue
@@ -507,16 +526,13 @@ class _HaasDecoder:
 
                 if not candidates:
                     break
-                candidates.sort(key=lambda item: item[0], reverse=True)
-                top_score = candidates[0][0]
+                ranked = _beam_order(candidates, graph, lambda item: item[0], lambda item: item[5])
 
                 next_same_frame: list[_BeamHyp] = []
                 pred_cache: dict[tuple[int, int], tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
                 stay_count = adv_count = 0
                 adv_has_root = False
-                for sc, is_blank, hi, cand_tok, dur, next_ctx in candidates:
-                    if sc < top_score - _ACTIVE_BEAM_MARGIN:
-                        break
+                for sc, is_blank, hi, cand_tok, dur, next_ctx in ranked:
                     hyp = active[hi]
                     if is_blank:
                         if adv_count >= _BEAM_SIZE:

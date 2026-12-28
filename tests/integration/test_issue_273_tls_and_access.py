@@ -121,6 +121,7 @@ def test_expiring_cert_warning_remote_code_protection_role_rate_limit_and_help_s
         assert "code" not in info
         assert "join_url" not in info
         assert "teacher_code" not in info
+        assert info.get("student_url") == "http://192.168.5.25:8000/"
         assert info["cert_warning"] is not None
         assert "有効期限が近づいています" in info["cert_warning"]
 

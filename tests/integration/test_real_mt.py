@@ -84,6 +84,33 @@ class TestHyMt2Engine:
         assert "光合作用" in out  # 光合成の正しい中国語訳（NLLBが誤りがちな箇所）
         assert not HIRAGANA.search(out)
 
+    @pytest.mark.parametrize("lang", ["en", "zh"])
+    @pytest.mark.parametrize("ending", ["以上", "ここまで"])
+    def test_short_ending_does_not_repeat_the_previous_explanation(self, hymt_engine, lang, ending):
+        context = (
+            "前の図の記録から計算したのは年間の降水量ですねそれぞれの地域では気温も異なりますし"
+            "海岸からの距離も違いますから雨が多いところと少ないところがあります",
+            "日本の観測所では年間の降水量は1853ミリメートルでしたが隣の町にある観測所では"
+            "年間の降水量は1247ミリメートルですこれが二つの観測所の違いですね",
+        )
+        out = hymt_engine.translate(ending, lang, context)
+        assert out.strip() and not HIRAGANA.search(out)
+        assert not re.search(r"rain|precipitation|observator|降水|观测|雨量|1,?853|1,?247", out, re.I)
+
+    @pytest.mark.parametrize("lang", ["en", "zh"])
+    def test_question_keeps_its_own_number_and_negation(self, hymt_engine, lang):
+        context = ("前年の気温は28度でした。", "その翌年は35度でした。")
+        out = hymt_engine.translate("この場所では気温は8度ではなく12度です。", lang, context)
+        assert "8" in out and "12" in out and "28" not in out and "35" not in out
+        assert re.search(r"\bnot\b|n['’]t\b|不是|并非|而非|非", out, re.I)
+
+    @pytest.mark.parametrize("lang", ["en", "zh"])
+    def test_demonstrative_keeps_the_current_topic(self, hymt_engine, lang):
+        context = ("植物は太陽の光を使います。", "この仕組みを光合成といいます。")
+        out = hymt_engine.translate("それには二酸化炭素と水が必要です。", lang, context)
+        expected = ("carbon dioxide", "water") if lang == "en" else ("二氧化碳", "水")
+        assert all(term in out.lower() for term in expected)
+
 
 @requires_hymt
 def test_build_mt_engine_constructs_hymt_from_config():

@@ -1,6 +1,6 @@
 {
   "status": "PASS",
-  "sync_commit": "5cb0687de6eb0a9641beed2e7a16e6f486628bdb",
+  "sync_commit": "91dd1bb4fbc7a49c28c5bfbe1f2a4a501187d0a8",
   "depth": 6,
   "callback_rounds": 16,
   "attempted": 19531,
@@ -857,22 +857,28 @@
       {
         "name": "distinct",
         "language": "en",
+        "history": 601,
+        "windows": 23,
         "initial_cards": 90,
-        "cards": 601,
+        "cards": 90,
         "last_seq": 601,
         "visible": true
       },
       {
         "name": "distinct",
         "language": "zh",
+        "history": 601,
+        "windows": 23,
         "initial_cards": 90,
-        "cards": 601,
+        "cards": 90,
         "last_seq": 601,
         "visible": true
       },
       {
         "name": "repeated",
         "language": "en",
+        "history": 65,
+        "windows": 1,
         "initial_cards": 65,
         "cards": 65,
         "last_seq": 65,
@@ -881,6 +887,8 @@
       {
         "name": "repeated",
         "language": "zh",
+        "history": 65,
+        "windows": 1,
         "initial_cards": 65,
         "cards": 65,
         "last_seq": 65,
@@ -889,22 +897,28 @@
       {
         "name": "capacity",
         "language": "en",
+        "history": 141,
+        "windows": 5,
         "initial_cards": 90,
-        "cards": 141,
+        "cards": 90,
         "last_seq": 141,
         "visible": true
       },
       {
         "name": "capacity",
         "language": "zh",
+        "history": 141,
+        "windows": 5,
         "initial_cards": 90,
-        "cards": 141,
+        "cards": 90,
         "last_seq": 141,
         "visible": true
       },
       {
         "name": "asr_timeout",
         "language": "en",
+        "history": 1,
+        "windows": 1,
         "initial_cards": 1,
         "cards": 1,
         "last_seq": 1,
@@ -913,6 +927,8 @@
       {
         "name": "asr_timeout",
         "language": "zh",
+        "history": 1,
+        "windows": 1,
         "initial_cards": 1,
         "cards": 1,
         "last_seq": 1,
@@ -921,6 +937,8 @@
       {
         "name": "mt_timeout",
         "language": "en",
+        "history": 2,
+        "windows": 1,
         "initial_cards": 2,
         "cards": 2,
         "last_seq": 2,
@@ -929,6 +947,8 @@
       {
         "name": "mt_timeout",
         "language": "zh",
+        "history": 2,
+        "windows": 1,
         "initial_cards": 2,
         "cards": 2,
         "last_seq": 2,
@@ -937,6 +957,8 @@
       {
         "name": "held_drain",
         "language": "en",
+        "history": 2,
+        "windows": 1,
         "initial_cards": 2,
         "cards": 2,
         "last_seq": 2,
@@ -945,6 +967,8 @@
       {
         "name": "held_drain",
         "language": "zh",
+        "history": 2,
+        "windows": 1,
         "initial_cards": 2,
         "cards": 2,
         "last_seq": 2,
@@ -962,7 +986,9 @@
             "screen": "distinct",
             "language": "en",
             "first_difference": 0,
-            "remaining": 511,
+            "start": 511,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 90,
             "actual_count": 16,
             "expected": [
@@ -989,7 +1015,9 @@
             "screen": "distinct",
             "language": "zh",
             "first_difference": 0,
-            "remaining": 511,
+            "start": 511,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 90,
             "actual_count": 16,
             "expected": [
@@ -1016,7 +1044,9 @@
             "screen": "repeated",
             "language": "en",
             "first_difference": 16,
-            "remaining": 0,
+            "start": 0,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 65,
             "actual_count": 16,
             "expected": [
@@ -1035,7 +1065,9 @@
             "screen": "repeated",
             "language": "zh",
             "first_difference": 16,
-            "remaining": 0,
+            "start": 0,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 65,
             "actual_count": 16,
             "expected": [
@@ -1054,7 +1086,9 @@
             "screen": "capacity",
             "language": "en",
             "first_difference": 0,
-            "remaining": 51,
+            "start": 51,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 90,
             "actual_count": 16,
             "expected": [
@@ -1081,7 +1115,9 @@
             "screen": "capacity",
             "language": "zh",
             "first_difference": 0,
-            "remaining": 51,
+            "start": 51,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 90,
             "actual_count": 16,
             "expected": [
@@ -1121,7 +1157,9 @@
             "screen": "distinct",
             "language": "en",
             "first_difference": 90,
-            "remaining": 511,
+            "start": 511,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 90,
             "actual_count": 90,
             "expected": [],
@@ -1139,7 +1177,9 @@
             "screen": "distinct",
             "language": "zh",
             "first_difference": 90,
-            "remaining": 511,
+            "start": 511,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 90,
             "actual_count": 90,
             "expected": [],
@@ -1171,7 +1211,9 @@
             "screen": "capacity",
             "language": "en",
             "first_difference": 90,
-            "remaining": 51,
+            "start": 51,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 90,
             "actual_count": 90,
             "expected": [],
@@ -1189,7 +1231,9 @@
             "screen": "capacity",
             "language": "zh",
             "first_difference": 90,
-            "remaining": 51,
+            "start": 51,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 90,
             "actual_count": 90,
             "expected": [],
@@ -1206,9 +1250,11 @@
             "screen": "distinct",
             "language": "en",
             "first_difference": 0,
-            "remaining": 461,
-            "expected_count": 140,
-            "actual_count": 91,
+            "start": 461,
+            "direction": "older",
+            "older_visible": true,
+            "expected_count": 90,
+            "actual_count": 90,
             "expected": [
               {
                 "seq": 462,
@@ -1233,9 +1279,11 @@
             "screen": "distinct",
             "language": "zh",
             "first_difference": 0,
-            "remaining": 461,
-            "expected_count": 140,
-            "actual_count": 91,
+            "start": 461,
+            "direction": "older",
+            "older_visible": true,
+            "expected_count": 90,
+            "actual_count": 90,
             "expected": [
               {
                 "seq": 462,
@@ -1260,9 +1308,11 @@
             "screen": "capacity",
             "language": "en",
             "first_difference": 0,
-            "remaining": 1,
-            "expected_count": 140,
-            "actual_count": 91,
+            "start": 1,
+            "direction": "older",
+            "older_visible": true,
+            "expected_count": 90,
+            "actual_count": 90,
             "expected": [
               {
                 "seq": 2,
@@ -1287,9 +1337,11 @@
             "screen": "capacity",
             "language": "zh",
             "first_difference": 0,
-            "remaining": 1,
-            "expected_count": 140,
-            "actual_count": 91,
+            "start": 1,
+            "direction": "older",
+            "older_visible": true,
+            "expected_count": 90,
+            "actual_count": 90,
             "expected": [
               {
                 "seq": 2,
@@ -1312,6 +1364,128 @@
         ]
       },
       {
+        "name": "lose_newer_page",
+        "detected": true,
+        "violations": [
+          {
+            "property": "caption_display",
+            "screen": "distinct",
+            "language": "en",
+            "first_difference": 0,
+            "start": 50,
+            "direction": "newer",
+            "older_visible": true,
+            "expected_count": 90,
+            "actual_count": 90,
+            "expected": [
+              {
+                "seq": 51,
+                "ja": "授業の発話51です。",
+                "text": "en:授業の発話51です。",
+                "lang": "en",
+                "untranslated": false
+              }
+            ],
+            "actual": [
+              {
+                "seq": 2,
+                "ja": "授業の発話2です。",
+                "text": "en:授業の発話2です。",
+                "lang": "en",
+                "untranslated": false
+              }
+            ]
+          },
+          {
+            "property": "caption_display",
+            "screen": "distinct",
+            "language": "zh",
+            "first_difference": 0,
+            "start": 50,
+            "direction": "newer",
+            "older_visible": true,
+            "expected_count": 90,
+            "actual_count": 90,
+            "expected": [
+              {
+                "seq": 51,
+                "ja": "授業の発話51です。",
+                "text": "zh:授業の発話51です。",
+                "lang": "zh",
+                "untranslated": false
+              }
+            ],
+            "actual": [
+              {
+                "seq": 2,
+                "ja": "授業の発話2です。",
+                "text": "zh:授業の発話2です。",
+                "lang": "zh",
+                "untranslated": false
+              }
+            ]
+          },
+          {
+            "property": "caption_display",
+            "screen": "capacity",
+            "language": "en",
+            "first_difference": 0,
+            "start": 50,
+            "direction": "newer",
+            "older_visible": true,
+            "expected_count": 90,
+            "actual_count": 90,
+            "expected": [
+              {
+                "seq": 51,
+                "ja": "授業の発話51です。",
+                "text": "en:授業の発話51です。",
+                "lang": "en",
+                "untranslated": false
+              }
+            ],
+            "actual": [
+              {
+                "seq": 2,
+                "ja": "授業の発話2です。",
+                "text": "en:授業の発話2です。",
+                "lang": "en",
+                "untranslated": false
+              }
+            ]
+          },
+          {
+            "property": "caption_display",
+            "screen": "capacity",
+            "language": "zh",
+            "first_difference": 0,
+            "start": 50,
+            "direction": "newer",
+            "older_visible": true,
+            "expected_count": 90,
+            "actual_count": 90,
+            "expected": [
+              {
+                "seq": 51,
+                "ja": "授業の発話51です。",
+                "text": "zh:授業の発話51です。",
+                "lang": "zh",
+                "untranslated": false
+              }
+            ],
+            "actual": [
+              {
+                "seq": 2,
+                "ja": "授業の発話2です。",
+                "text": "zh:授業の発話2です。",
+                "lang": "zh",
+                "untranslated": false
+              }
+            ]
+          }
+        ]
+      },
+      {
         "name": "mislabel_original",
         "detected": true,
         "violations": [
@@ -1320,7 +1494,9 @@
             "screen": "mt_timeout",
             "language": "en",
             "first_difference": 0,
-            "remaining": 0,
+            "start": 0,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 2,
             "actual_count": 2,
             "expected": [
@@ -1347,7 +1523,9 @@
             "screen": "mt_timeout",
             "language": "zh",
             "first_difference": 0,
-            "remaining": 0,
+            "start": 0,
+            "direction": "older",
+            "older_visible": false,
             "expected_count": 2,
             "actual_count": 2,
             "expected": [
@@ -1518,8 +1696,8 @@
     },
     "scope": "create_app process backend, real ASR/MT/VAD/Turn, captured ClientSender socket messages; no browser or real network",
     "child_pids": [
-      15268,
-      436
+      29496,
+      1676
     ],
     "pipeline_stop_returned": true,
     "all_children_reaped": true,
@@ -1605,7 +1783,7 @@
             "type": "asr_final",
             "seq": 1,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 188,
+            "asr_ms": 218,
             "turn_id": 1
           }
         ],
@@ -1617,9 +1795,9 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 688,
+              "delay_ms": 984,
               "untranslated": false,
-              "created_at": "2026-12-24T23:52:03.877972+09:00"
+              "created_at": "2026-12-28T02:40:42.431149+09:00"
             }
           ],
           "zh": [
@@ -1629,9 +1807,9 @@
               "ja": "教科書の42ページを開いてください",
               "text": "请打开教科书的第42页。",
               "lang": "zh",
-              "delay_ms": 1391,
+              "delay_ms": 1984,
               "untranslated": false,
-              "created_at": "2026-12-24T23:52:03.877972+09:00"
+              "created_at": "2026-12-28T02:40:42.431149+09:00"
             }
           ]
         },
@@ -1652,7 +1830,7 @@
             "type": "asr_final",
             "seq": 16,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 110,
+            "asr_ms": 171,
             "turn_id": 16
           }
         ],
@@ -1664,9 +1842,9 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 1313,
+              "delay_ms": 1421,
               "untranslated": false,
-              "created_at": "2026-12-24T23:52:24.367829+09:00"
+              "created_at": "2026-12-28T02:41:03.627253+09:00"
             }
           ],
           "zh": [
@@ -1674,11 +1852,11 @@
               "type": "caption",
               "seq": 16,
               "ja": "教科書の42ページを開いてください",
-              "text": "请打开教科书的第42页",
+              "text": "请打开课本第42页",
               "lang": "zh",
-              "delay_ms": 688,
+              "delay_ms": 828,
               "untranslated": false,
-              "created_at": "2026-12-24T23:52:24.367829+09:00"
+              "created_at": "2026-12-28T02:41:03.627253+09:00"
             }
           ]
         },
@@ -1699,7 +1877,7 @@
             "type": "asr_final",
             "seq": 17,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 125,
+            "asr_ms": 187,
             "turn_id": 17
           }
         ],
@@ -1711,9 +1889,9 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 530,
+              "delay_ms": 592,
               "untranslated": false,
-              "created_at": "2026-12-24T23:52:25.732802+09:00"
+              "created_at": "2026-12-28T02:41:05.087829+09:00"
             }
           ],
           "zh": [
@@ -1721,11 +1899,11 @@
               "type": "caption",
               "seq": 17,
               "ja": "教科書の42ページを開いてください",
-              "text": "请打开教科书的第42页",
+              "text": "请打开课本第42页",
               "lang": "zh",
-              "delay_ms": 1171,
+              "delay_ms": 1108,
               "untranslated": false,
-              "created_at": "2026-12-24T23:52:25.732802+09:00"
+              "created_at": "2026-12-28T02:41:05.087829+09:00"
             }
           ]
         },
@@ -1746,7 +1924,7 @@
             "type": "asr_final",
             "seq": 32,
             "ja": "教科書の42ページを開いてください",
-            "asr_ms": 108,
+            "asr_ms": 156,
             "turn_id": 32
           }
         ],
@@ -1758,9 +1936,9 @@
               "ja": "教科書の42ページを開いてください",
               "text": "Please open page 42 of the textbook.",
               "lang": "en",
-              "delay_ms": 1453,
+              "delay_ms": 1219,
               "untranslated": false,
-              "created_at": "2026-12-24T23:52:45.030906+09:00"
+              "created_at": "2026-12-28T02:41:22.851722+09:00"
             }
           ],
           "zh": [
@@ -1768,11 +1946,11 @@
               "type": "caption",
               "seq": 32,
               "ja": "教科書の42ページを開いてください",
-              "text": "请打开教科书的第42页",
+              "text": "请打开课本第42页",
               "lang": "zh",
-              "delay_ms": 687,
+              "delay_ms": 656,
               "untranslated": false,
-              "created_at": "2026-12-24T23:52:45.030906+09:00"
+              "created_at": "2026-12-28T02:41:22.851722+09:00"
             }
           ]
         },
@@ -1793,6 +1971,8 @@
         {
           "name": "real-model-32",
           "language": "en",
+          "history": 32,
+          "windows": 1,
           "initial_cards": 32,
           "cards": 32,
           "last_seq": 32,
@@ -1801,6 +1981,8 @@
         {
           "name": "real-model-32",
           "language": "zh",
+          "history": 32,
+          "windows": 1,
           "initial_cards": 32,
           "cards": 32,
           "last_seq": 32,
@@ -1818,7 +2000,9 @@
               "screen": "real-model-32",
               "language": "en",
               "first_difference": 16,
-              "remaining": 0,
+              "start": 0,
+              "direction": "older",
+              "older_visible": false,
               "expected_count": 32,
               "actual_count": 16,
               "expected": [
@@ -1837,14 +2021,16 @@
               "screen": "real-model-32",
               "language": "zh",
               "first_difference": 16,
-              "remaining": 0,
+              "start": 0,
+              "direction": "older",
+              "older_visible": false,
               "expected_count": 32,
               "actual_count": 16,
               "expected": [
                 {
                   "seq": 17,
                   "ja": "教科書の42ページを開いてください",
-                  "text": "请打开教科书的第42页",
+                  "text": "请打开课本第42页",
                   "lang": "zh",
                   "untranslated": false
                 }

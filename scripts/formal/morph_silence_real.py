@@ -15,13 +15,13 @@ sys.path[:0] = [str(ROOT), str(ROOT / "scripts/formal")]
 
 from lesson_audio_boundary_real import FRAME, PACKET, read_fixture
 from lesson_liveness_real import Socket
+from scripts.formal.isolated_publication import isolated_publication
 from server.config import load_config
 from server.main import create_app
-from server.publication import Publication
 
 
 async def replay(config, first, following):
-    app = create_app(config, Publication(config.server))
+    app = create_app(config, isolated_publication(config.server))
     pipeline = app.state.pipeline
     teacher = Socket()
     students = {lang: Socket() for lang in ("en", "zh")}

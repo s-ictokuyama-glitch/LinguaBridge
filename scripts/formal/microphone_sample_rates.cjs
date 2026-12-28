@@ -7,6 +7,51 @@ const TARGET = 16000;
 const PACKET = 1600;
 const RATES = [8000, 16000, 22050, 32000, 44100, 48000, 88200, 96000];
 const OFFSETS = [-2, -1, 0, 1, 2];
+const LAYOUTS = [
+  { gains: [1], expectedGain: 1 },
+  { gains: [1, -1], expectedGain: 1 },
+  { gains: [1, 0, -1], expectedGain: 2 / 3 },
+  { gains: [0.5, 0.5, -1], expectedGain: 2 / 3 },
+  { gains: [-1, 0.5, 0.5], expectedGain: -2 / 3 },
+  { gains: [0, 1, 0, -1], expectedGain: 1 / 2 },
+  { gains: [1, -0.25, 0], expectedGain: 5 / 12 },
+];
+
+const voice = (i) => (i & 8 ? 1 : -1) / 8;
+const otherVoice = (i) => (i & 16 ? 1 : -1) / 8;
+const noise = (i) => (i & 1 ? 1 : -1) / 64;
+const inverted = (i) => -voice(i) - otherVoice(i);
+function gainSwitch(start) {
+  const switched = (i) => i >= start && i < start + 128;
+  return {
+    name: "gain_switch",
+    signals: [voice, (i) => switched(i) ? -voice(i) / 4 : otherVoice(i), () => 0],
+    expected: (i) => Math.fround(switched(i) ? 5 * voice(i) / 12 : (voice(i) + otherVoice(i)) / 3),
+  };
+}
+const voices = [2, 4, 8, 16, 32].map((mask) => (i) => (i & mask ? 1 : -1) / 8);
+const sum = (i) => voices.reduce((total, signal) => total + signal(i), 0);
+const MIXTURES = [
+  { name: "common_noise", signals: [(i) => voice(i) + noise(i), (i) => -voice(i) + noise(i)],
+    expected: voice },
+  { name: "inverted_sum", signals: [voice, otherVoice, inverted],
+    expected: (i) => Math.fround((voice(i) + otherVoice(i)) * 2 / 3) },
+  gainSwitch(128),
+  { name: "shared_signal", signals: [(i) => voice(i) + otherVoice(i) / 2,
+    (i) => -voice(i) + otherVoice(i) / 2, noise],
+    expected: (i) => Math.fround((2 * voice(i) + noise(i)) / 3), settled: true },
+  { name: "overlapping_pairs", signals: [(i) => inverted(i) - voice(i), voice, (i) => -voice(i), otherVoice],
+    expected: (i) => -voice(i) - otherVoice(i) / 2, settled: true },
+  { name: "weaker_voice", signals: [(i) => voice(i) / 4, otherVoice, (i) => voice(i) / 4 - otherVoice(i)],
+    expected: (i) => Math.fround((voice(i) / 2 - 2 * otherVoice(i)) / 3), settled: true },
+  { name: "inverted_array", signals: [(i) => -sum(i), ...voices],
+    expected: (i) => Math.fround(-sum(i) / 3), settled: true },
+  { name: "sustained_loss", signals: [(i) => voice(i) + 5 * otherVoice(i) / 8, () => 0,
+    (i) => -voice(i) + 5 * otherVoice(i) / 8],
+    expected: (i) => Math.fround(2 * voice(i) / 3), settled: true },
+  { name: "weak_residual", signals: [(i) => voice(i) / 32, otherVoice, (i) => voice(i) / 32 - otherVoice(i)],
+    expected: (i) => Math.fround((voice(i) / 16 - 2 * otherVoice(i)) / 3), settled: true },
+];
 
 // One reproducible Float32 signal with changing slopes, both signs and clipped peaks.
 function microphone(i) {
@@ -49,17 +94,17 @@ function firSpec(rate) {
   return spec;
 }
 
-function expectedSample(k, rate) {
+function expectedSample(k, rate, signal) {
   // Locate the kth output on the original input clock using integer arithmetic.
   let value;
   if (rate === TARGET) {
-    value = microphone(k);
+    value = signal(k);
   } else if (rate < TARGET) {
     const numerator = k * rate;
     const left = Math.floor(numerator / TARGET);
     const rightWeight = numerator % TARGET;
-    value = (microphone(left) * (TARGET - rightWeight) +
-             microphone(left + 1) * rightWeight) / TARGET;
+    value = (signal(left) * (TARGET - rightWeight) +
+             signal(left + 1) * rightWeight) / TARGET;
   } else {
     const { taps, table } = firSpec(rate);
     const numerator = k * rate;
@@ -71,7 +116,7 @@ function expectedSample(k, rate) {
     let acc = 0;
     for (let t = 0; t < taps; t++) {
       const idx = start + t;
-      if (idx >= 0) acc += microphone(idx) * table[rowOffset + t];
+      if (idx >= 0) acc += signal(idx) * table[rowOffset + t];
     }
     value = acc;
   }
@@ -80,26 +125,35 @@ function expectedSample(k, rate) {
 }
 
 function samplesForPacket(number, rate) {
-  // Linear interpolation needs the sample on the right of the last output position.
+  if (rate === TARGET) return number * PACKET;
+  // Only the FIR and linear interpolation need the sample to the right.
   return Math.floor((number * PACKET - 1) * rate / TARGET) + 2;
 }
 
-async function checkCase(root, rate, first, second) {
+function packetCount(samples, rate) {
+  const available = rate === TARGET ? samples : Math.ceil((samples - 1) * TARGET / rate);
+  return Math.floor(available / PACKET);
+}
+
+async function checkCase(root, rate, first, second, layout) {
+  const { gains, expectedGain, signals, name } = layout;
+  const mixed = layout.expected ?? ((i) => Math.fround(microphone(i) * expectedGain));
   let received = 0;
   let consumed = 0;
   let violation;
   function fail(property, expected, actual, outputSample) {
-    violation ??= { property, rate, offsets: [first, second], inputSamples: consumed,
+    violation ??= { property, rate, gains, name, offsets: [first, second], inputSamples: consumed,
       outputSample, expected, actual };
   }
   const teacher = await page(root, (bytes) => {
     if (bytes.length !== 2 * PACKET) {
       fail("packet_bytes", 2 * PACKET, bytes.length, received * PACKET);
-    } else {
+    } else if (!layout.settled || received > 0) {
+      // 共通音の有無を判定する最初の100msも転送数と長さは照合する。
       for (let i = 0; i < PACKET; i++) {
         const k = received * PACKET + i;
         const actual = bytes.readInt16LE(2 * i);
-        const expected = expectedSample(k, rate);
+        const expected = expectedSample(k, rate, mixed);
         if (Math.abs(actual - expected) > 1) {
           fail("pcm_sample", expected, actual, k);
           break;
@@ -115,13 +169,38 @@ async function checkCase(root, rate, first, second) {
     while (consumed < end && !violation) {
       const start = consumed;
       consumed = Math.min(end, start + 128);
-      teacher.pump(consumed - start, (i) => microphone(start + i));
-      const available = Math.ceil((consumed - 1) * TARGET / rate);
-      const due = Math.floor(available / PACKET);
+      const channels = signals ? signals.map((signal) => (i) => signal(start + i)) : gains;
+      teacher.pump(consumed - start, (i) => microphone(start + i), channels);
+      const due = packetCount(consumed, rate);
       if (received !== due) fail("packet_count", due, received, Math.min(due, received) * PACKET);
     }
   }
   return violation;
+}
+
+async function quietPair(root, rate, reversed) {
+  const energy = [];
+  let violation;
+  const teacher = await page(root, (bytes) => {
+    if (bytes.length !== 2 * PACKET) {
+      violation ??= { property: "packet_bytes", rate, reversed, expected: 2 * PACKET, actual: bytes.length };
+      return;
+    }
+    let squares = 0;
+    for (let i = 0; i < PACKET; i++) squares += bytes.readInt16LE(2 * i) ** 2;
+    energy.push(Math.sqrt(squares / PACKET));
+  }, undefined, rate);
+  const tone = (hz, gain) => (i) => {
+    const x = 2 * Math.PI * hz * i / rate;
+    return gain * (Math.sin(x) + Math.sin(2 * x) / 2 + Math.sin(3 * x) / 4);
+  };
+  const pair = [tone(180, 0.008), tone(200, 0.03)];
+  await teacher.click("start");
+  teacher.pump(rate * 0.4, () => 0, reversed ? pair.reverse() : pair);
+  if (violation) return violation;
+  if (energy.length !== 4 || energy.some((rms) => rms <= 300)) {
+    return { property: "quiet_voice_energy", rate, reversed, energy };
+  }
 }
 
 async function bounded(root, only) {
@@ -129,10 +208,25 @@ async function bounded(root, only) {
   let failed = 0;
   let firstViolation;
   for (const rate of RATES) {
+    const layouts = [16000, 44100, 48000].includes(rate) ? [...LAYOUTS, ...MIXTURES] : LAYOUTS;
+    // 48 kHzで64 ms後、起動時の帯域検査が終わってから利得の異なる逆相に切り替える。
+    if (rate === 48000) layouts.push(gainSwitch(3072));
     for (const first of OFFSETS) {
       for (const second of OFFSETS) {
         if (only && (rate !== only[0] || first !== only[1] || second !== only[2])) continue;
-        const violation = await checkCase(root, rate, first, second);
+        for (const layout of layouts) {
+          const violation = await checkCase(root, rate, first, second, layout);
+          if (violation) {
+            failed++;
+            firstViolation ??= violation;
+          }
+          cases++;
+        }
+      }
+    }
+    if ([16000, 44100, 48000].includes(rate) && (!only || rate === only[0] && cases > 0)) {
+      for (const reversed of [false, true]) {
+        const violation = await quietPair(root, rate, reversed);
         if (violation) {
           failed++;
           firstViolation ??= violation;
@@ -167,7 +261,7 @@ async function capture(request) {
       const second = Math.floor(i / rate);
       return second % 5 < 4 ? (1001.25 + Math.floor(second / 5)) / 32767 : 0;
     });
-    const expected = Math.floor(Math.ceil((length - 1) * TARGET / rate) / PACKET);
+    const expected = packetCount(length, rate);
     if (expected !== packets) firstViolation ??= { property: "packet_count", expected, actual: packets };
     return { status: firstViolation ? "FAIL" : "PASS", rate, inputSamples: length, packets, firstViolation };
   } finally {

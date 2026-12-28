@@ -70,6 +70,18 @@ def test_limits_rejects_negative_or_nonfinite_idle_unload():
             LimitsConfig(idle_unload_s=bad)
 
 
+@pytest.mark.parametrize("codes", [("ja",), ("JA",), ("en", "EN"), ("zh-tw", "zh-TW")])
+def test_languages_cannot_overwrite_original_or_other_transcripts(codes):
+    languages = [Language(code=code, label=code, prompt_name=code) for code in codes]
+    with pytest.raises(ValidationError, match="languages"):
+        AppConfig(languages=languages)
+
+
+def test_language_variants_with_distinct_transcripts_keep_their_codes():
+    languages = [Language(code=code, label=code) for code in ("en", "zh", "zh-tw")]
+    assert AppConfig(languages=languages).language_codes == ["en", "zh", "zh-tw"]
+
+
 def test_multilang_registry_resolves_builtin_and_custom_prompt_names():
     for code in ("en", "zh", "zh-tw", "ko", "vi", "es", "pt", "fr", "de", "id", "th", "fil"):
         assert code in HYMT_LANG_LABELS
